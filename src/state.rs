@@ -212,13 +212,13 @@ mod tests {
         // Lundi 9 h – 10 h, du lundi au vendredi : vendredi passé, revient lundi.
         let mut s = Sched {
             start: 0,
-            end: 3600_000,
+            end: 3_600_000,
             daily: true,
             days: vec![0, 1, 2, 3, 4],
             weekday: 4,
             ..Sched::default()
         };
-        assert!(s.roll(3600_000));
+        assert!(s.roll(3_600_000));
         assert_eq!(s.weekday, 0);
         assert_eq!(s.start, 3 * DAY);
         // Une fois : retirée.
