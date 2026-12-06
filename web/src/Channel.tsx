@@ -7,7 +7,7 @@ import { ApiError, api } from './api';
 import { friendly, report } from './errors';
 import { ChannelSettings } from './Setup';
 import { levels, onFrame } from './live';
-import { MODE_LABEL, MamPicker, Schedule } from './Dialogs';
+import { AddDialog, MODE_LABEL, Schedule } from './Dialogs';
 import { Editor } from './Editor';
 import { Ticker } from './clock';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source } from './types';
@@ -190,50 +190,48 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     const next = items.map((it, k) => (k === i ? { ...it, mode: MODES[(MODES.indexOf(it.mode) + 1) % MODES.length] } : it));
     void savePlaylist(next);
   };
-  const fileInput = useRef<HTMLInputElement>(null);
   // Où va le clip choisi (MAM, import) : ajouté, ou à la place de l'élément `replace`.
   const target = useRef<number | null>(null);
-  const [mam, setMam] = useState(false);
+  // La fenêtre Ajouter : ouverte pour ajouter (null) ou remplacer l'élément donné.
+  const [adding, setAdding] = useState<{ at: number | null } | null>(null);
   const [cfg, setCfg] = useState(false);
   const [edit, setEdit] = useState<Item | null>(null);
-  const put = (clip: string) => {
+  const put = (ids: string[]) => {
     const i = target.current;
-    void savePlaylist(i == null ? [...items, { clip, mode: 'next' }] : items.map((it, k) => (k === i ? { ...it, clip, label: '', inMs: null, outMs: null, audioInMs: null, audioOutMs: null } : it)));
+    if (!ids.length) return;
+    void savePlaylist(
+      i == null
+        ? [...items, ...ids.map((clip) => ({ clip, mode: 'next' as const }))]
+        : items.map((it, k) => (k === i ? { ...it, clip: ids[0], label: '', inMs: null, outMs: null, audioInMs: null, audioOutMs: null } : it)),
+    );
   };
-  const clipMenu = (e: { clientX: number; clientY: number }, replace: number | null) => {
+  const openAdd = (replace: number | null) => {
     target.current = replace;
-    const entries: MenuEntry[] = clips.slice(0, 60).map((c) => ({
-      label: c.name,
-      side: c.recording ? t('REC') : dur(c.durMs),
-      warn: c.recording,
-      onClick: () => put(c.id),
-    }));
-    if (!entries.length) entries.push({ note: t('No clip') });
-    entries.push('sep', { label: 'MAM…', onClick: () => setMam(true) });
-    if (r.clips) entries.push({ label: t('Import…'), icon: <Plus size={14} />, onClick: () => fileInput.current?.click() });
-    openContextMenu(e, entries);
+    setAdding({ at: replace });
   };
-  const addMenu = (e: React.MouseEvent) => clipMenu(e, null);
-  const upload = async (f: File) => {
-    toast(t('Importing {name}…', { name: f.name }));
-    try {
-      const res = await fetch(`/api/clips?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, credentials: 'same-origin' });
-      if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
-      const c = (await res.json()) as Clip;
-      put(c.id);
-      toast(t('{name} imported', { name: c.name }));
-    } catch (e) {
-      report(e);
+  const upload = async (files: File[]) => {
+    const ids: string[] = [];
+    for (const f of files) {
+      toast(t('Importing {name}…', { name: f.name }));
+      try {
+        const res = await fetch(`/api/clips?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, credentials: 'same-origin' });
+        if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+        const c = (await res.json()) as Clip;
+        ids.push(c.id);
+        toast(t('{name} imported', { name: c.name }));
+      } catch (e) {
+        report(e);
+      }
     }
+    put(ids);
   };
   const rowMenu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
     if (!r.play) return;
-    const at = { clientX: e.clientX, clientY: e.clientY };
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
       { label: t('Edit…'), onClick: () => setEdit(items[i]) },
-      { label: t('Replace…'), disabled: items[i].mos, onClick: () => setTimeout(() => clipMenu(at, i)) },
+      { label: t('Replace…'), disabled: items[i].mos, onClick: () => openAdd(i) },
       { label: t('Delete'), danger: true, disabled: items[i].mos, keys: 'Suppr', onClick: () => remove(i) },
     ]);
   };
@@ -506,7 +504,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
         ))}
         {r.play && (
           <div className="air-addrow">
-            <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={addMenu}>
+            <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={() => openAdd(null)}>
               <Plus size={15} />
             </button>
             <button type="button" className="air-add air-clear" aria-label={t('Clear the playlist')} title={t('Clear the playlist')} disabled={!items.some((i) => !i.mos)} onClick={() => void clear()}>
@@ -514,20 +512,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
             </button>
           </div>
         )}
-        <input
-          ref={fileInput}
-          type="file"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void upload(f);
-          }}
-        />
       </div>
       {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
       {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
-      {mam && <MamPicker onClose={() => setMam(false)} onPick={(c) => put(c.id)} />}
+      {adding && <AddDialog clips={clips} replace={adding.at != null} canImport={!!r.clips} onAdd={put} onUpload={(f) => void upload(f)} onClose={() => setAdding(null)} />}
     </section>
   );
 }

@@ -1,5 +1,10 @@
 // Les textes français d'Air (ceux de @strata/ui sont dans le paquet).
 export const fr: Record<string, string> = {
+  Today: 'Aujourd’hui',
+  Yesterday: 'Hier',
+  All: 'Tout',
+  Import: 'Importer',
+  Replace: 'Remplacer',
   'Not added to the playlist': 'Pas ajouté à la playlist',
   'This codec cannot be read': 'Ce codec ne peut pas être lu',
   'Channel {id}': 'Voie {id}',

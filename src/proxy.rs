@@ -1,6 +1,12 @@
-//! Les copies légères des clips pour le navigateur (H.264 360p et AAC stéréo en MP4), faites à la
-//! première demande de la fenêtre de montage d'un clip et gardées dans `data/proxies`.
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+//! Les copies légères des clips pour le navigateur (H.264 360p et AAC stéréo en MP4), faites en
+//! tâche de fond dès qu'un clip est fini (enregistré, importé), une à la fois et en basse priorité,
+//! ou à la demande de la fenêtre de montage ; gardées dans `data/proxies`.
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use serde::Serialize;
 
@@ -149,6 +155,11 @@ impl Proxies {
         .map(|s| s.to_string())
         .collect();
         let proc = media::spawn(&args, false, false)?;
+        // Basse priorité : les players passent avant.
+        // SAFETY: setpriority sur le processus qu'on vient de lancer.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, proc.child.id(), 15);
+        }
         tracing::info!("proxy {id}: making");
         jobs.insert(
             id.to_string(),
@@ -236,6 +247,42 @@ impl Proxies {
         }
         let _ = std::fs::write(&cache, out.concat());
         Ok(out)
+    }
+
+    /// La tâche de fond : finit les copies en cours ; sans copie en cours, commence celle du clip
+    /// fini le plus récent qui n'en a pas, puis fait ses crêtes et le son de la tête de lecture.
+    pub fn run(app: Arc<App>) {
+        let mut made: Option<String> = None;
+        loop {
+            std::thread::sleep(Duration::from_secs(3));
+            let running: Vec<String> = app.proxies.jobs.lock().unwrap().keys().cloned().collect();
+            for id in &running {
+                let _ = app.proxies.status(&app, id);
+            }
+            if let Some(id) = made.take() {
+                if Self::path(&app, &id).exists() {
+                    let _ = Self::wave(&app, &id);
+                } else if app.proxies.jobs.lock().unwrap().contains_key(&id) {
+                    made = Some(id);
+                }
+            }
+            if !app.proxies.jobs.lock().unwrap().is_empty() {
+                continue;
+            }
+            let mut todo: Vec<_> = app
+                .clips
+                .list()
+                .into_iter()
+                .filter(|c| !c.recording && !Self::path(&app, &c.id).exists())
+                .collect();
+            todo.sort_by_key(|c| std::cmp::Reverse(c.created));
+            let errors = app.proxies.errors.lock().unwrap().clone();
+            if let Some(c) = todo.into_iter().find(|c| !errors.contains_key(&c.id)) {
+                if app.proxies.status(&app, &c.id).is_ok() {
+                    made = Some(c.id);
+                }
+            }
+        }
     }
 
     /// Le clip supprimé : sa copie aussi.

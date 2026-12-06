@@ -95,6 +95,8 @@ export interface Clip {
   source: string;
   format: string;
   codecs: string[];
+  /** L'objet MOS d'où il vient (importé). */
+  mos?: string;
 }
 
 export interface Sched {

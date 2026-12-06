@@ -23,14 +23,16 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Une seule
   écoute à la fois : la fenêtre de montage la prend, et la rend en se fermant.
 - **Playlist** : un clic choisit un élément (sans toucher au player), un double clic le charge ;
-  `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ajoute
-  un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent au MOS du Core,
-  LiveCut…), ou un fichier importé ; la corbeille vide la playlist (les vidéos d'un conducteur
+  `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ouvre
+  **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
+  plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
+  à la fois, dans l'ordre choisi. La corbeille vide la playlist (les vidéos d'un conducteur
   restent).
 - **Montage d'un élément** : pistes image (V) et son (A1, A2, avec leur forme d'onde), IN / OUT de
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
   hors de ses points, à l'antenne comme à l'écoute) ; la tête de lecture fait entendre le son,
-  à la souris comme image par image ; nom et fin de l'élément.
+  à la souris comme image par image ; nom et fin de l'élément. La copie légère d'un clip (pour le
+  montage) se fait en tâche de fond dès qu'il est enregistré ou importé, en basse priorité.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
   du conducteur (sans choix : le premier de la régie) ; elles prennent la tête de sa playlist, par
   ordre alphabétique, les clips mis à la main restent après. Remplacée dans le conducteur, une

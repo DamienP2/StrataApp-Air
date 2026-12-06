@@ -497,6 +497,10 @@ async fn main() {
         std::thread::spawn(move || dests::Dests::run(a));
         let a = app.clone();
         std::thread::spawn(move || mos::Mos::run(a));
+    }
+    {
+        let a = app.clone();
+        std::thread::spawn(move || proxy::Proxies::run(a));
         let a = app.clone();
         std::thread::spawn(move || mos::Mos::watch_air(a));
         let a = app.clone();

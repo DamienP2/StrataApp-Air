@@ -1,9 +1,9 @@
-// Les fenêtres d'Air : modifier un élément de playlist, choisir une vidéo du MAM, programmer un recorder.
-import { useEffect, useState } from 'react';
+// Les fenêtres d'Air : ajouter à une playlist (clips, LiveCut, MAM, import), programmer un recorder.
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Segmented, Switch, t, toast } from '@strata/ui';
 import { api } from './api';
 import { friendly, report } from './errors';
-import { Plus, X } from 'lucide-react';
+import { Check, Plus, Search, Upload, X } from 'lucide-react';
 import { dur, type Clip, type Mode, type Sched } from './types';
 
 export const MODE_LABEL: Record<Mode, string> = { next: 'NEXT', loop: 'LOOP', cue: 'CUE', stop: 'STOP', hold: 'HOLD' };
@@ -19,58 +19,6 @@ interface Media {
   thumbnail: boolean;
 }
 
-/** Une vidéo du MAM, importée dans les clips d'Air. */
-export function MamPicker({ onPick, onClose }: { onPick: (c: Clip) => void; onClose: () => void }) {
-  const [q, setQ] = useState('');
-  const [list, setList] = useState<Media[] | null>(null);
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState('');
-  useEffect(() => {
-    const h = setTimeout(() => {
-      api<{ media: Media[] }>('GET', `/api/mam?q=${encodeURIComponent(q)}`)
-        .then((r) => {
-          setList(r.media);
-          setErr('');
-        })
-        .catch((e) => setErr(friendly(e)));
-    }, 250);
-    return () => clearTimeout(h);
-  }, [q]);
-  const pick = async (m: Media) => {
-    setBusy(m.id);
-    try {
-      const c = await api<Clip>('POST', '/api/mam/import', { id: m.id });
-      onPick(c);
-      onClose();
-    } catch (e) {
-      report(e);
-    } finally {
-      setBusy('');
-    }
-  };
-  return (
-    <Modal title="MAM" onClose={onClose} wide>
-      <div className="air-mam">
-        <input autoFocus className="air-name" placeholder={t('Search')} value={q} onChange={(e) => setQ(e.target.value)} />
-        <div className="air-mam-list">
-          {err && <p className="air-mam-note">{err}</p>}
-          {!err && list?.length === 0 && <p className="air-mam-note">{t('No media')}</p>}
-          {list?.map((m) => (
-            <button key={m.id} type="button" className="air-mam-row" disabled={!!busy || !m.ready} onClick={() => void pick(m)}>
-              <span className="th">{m.thumbnail && <img src={`/api/mam/thumb.jpg?id=${encodeURIComponent(m.id)}`} alt="" loading="lazy" />}</span>
-              <span className="nm">
-                {m.name}
-                <small>{[m.group, m.description].filter(Boolean).join(' · ')}</small>
-              </span>
-              <span className="d">{busy === m.id ? '…' : m.ready ? dur(m.durMs) : t('NOT READY')}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const DAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 /** ms → « 2026-12-06 » et « 18:30 » (heure locale). */
@@ -82,6 +30,216 @@ const hourOf = (ms: number) => {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
+
+type Source = 'all' | 'air' | 'livecut' | 'mam';
+
+interface Entry {
+  key: string;
+  kind: Exclude<Source, 'all'>;
+  name: string;
+  sub: string;
+  durMs: number;
+  thumb: string;
+  rec: boolean;
+  ready: boolean;
+  /** Un clip d'Air, ou une vidéo du MAM à importer. */
+  clip?: string;
+  media?: string;
+}
+
+const when = (ms: number) => {
+  const d = new Date(ms);
+  const now = new Date();
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const k = Math.round((day(now) - day(d)) / 86400000);
+  if (k === 0) return `${t('Today')} ${hm}`;
+  if (k === 1) return `${t('Yesterday')} ${hm}`;
+  return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${hm}`;
+};
+
+/** Ajouter à la playlist (ou remplacer un élément) : les clips d'Air, les vidéos de LiveCut et du
+ *  MAM, une recherche, un import ; plusieurs à la fois, dans l'ordre choisi. */
+export function AddDialog({
+  clips,
+  replace,
+  canImport,
+  onAdd,
+  onUpload,
+  onClose,
+}: {
+  clips: Clip[];
+  replace: boolean;
+  canImport: boolean;
+  onAdd: (ids: string[]) => void;
+  onUpload: (files: File[]) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const [src, setSrc] = useState<Source>('all');
+  const [media, setMedia] = useState<Media[] | null>(null);
+  const [err, setErr] = useState('');
+  const [sel, setSel] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const h = setTimeout(() => {
+      api<{ media: Media[] }>('GET', `/api/mam?q=${encodeURIComponent(q)}`)
+        .then((r) => {
+          setMedia(r.media.filter((m) => m.app !== 'air'));
+          setErr('');
+        })
+        .catch((e) => setErr(friendly(e)));
+    }, 250);
+    return () => clearTimeout(h);
+  }, [q]);
+  const ql = q.trim().toLowerCase();
+  // Une vidéo déjà importée : son clip, pas une seconde copie.
+  const copies = new Map(clips.filter((c) => c.mos).map((c) => [c.mos as string, c.id]));
+  const known = new Set((media ?? []).map((m) => m.id));
+  const all: Entry[] = [
+    ...[...clips]
+      .filter((c) => !(c.mos && known.has(c.mos)) && (!ql || c.name.toLowerCase().includes(ql)))
+      .sort((a, b) => b.created - a.created)
+      .map<Entry>((c) => ({
+        key: `c:${c.id}`,
+        kind: 'air',
+        name: c.name,
+        sub: [c.source || 'Air', when(c.created)].join(' · '),
+        durMs: c.durMs,
+        thumb: `/api/clips/${c.id}/thumb.jpg`,
+        rec: c.recording,
+        ready: true,
+        clip: c.id,
+      })),
+    ...(media ?? []).map<Entry>((m) => ({
+      key: `m:${m.id}`,
+      kind: m.app === 'livecut' ? 'livecut' : 'mam',
+      name: m.name,
+      sub: [m.app === 'livecut' ? 'LiveCut' : m.app ? m.app.charAt(0).toUpperCase() + m.app.slice(1) : 'MAM', m.group].filter(Boolean).join(' · '),
+      durMs: m.durMs,
+      thumb: m.thumbnail ? `/api/mam/thumb.jpg?id=${encodeURIComponent(m.id)}` : '',
+      rec: false,
+      ready: m.ready || copies.has(m.id),
+      clip: copies.get(m.id),
+      media: m.id,
+    })),
+  ];
+  const shown = all.filter((e) => src === 'all' || e.kind === src);
+  const byKey = new Map(all.map((e) => [e.key, e]));
+  const add = async (keys: string[]) => {
+    setBusy(true);
+    const ids: string[] = [];
+    try {
+      for (const k of keys) {
+        const e = byKey.get(k);
+        if (!e) continue;
+        if (e.clip) ids.push(e.clip);
+        else if (e.media) ids.push((await api<Clip>('POST', '/api/mam/import', { id: e.media })).id);
+      }
+    } catch (e) {
+      report(e);
+    } finally {
+      setBusy(false);
+    }
+    if (ids.length) {
+      onAdd(ids);
+      onClose();
+    }
+  };
+  const toggle = (e: Entry) => {
+    if (replace) return void add([e.key]);
+    setSel((s) => (s.includes(e.key) ? s.filter((k) => k !== e.key) : [...s, e.key]));
+  };
+  const files = (l: FileList | null) => {
+    const f = Array.from(l ?? []);
+    if (!f.length) return;
+    onUpload(replace ? f.slice(0, 1) : f);
+    onClose();
+  };
+  const mamErr = err && src !== 'air';
+  return (
+    <Modal
+      title={replace ? t('Replace') : t('Add')}
+      onClose={onClose}
+      wide
+      footer={
+        !replace && (
+          <>
+            <button type="button" className="st-btn ghost" onClick={onClose}>
+              {t('Cancel')}
+            </button>
+            <button type="button" className="st-btn primary" disabled={!sel.length || busy} onClick={() => void add(sel)}>
+              {sel.length ? `${t('Add')} ${sel.length}` : t('Add')}
+            </button>
+          </>
+        )
+      }
+    >
+      <div
+        className="air-adder"
+        onDragOver={(e) => canImport && e.dataTransfer.types.includes('Files') && e.preventDefault()}
+        onDrop={(e) => {
+          if (!canImport) return;
+          e.preventDefault();
+          files(e.dataTransfer.files);
+        }}
+      >
+        <div className="air-adder-bar">
+          <label className="st-search">
+            <Search size={14} />
+            <input autoFocus placeholder={t('Search')} value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+          <Segmented<Source>
+            value={src}
+            onChange={setSrc}
+            options={[
+              { value: 'all', label: t('All') },
+              { value: 'air', label: 'Air' },
+              { value: 'livecut', label: 'LiveCut' },
+              { value: 'mam', label: 'MAM' },
+            ]}
+          />
+          {canImport && (
+            <button type="button" className="st-btn" onClick={() => file.current?.click()}>
+              <Upload size={14} />
+              {t('Import')}
+            </button>
+          )}
+          <input ref={file} type="file" hidden multiple={!replace} onChange={(e) => files(e.target.files)} />
+        </div>
+        <div className="air-adder-list">
+          {mamErr && <p className="air-mam-note">{err}</p>}
+          {!shown.length && !mamErr && <p className="air-mam-note">{t('No media')}</p>}
+          {shown.map((e) => {
+            const on = sel.includes(e.key);
+            return (
+              <button
+                key={e.key}
+                type="button"
+                className={`air-adder-row${on ? ' on' : ''}`}
+                disabled={busy || !e.ready}
+                onClick={() => toggle(e)}
+                onDoubleClick={() => !replace && void add([e.key])}
+              >
+                {!replace && <span className="box">{on && <Check size={12} strokeWidth={3} />}</span>}
+                <span className="th">
+                  {e.thumb && <img src={e.thumb} alt="" loading="lazy" onError={(x) => (x.currentTarget.style.visibility = 'hidden')} />}
+                  <span className="d">{e.rec ? t('REC') : dur(e.durMs)}</span>
+                </span>
+                <span className="nm">
+                  {e.name}
+                  <small>{e.ready ? e.sub : t('NOT READY')}</small>
+                </span>
+                {e.rec && <span className="st-badge bad">REC</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 interface Row {
   id: number;
