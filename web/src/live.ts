@@ -56,11 +56,6 @@ export function onFrame(id: string, cb: FrameCb): () => void {
   return () => s.delete(cb);
 }
 
-export function setBig(id: string | null) {
-  want = { ...want, big: id };
-  send();
-}
-
 // ---------- L'écoute seule ----------
 
 const RATE = 48000;

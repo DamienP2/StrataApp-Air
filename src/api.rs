@@ -45,7 +45,6 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/clips/{id}/send", post(send_clip))
         .route("/api/sends", get(sends))
         .route("/api/sends/{job}", get(send_status))
-        .route("/api/rundowns", get(rundowns))
         .route("/api/live", get(crate::live::ws))
         .route("/api/mam", get(mam_list))
         .route("/api/mam/thumb.jpg", get(mam_thumb))
@@ -155,7 +154,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "playlist": items(&c.playlist, &all),
                     "play": play,
                     "rec": s.recs.status(&c.id),
-                    "rundown": c.rundown, "gang": c.gang, "split": c.split, "schedule": c.schedule,
+                    "gang": c.gang, "split": c.split, "schedule": c.schedule,
                     "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
                 })
             })
@@ -180,7 +179,6 @@ struct ChannelPatch {
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
-    rundown: Option<String>,
     gang: Option<bool>,
     split: Option<u32>,
     schedule: Option<Vec<crate::state::Sched>>,
@@ -208,7 +206,7 @@ async fn set_channel(
     if p.name.is_some() || p.codecs.is_some() || p.split.is_some() || p.schedule.is_some() {
         need(&s, &me, "air.record")?;
     }
-    if p.rundown.is_some() || p.gang.is_some() {
+    if p.gang.is_some() {
         need(&s, &me, "air.play")?;
     }
     if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
@@ -240,13 +238,6 @@ async fn set_channel(
             if let Some(n) = p.name {
                 c.name = n.trim().chars().take(120).collect();
             }
-            if let Some(r) = p.rundown {
-                c.rundown_by = (!r.is_empty()).then(|| me.clone());
-                if r.is_empty() && !c.rundown.is_empty() {
-                    c.playlist.clear();
-                }
-                c.rundown = r;
-            }
             if let Some(g) = p.gang {
                 c.gang = g;
             }
@@ -275,7 +266,7 @@ async fn set_channel(
             Ok(())
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    if !c.rundown.is_empty() {
+    if p.kind.is_some() {
         let s2 = s.clone();
         let _ = blocking(move || s2.mos.sync(&s2)).await;
     }
@@ -409,7 +400,10 @@ async fn command(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, right_of(&b.cmd))?;
     need_ch(&s, &me, &id)?;
-    need_air(&s, &me, &id)?;
+    // Charger un élément prépare la voie : l'antenne seule demande un poste de ses régies.
+    if !matches!(b.cmd.as_str(), "load" | "cue") {
+        need_air(&s, &me, &id)?;
+    }
     let v = blocking(move || run_cmd(&s, &id, &b, Some(&me))).await??;
     Ok(Json(v))
 }
@@ -449,6 +443,10 @@ async fn set_playlist(
     }
     let c = s
         .update_channel(&id, |c| {
+            // Un élément d'un conducteur le reste (sa référence ne vient que d'Air).
+            for i in items.iter_mut() {
+                i.mos = c.playlist.iter().find(|o| o.id == i.id).and_then(|o| o.mos.clone());
+            }
             c.playlist = items;
             Ok(())
         })
@@ -933,9 +931,4 @@ async fn send_status(
     .await?
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(v))
-}
-
-/// Les conducteurs que les players peuvent suivre.
-async fn rundowns(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
-    Json(json!({ "rundowns": s.mos.list() }))
 }

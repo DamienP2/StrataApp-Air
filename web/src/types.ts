@@ -60,7 +60,6 @@ export interface Channel {
   source: string;
   name: string;
   codecs: string[];
-  rundown: string;
   gang: boolean;
   split: number;
   schedule: Sched[];
@@ -100,12 +99,6 @@ export interface Sched {
   end: number;
   name: string;
   daily: boolean;
-}
-
-export interface Rundown {
-  id: string;
-  slug: string;
-  room: string;
 }
 
 export interface Dest {

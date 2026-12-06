@@ -87,11 +87,6 @@ pub struct Channel {
     pub schedule: Vec<Sched>,
     /// Recorder : un nouveau clip toutes les `split` minutes (0 : jamais).
     pub split: u32,
-    /// Player : le conducteur qui remplit la playlist (vide : la playlist à la main).
-    pub rundown: String,
-    /// Qui l'a choisi : les vidéos du MAM sont lues en son nom.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rundown_by: Option<crate::user::User>,
     /// Player : lancé avec les autres players du groupe.
     pub gang: bool,
     pub playlist: Vec<Item>,

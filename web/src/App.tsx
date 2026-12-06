@@ -1,5 +1,4 @@
-// La coquille d'Air : barre du haut (disque restant, colonnes / rangées, heure du serveur) et les
-// six voies, en colonnes ou en rangées au choix de chacun.
+// La coquille d'Air : barre du haut (disque restant, heure du serveur) et les six voies en colonnes.
 import { useEffect, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
@@ -8,20 +7,8 @@ import { friendly } from './errors';
 import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
-import { setBig, setSolo } from './live';
-import type { AirState, Channel, Clip, Dest, Me, Rundown, Source, Station } from './types';
-
-type Layout = 'cols' | 'rows';
-
-const LAYOUT_KEY = 'air.layout';
-
-function savedLayout(): Layout {
-  try {
-    return localStorage.getItem(LAYOUT_KEY) === 'rows' ? 'rows' : 'cols';
-  } catch {
-    return 'cols';
-  }
-}
+import { setSolo } from './live';
+import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
 function visible(chans: Channel[], st?: Station): Channel[] {
@@ -52,33 +39,23 @@ function Main({ me }: { me: Me }) {
   const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
-  const rundowns = usePoll<{ rundowns: Rundown[] }>('/api/rundowns', 5000)?.rundowns ?? [];
   const [sel, setSel] = useState<string | null>(null);
-  const [layout, setLayout] = useState<Layout>(savedLayout);
   const [theme, setThemeState] = useState(themeNow());
-  const [wide, setWide] = useState<string | null>(null);
   const [solo, setSoloId] = useState<string | null>(null);
-  useEffect(() => setBig(wide), [wide]);
-  useEffect(() => {
-    if (!wide) return;
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.st-modal, .st-ctx-menu') && setWide(null);
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  }, [wide]);
   const toggleSolo = (id: string, cur = solo) => {
     const next = cur === id ? null : id;
     setSolo(next);
     setSoloId(next);
   };
   // Le clavier : il commande la voie choisie (1 à 6, ou un clic).
-  const live = useRef({ st, sel, wide, solo, station: me.user.station });
-  live.current = { st, sel, wide, solo, station: me.user.station };
+  const live = useRef({ st, sel, solo, station: me.user.station });
+  live.current = { st, sel, solo, station: me.user.station };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const tg = e.target as HTMLElement | null;
       if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
-      const { st: s, sel: id, wide: w, solo: so, station } = live.current;
+      const { st: s, sel: id, solo: so, station } = live.current;
       const chans = visible(s?.channels ?? [], station);
       if (/^[1-6]$/.test(e.key)) {
         e.preventDefault();
@@ -113,7 +90,6 @@ function Main({ me }: { me: Me }) {
       // Hors d'un poste de sa régie : rien pour l'antenne.
       if (!c.air) for (const x of Object.keys(act)) delete act[x];
       act.s = () => toggleSolo(c.id, so);
-      act.w = () => setWide(w === c.id ? null : c.id);
       const f = act[k];
       if (!f) return;
       e.preventDefault();
@@ -129,14 +105,6 @@ function Main({ me }: { me: Me }) {
       setThemeState(themeNow());
     }
   }, [me.user.lang, me.user.theme]);
-  const pick = (l: Layout) => {
-    setLayout(l);
-    try {
-      localStorage.setItem(LAYOUT_KEY, l);
-    } catch {
-      /* navigation privée */
-    }
-  };
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
@@ -151,14 +119,6 @@ function Main({ me }: { me: Me }) {
           <>
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
             {secs != null && <span className={`air-disk${secs < 1800 ? ' warn' : ''}`}>{t('Disk · {time} left', { time: left(secs) })}</span>}
-            <span role="group" aria-label={t('Layout')} className="air-layout">
-              <button type="button" className={layout === 'cols' ? 'on' : ''} onClick={() => pick('cols')}>
-                {t('Columns')}
-              </button>
-              <button type="button" className={layout === 'rows' ? 'on' : ''} onClick={() => pick('rows')}>
-                {t('Rows')}
-              </button>
-            </span>
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -168,10 +128,8 @@ function Main({ me }: { me: Me }) {
         }
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
-      <main className={`air-grid ${wide ? 'wide' : layout}`}>
-        {visible(st?.channels ?? [], me.user.station)
-          .filter((c) => !wide || c.id === wide)
-          .map((c) => (
+      <main className="air-grid cols">
+        {visible(st?.channels ?? [], me.user.station).map((c) => (
             <ChannelPanel
               key={c.id}
               ch={c}
@@ -181,11 +139,8 @@ function Main({ me }: { me: Me }) {
               dests={dests}
               sources={sources}
               clips={clips}
-              rundowns={rundowns}
               selected={sel === c.id}
               onSelect={() => setSel(c.id)}
-              wide={wide === c.id}
-              onWide={() => setWide(wide === c.id ? null : c.id)}
               solo={solo === c.id}
               onSolo={() => toggleSolo(c.id)}
             />

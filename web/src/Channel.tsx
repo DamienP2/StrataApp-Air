@@ -1,7 +1,7 @@
 // Une voie : grosse lettre et statut, Player / Rec, la sortie (player) ou la source (recorder),
 // l'image, les commandes, la playlist ou les clips enregistrés.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Check, ChevronDown, Headphones, Link2, Maximize2, Minimize2, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, Headphones, Link2, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -9,7 +9,7 @@ import { levels, onFrame } from './live';
 import { MODE_LABEL, MamPicker, Schedule } from './Dialogs';
 import { Editor } from './Editor';
 import { Ticker } from './clock';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Rundown, type Sched, type Source } from './types';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source } from './types';
 
 interface Props {
   ch: Channel;
@@ -19,11 +19,8 @@ interface Props {
   dests: Dest[];
   sources: Source[];
   clips: Clip[];
-  rundowns: Rundown[];
-  wide: boolean;
   selected: boolean;
   onSelect: () => void;
-  onWide: () => void;
   solo: boolean;
   onSolo: () => void;
 }
@@ -100,7 +97,7 @@ function Picker({ label, value, disabled, onOpen }: { label: string; value: stri
   );
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundowns, wide, onWide, solo, onSolo, selected, onSelect }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -110,7 +107,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
   const play = ch.play;
   const rec = ch.rec;
   const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
-  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs' | 'rundown' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
+  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
   const savePlaylist = (items: Partial<Item>[]) =>
     run(api('PUT', `/api/channels/${ch.id}/playlist`, { items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null, label: i.label ?? '' })) }));
@@ -156,15 +153,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
     if (ch.output) entries.push('sep', { label: t('No output'), onClick: () => void set({ output: '' }) });
     openContextMenu(e, entries);
   };
-  // Conducteur (player) : il remplit la playlist.
-  const ro = rundowns.find((x) => x.id === ch.rundown);
-  const roMenu = (e: React.MouseEvent) => {
-    const entries: MenuEntry[] = rundowns.map((x) => ({ label: x.slug || x.id, side: x.room || undefined, disabled: x.id === ch.rundown, onClick: () => void set({ rundown: x.id }) }));
-    if (!rundowns.length) entries.push({ note: t('No rundown') });
-    if (ch.rundown) entries.push('sep', { label: t('No rundown'), onClick: () => void set({ rundown: '' }) });
-    openContextMenu(e, entries);
-  };
-  const byRo = !!ch.rundown;
 
   // Source (recorder) : rangées par type.
   const src = sources.find((s) => s.key === ch.source);
@@ -255,8 +243,8 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
       { label: t('Edit…'), onClick: () => setEdit(items[i]) },
-      { label: t('Replace…'), disabled: byRo, onClick: () => setTimeout(() => clipMenu(at, i)) },
-      { label: t('Delete'), danger: true, disabled: byRo, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
+      { label: t('Replace…'), disabled: items[i].mos, onClick: () => setTimeout(() => clipMenu(at, i)) },
+      { label: t('Delete'), danger: true, disabled: items[i].mos, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
     ]);
   };
 
@@ -338,7 +326,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
   const error = player ? play?.error : rec.error;
 
   return (
-    <section className={`air-ch${wide ? ' big' : ''}${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}`} onMouseDown={onSelect}>
+    <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}`} onMouseDown={onSelect}>
       <div className="air-side">
         <div className="air-head">
           <span className="air-letter">{ch.id}</span>
@@ -358,7 +346,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
         {player ? (
           <>
             <Picker label={t('Output')} value={dest ? (dest.room ? `${dest.room} · ${dest.name}` : dest.name) : ch.output ? ch.output : '—'} disabled={!r.setup} onOpen={outMenu} />
-            <Picker label={t('Rundown')} value={ro ? ro.slug || ro.id : ch.rundown || '—'} disabled={!r.play} onOpen={roMenu} />
           </>
         ) : (
           <>
@@ -373,9 +360,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
             <span className="air-tools">
               <button type="button" className={`air-ico${solo ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={onSolo}>
                 <Headphones size={14} />
-              </button>
-              <button type="button" className="air-ico" aria-label={wide ? t('Back') : t('Large view')} title={wide ? t('Back') : t('Large view')} onClick={onWide}>
-                {wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
               </button>
             </span>
           </Screen>
@@ -490,12 +474,12 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
               <div
                 key={it.id}
                 className={`air-row${i === curIdx ? ' cur' : ''}${it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
-                draggable={r.play && !byRo}
-                onClick={() => a.play && void cmd('load', { index: i })}
+                draggable={r.play && !it.mos}
+                onClick={() => r.play && void cmd('load', { index: i })}
                 onDoubleClick={async () => {
-                  if (!a.play) return;
+                  if (!r.play) return;
                   await cmd('load', { index: i });
-                  void cmd('play');
+                  if (a.play) void cmd('play');
                 }}
                 onContextMenu={(e) => rowMenu(e, i)}
                 onDragStart={(e) => {
@@ -540,7 +524,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
                 </button>
               </div>
             ))}
-            {r.play && !byRo && (
+            {r.play && (
               <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={addMenu}>
                 <Plus size={15} />
               </button>

@@ -1,8 +1,8 @@
-//! Les conducteurs (MOS) : un player qui suit un conducteur a pour playlist ses éléments vidéo
-//! envoyés à sa voie (`channel` = « A »…, et la régie du conducteur lui donne cette voie s'il en
-//! a une). Les conducteurs viennent du Core (`/api/mos/running-orders`, en attente longue) ; un
-//! objet d'Air (`air:<clip>`) est lu tel quel, un objet d'un autre plugin est importé du MAM au nom
-//! de la personne qui a choisi le conducteur. Air dit l'état de chaque élément à la rédaction :
+//! Les conducteurs (MOS) : un conducteur envoie ses éléments vidéo à la voie choisie dans la
+//! rédaction (`channel` = « A »…, parmi celles que sa régie lui donne) ; ils prennent la tête de
+//! la playlist du player, ses clips à la main restent après. Les conducteurs viennent du Core
+//! (`/api/mos/running-orders`, en attente longue) ; un objet d'Air (`air:<clip>`) est lu tel quel,
+//! un objet d'un autre plugin est importé du MAM au nom d'Air. Air dit l'état de chaque élément à la rédaction :
 //! `READY` / `NOT READY` (clip là ou non), `PLAY` / `STOP` (à l'antenne ou non).
 use serde_json::{json, Value};
 use std::{
@@ -17,14 +17,6 @@ use crate::{
     user::User,
     App,
 };
-
-/// Un conducteur, tel que l'interface le choisit.
-#[derive(serde::Serialize, Clone, Debug, Default)]
-pub struct Ro {
-    pub id: String,
-    pub slug: String,
-    pub room: String,
-}
 
 #[derive(Default)]
 pub struct Mos {
@@ -97,19 +89,6 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<(MosRef, Option<u64>, Option<u64>)
 }
 
 impl Mos {
-    pub fn list(&self) -> Vec<Ro> {
-        self.ros
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|r| Ro {
-                id: r["id"].as_str().unwrap_or("").to_string(),
-                slug: r["slug"].as_str().unwrap_or("").to_string(),
-                room: r["room"].as_str().unwrap_or("").to_string(),
-            })
-            .collect()
-    }
-
     /// Le clip d'un objet : un clip d'Air, ou un objet déjà importé.
     fn clip_of(app: &App, obj: &str) -> Option<Clip> {
         if let Some(id) = obj.strip_prefix("air:") {
@@ -118,23 +97,20 @@ impl Mos {
         app.clips.list().into_iter().find(|c| c.mos == obj)
     }
 
-    /// Les playlists des players qui suivent un conducteur, refaites.
+    /// Les playlists des players, refaites d'après les éléments que les conducteurs leur envoient.
     pub fn sync(&self, app: &Arc<App>) {
         let ros = self.ros.lock().unwrap().clone();
         for c in app.channels() {
-            if c.kind != Kind::Player || c.rundown.is_empty() {
+            if c.kind != Kind::Player {
                 continue;
             }
-            let Some(ro) = ros.iter().find(|r| r["id"] == c.rundown.as_str()) else {
-                continue;
-            };
             let old: HashMap<u64, &Item> = c.playlist.iter().map(|i| (i.id, i)).collect();
             let mut list = Vec::new();
-            for (r, in_ms, out_ms) in items_for(ro, &c.id) {
+            for (r, in_ms, out_ms) in ros.iter().flat_map(|ro| items_for(ro, &c.id)) {
                 let id = item_id(&r.ro, &r.story, &r.item);
                 let clip = Self::clip_of(app, &r.obj);
                 if clip.is_none() {
-                    self.import(app, &c.rundown_by, &r.obj);
+                    self.import(app, &r.obj);
                 }
                 let prev = old.get(&id);
                 list.push(Item {
@@ -147,6 +123,8 @@ impl Mos {
                     mos: Some(r),
                 });
             }
+            // Les clips mis à la main restent, après ceux des conducteurs.
+            list.extend(c.playlist.iter().filter(|i| i.mos.is_none()).cloned());
             if list != c.playlist {
                 let _ = app.update_channel(&c.id, |ch| {
                     ch.playlist = list.clone();
@@ -186,10 +164,15 @@ impl Mos {
         }
     }
 
-    /// Importe un objet du MAM en tâche de fond, puis refait les playlists.
-    fn import(&self, app: &Arc<App>, by: &Option<User>, obj: &str) {
-        let Some(me) = by.clone() else {
-            return;
+    /// Importe un objet du MAM en tâche de fond, puis refait les playlists. La rédaction l'a mis
+    /// dans le conducteur : Air le lit en son propre nom.
+    fn import(&self, app: &Arc<App>, obj: &str) {
+        let me = User {
+            id: format!("app:{}", app.app_id),
+            name: app.app_id.clone(),
+            display: "Strata Air".into(),
+            admin: true,
+            ..User::default()
         };
         if obj.starts_with("air:") || !self.importing.lock().unwrap().insert(obj.to_string()) {
             return;
