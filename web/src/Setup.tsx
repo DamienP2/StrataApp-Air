@@ -151,6 +151,15 @@ export function ChannelsPage() {
   const fps = st?.fps ?? 25;
   return (
     <div className="air-chpage">
+      <div className="air-chline head">
+        <span />
+        <span />
+        <span>{t('Type')}</span>
+        <span>
+          {t('Output')} / {t('Source')}
+        </span>
+        <span>{t('Allowed')}</span>
+      </div>
       {(st?.channels ?? []).map((ch) => {
         const player = ch.kind === 'player';
         const p = ch.play;
@@ -169,40 +178,32 @@ export function ChannelsPage() {
                 <span className="cap">{caption}</span>
               </Screen>
             </div>
-            <div className="air-chcol">
-              <div className="air-chrow">
-                <span className="air-chname">{ch.id}</span>
-                <span className={`air-state ${state[1]}`}>{state[0]}</span>
-              </div>
-              <Segmented<Kind>
-                value={ch.kind}
-                onChange={(v) => v !== ch.kind && void put(ch, { kind: v })}
-                options={[
-                  { value: 'player', label: 'Player', disabled: playing },
-                  { value: 'recorder', label: 'Rec', disabled: playing },
-                ]}
-              />
+            <div className="air-chrow">
+              <span className="air-chname">{ch.id}</span>
+              <span className={`air-state ${state[1]}`}>{state[0]}</span>
             </div>
-            <div>
-              <span className="st-field-label">{player ? t('Output') : t('Source')}</span>
-              {player ? (
-                <Dropdown value={ch.output} options={outputOptions(dests, ch)} onChange={(v) => void put(ch, { output: v })} />
+            <Segmented<Kind>
+              value={ch.kind}
+              onChange={(v) => v !== ch.kind && void put(ch, { kind: v })}
+              options={[
+                { value: 'player', label: 'Player', disabled: playing },
+                { value: 'recorder', label: 'Rec', disabled: playing },
+              ]}
+            />
+            {player ? (
+              <Dropdown value={ch.output} options={outputOptions(dests, ch)} onChange={(v) => void put(ch, { output: v })} />
+            ) : (
+              <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={playing} />
+            )}
+            {player ? (
+              dests.length ? (
+                <Pills list={dests.map((d) => [d.id, destLabel(d)])} on={ch.allowedOutputs?.length ? ch.allowedOutputs : allDests} onFlip={(id) => void put(ch, { allowedOutputs: flip(ch.allowedOutputs ?? [], allDests, id) })} />
               ) : (
-                <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={playing} />
-              )}
-            </div>
-            <div>
-              <span className="st-field-label">{player ? t('Allowed outputs') : t('Allowed codecs')}</span>
-              {player ? (
-                dests.length ? (
-                  <Pills list={dests.map((d) => [d.id, destLabel(d)])} on={ch.allowedOutputs?.length ? ch.allowedOutputs : allDests} onFlip={(id) => void put(ch, { allowedOutputs: flip(ch.allowedOutputs ?? [], allDests, id) })} />
-                ) : (
-                  <p className="st-muted">{t('No output: give Air outputs in its Access tab of the Core')}</p>
-                )
-              ) : (
-                <Pills list={CODECS.map(([id]) => [id, codecName(id)])} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
-              )}
-            </div>
+                <span className="st-muted">{t('No output: give Air outputs in its Access tab of the Core')}</span>
+              )
+            ) : (
+              <Pills list={CODECS.map(([id]) => [id, codecName(id)])} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
+            )}
           </section>
         );
       })}
