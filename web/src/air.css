@@ -74,7 +74,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .cols .air-list { border-top: 1px solid var(--line); padding-top: 6px; margin: 0 -4px; }
 .air-row { display: flex; align-items: center; gap: 8px; padding: 8px; min-height: 48px; border-radius: 6px; font-size: 13px; cursor: default; user-select: none; }
 .air-row:hover { background: var(--panel-2); }
-.air-row.cur { background: color-mix(in srgb, var(--text) 22%, transparent); font-weight: 600; }
+.air-row.cur { background: color-mix(in srgb, var(--accent) 32%, transparent); font-weight: 600; }
 .air-row.missing .nm { color: var(--text-3); text-decoration: line-through; }
 .air-row.drop { box-shadow: inset 0 2px 0 var(--accent); }
 .air-row .n { width: 14px; color: var(--text-3); font-size: 11px; flex: none; }
@@ -214,8 +214,8 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-clear-solo:disabled { color: var(--text-3); cursor: default; }
 
 /* Playlist : choisi (un clic), ajouter et vider. */
-.air-row.pick { background: color-mix(in srgb, var(--text) 10%, transparent); }
-.air-row.cur.pick { background: color-mix(in srgb, var(--text) 26%, transparent); }
+.air-row.pick { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.air-row.cur.pick { background: color-mix(in srgb, var(--accent) 42%, transparent); }
 .air-addrow { display: flex; gap: 6px; margin-top: 4px; }
 .air-addrow .air-add { margin-top: 0; }
 .air-addrow .air-clear { flex: 0 0 40px; }
