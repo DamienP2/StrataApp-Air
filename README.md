@@ -23,11 +23,13 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Un recorder
   écouté seul a son image calée sur le son. Une seule
   écoute à la fois : la fenêtre de montage la prend, et la rend en se fermant.
-- **Playlist** : un clic choisit un élément (sans toucher au player), un double clic le charge ;
-  `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ouvre
+- **Playlist** : un onglet par conducteur (son nom, « MOS ») et « Playlist » (les clips mis à la
+  main) au bout ; sans conducteur, pas d'onglets. Le point rouge marque l'onglet chargé dans le
+  player (précédent, suivant et gang y restent), le trait celui qu'on regarde. Un clic choisit un
+  élément (sans toucher au player), un double clic le charge (et son onglet) ; `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ouvre
   **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
   plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
-  à la fois, dans l'ordre choisi. La corbeille vide la playlist (les vidéos d'un conducteur
+  à la fois, dans l'ordre choisi. La corbeille vide l'onglet (les vidéos d'un conducteur
   restent).
 - **Montage d'un élément** : pistes image (V) et son (A1, A2, avec leur forme d'onde), IN / OUT de
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
@@ -35,9 +37,13 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   à la souris comme image par image ; nom et fin de l'élément. La copie légère d'un clip (pour le
   montage) se fait en tâche de fond dès qu'il est enregistré ou importé, en basse priorité.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
-  du conducteur (sans choix : le premier de la régie) ; elles prennent la tête de sa playlist, par
-  ordre alphabétique, les clips mis à la main restent après. Remplacée dans le conducteur, une
-  vidéo l'est dans la playlist ; retirée, elle en sort (à l'antenne : quand elle a fini).
+  du conducteur (sans choix : le premier de la régie), dans l'onglet du conducteur : par ordre
+  alphabétique d'abord, puis l'ordre choisi à la main (glisser) reste ; une nouvelle va au bout.
+  Ces vidéos ne s'enlèvent pas à la main ; une vidéo pas encore là est en pointillés (« Non
+  fournie ») et se remplit toute seule. « + » ajoute une vidéo à l'onglet (marquée « + »,
+  elle s'enlève). Remplacée dans le conducteur, une vidéo garde sa place ; retirée, elle sort
+  (à l'antenne : quand elle a fini). L'onglet d'un conducteur fini ou retiré reste tant que le
+  player le lit, puis part.
   Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
   Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
 - **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.

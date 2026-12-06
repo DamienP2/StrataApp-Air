@@ -156,6 +156,8 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "codecs": c.codecs,
                     "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
+                    "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "items": items(&t.items, &all) })).collect::<Vec<_>>(),
+                    "active": c.active,
                     "play": play,
                     "rec": s.recs.status(&c.id),
                     "gang": c.gang, "split": c.split, "schedule": c.schedule,
@@ -402,6 +404,9 @@ pub struct CmdBody {
     pub index: Option<usize>,
     #[serde(default)]
     pub ms: Option<u64>,
+    /// `load` : l'onglet d'où charger (il devient l'onglet chargé ; aucun : celui-ci).
+    #[serde(default)]
+    pub tab: Option<String>,
 }
 
 /// Le droit qu'une commande demande.
@@ -489,7 +494,18 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         "stop" => send_all(ganged(), &|| Cmd::Stop),
         "next" => send_all(ganged(), &|| Cmd::Next),
         "prev" => send_all(ganged(), &|| Cmd::Prev),
-        "load" | "cue" => p.send(Cmd::Load(b.index.unwrap_or(0))),
+        "load" | "cue" => {
+            if let Some(tab) = b.tab.as_ref().filter(|t| **t != ch.active) {
+                let tab = tab.clone();
+                s.update_channel(id, |c| {
+                    c.tab(&tab).ok_or("no such playlist")?;
+                    c.active = tab;
+                    Ok(())
+                })
+                .map_err(|e| bad(StatusCode::CONFLICT, e))?;
+            }
+            p.send(Cmd::Load(b.index.unwrap_or(0)))
+        }
         "seek" => p.send(Cmd::Seek(b.ms.unwrap_or(0))),
         "in" | "out" | "clearIn" | "clearOut" => {
             // Le point d'entrée ou de sortie de l'élément en cours, à l'instant lu.
@@ -500,10 +516,10 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
             let at = b.ms.unwrap_or(st.pos_ms);
             let what = b.cmd.clone();
             s.update_channel(id, |c| {
+                let active = c.active.clone();
                 let i = c
-                    .playlist
-                    .iter_mut()
-                    .find(|i| i.id == item)
+                    .tab_mut(&active)
+                    .and_then(|t| t.items.iter_mut().find(|i| i.id == item))
                     .ok_or("the item is gone")?;
                 match what.as_str() {
                     "in" => {
@@ -549,6 +565,9 @@ async fn command(
 #[derive(Deserialize)]
 struct PlaylistBody {
     items: Vec<Item>,
+    /// L'onglet (vide : « Playlist »).
+    #[serde(default)]
+    tab: String,
 }
 
 async fn set_playlist(
@@ -564,7 +583,7 @@ async fn set_playlist(
     // Un clip qui entre dans la playlist doit se lire.
     let have: Vec<String> = s
         .channel(&id)
-        .map(|c| c.playlist.into_iter().map(|i| i.clip).collect())
+        .map(|c| c.all_items().map(|i| i.clip.clone()).collect())
         .unwrap_or_default();
     let new: Vec<Clip> = items
         .iter()
@@ -608,16 +627,8 @@ async fn set_playlist(
     }
     let c = s
         .update_channel(&id, |c| {
-            // Un élément d'un conducteur le reste (sa référence ne vient que d'Air).
-            for i in items.iter_mut() {
-                i.mos = c
-                    .playlist
-                    .iter()
-                    .find(|o| o.id == i.id)
-                    .and_then(|o| o.mos.clone());
-            }
-            c.playlist = items;
-            Ok(())
+            // Un élément d'un conducteur le reste, et ne sort pas par là.
+            c.put_tab(&b.tab, items)
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!(c)))
@@ -782,10 +793,16 @@ async fn delete_clip(
     }
     // Retiré des playlists d'abord (un player qui le lit s'arrête).
     for ch in s.channels() {
-        if ch.playlist.iter().any(|i| i.clip == id) {
+        if ch.all_items().any(|i| i.clip == id) {
             let id2 = id.clone();
             let _ = s.update_channel(&ch.id, move |c| {
-                c.playlist.retain(|i| i.clip != id2);
+                // Un élément de conducteur reste, sans son clip (« non fournie »).
+                for t in c.tabs.iter_mut() {
+                    t.items.retain(|i| i.clip != id2 || i.mos.is_some());
+                    for i in t.items.iter_mut().filter(|i| i.clip == id2) {
+                        i.clip.clear();
+                    }
+                }
                 Ok(())
             });
         }

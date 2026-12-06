@@ -104,6 +104,7 @@ async fn command(
         cmd,
         index: q.index,
         ms: q.ms,
+        tab: None,
     };
     let v = blocking(move || api::run_cmd(&s, &ch, &b, None)).await??;
     Ok(Json(v))

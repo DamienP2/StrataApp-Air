@@ -217,6 +217,22 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-row.pick { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line-2); }
 .air-row.cur.pick { background: color-mix(in srgb, var(--accent) 20%, var(--panel)); box-shadow: inset 0 0 0 1px var(--line-2); }
 .air-row.cur .n { color: var(--text); display: flex; align-items: center; }
+/* Les onglets de la playlist : un par conducteur, « Playlist » au bout. */
+.air-pltabs { display: flex; align-items: stretch; margin: 0 -4px -6px; border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.air-pltabs + .air-list { border-top: 0; }
+.air-pltab { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; padding: 7px 6px 8px; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: inset 0 -2px 0 transparent; white-space: nowrap; }
+.air-pltab:hover { color: var(--text-2); }
+.air-pltab .t { overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.air-pltab.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--text); }
+.air-pltab .mos { font-size: 8.5px; font-weight: 700; letter-spacing: .03em; padding: 1px 4px; border-radius: 3px; background: var(--panel-3); color: var(--text-2); }
+.air-pltab .live { width: 7px; height: 7px; border-radius: 50%; background: var(--live); flex: none; }
+.air-pltab.hand { margin-left: auto; }
+.air-row .grip { color: var(--text-3); flex: none; display: grid; place-items: center; width: 14px; cursor: grab; }
+.air-row.wait { border: 1px dashed var(--line-2); background: none; }
+.air-row.wait .nm { color: var(--text-2); }
+.air-row.wait .al { color: var(--warn); flex: none; display: grid; }
+.air-row.wait .nf { font-size: 11px; color: var(--warn); flex: none; }
+.air-row .added { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: var(--panel-3); color: var(--text-2); flex: none; }
 .air-addrow { display: flex; gap: 6px; margin-top: 4px; }
 .air-addrow .air-add { margin-top: 0; }
 .air-addrow .air-clear { flex: 0 0 40px; }

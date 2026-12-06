@@ -37,6 +37,14 @@ export interface Item {
   mos: boolean;
 }
 
+export interface Tab {
+  id: string;
+  name: string;
+  items: Item[];
+  /** Le conducteur est fini ou retiré : l'onglet part quand le player ne le lit plus. */
+  gone: boolean;
+}
+
 export interface Play {
   state: 'idle' | 'cued' | 'playing' | 'paused' | 'held' | 'stopped';
   index: number | null;
@@ -68,7 +76,12 @@ export interface Channel {
   gang: boolean;
   split: number;
   schedule: Sched[];
+  /** Les éléments de l'onglet chargé (ceux que le player lit). */
   playlist: Item[];
+  /** Les onglets : un par conducteur, « Playlist » (`id` vide) au bout. */
+  tabs: Tab[];
+  /** L'onglet chargé. */
+  active: string;
   play: Play | null;
   rec: Rec;
   /** Ses régies. */
