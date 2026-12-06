@@ -66,6 +66,23 @@ fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
     }
 }
 
+/// L'antenne d'une voie : seulement depuis un poste d'une de ses régies.
+fn need_air(s: &App, me: &User, id: &str) -> ApiResult<()> {
+    if s.on_air(me, id) {
+        Ok(())
+    } else if me.station.is_none() {
+        Err(bad(
+            StatusCode::FORBIDDEN,
+            "this computer is not a workstation of a control room",
+        ))
+    } else {
+        Err(bad(
+            StatusCode::FORBIDDEN,
+            "this workstation is not in a control room of this channel",
+        ))
+    }
+}
+
 /// Le droit de piloter cette voie.
 fn need_ch(s: &App, me: &User, id: &str) -> ApiResult<()> {
     if s.can_channel(me, id) {
@@ -118,7 +135,7 @@ fn disk(s: &App) -> Value {
     json!({ "bytes": left, "seconds": secs })
 }
 
-async fn state(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
+async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
         let fmt = s.format();
         let all: HashMap<String, Clip> = s
@@ -139,6 +156,7 @@ async fn state(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
                     "play": play,
                     "rec": s.recs.status(&c.id),
                     "rundown": c.rundown, "gang": c.gang, "split": c.split, "schedule": c.schedule,
+                    "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
                 })
             })
             .collect();
@@ -321,7 +339,7 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         s.channels()
             .into_iter()
             .filter(|x| x.kind == Kind::Player && x.gang)
-            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id)))
+            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id) && s.on_air(u, &x.id)))
             .map(|x| x.id)
             .collect()
     };
@@ -391,6 +409,7 @@ async fn command(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, right_of(&b.cmd))?;
     need_ch(&s, &me, &id)?;
+    need_air(&s, &me, &id)?;
     let v = blocking(move || run_cmd(&s, &id, &b, Some(&me))).await??;
     Ok(Json(v))
 }

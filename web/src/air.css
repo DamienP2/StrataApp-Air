@@ -183,3 +183,4 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-modes { display: flex; gap: 4px; }
 .air-ed-modes .air-tag { padding: 5px 8px; opacity: .45; }
 .air-ed-modes .air-tag.sel { opacity: 1; outline: 1px solid var(--line-2); }
+.air-station { font-size: var(--fs-12); font-weight: 600; color: var(--text-2); background: var(--panel-2); border-radius: 4px; padding: 3px 8px; white-space: nowrap; }

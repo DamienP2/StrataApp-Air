@@ -249,6 +249,35 @@ impl App {
         self.can(u, &format!("air.ch.{}", ch.to_ascii_lowercase()))
     }
 
+    /// Les régies d'une voie : celles qui la listent et, pour un player, celle de sa sortie.
+    pub fn rooms_of(&self, ch: &str) -> Vec<String> {
+        let set = self.settings();
+        let out = self
+            .channel(ch)
+            .filter(|c| c.kind == state::Kind::Player)
+            .map(|c| c.output)
+            .unwrap_or_default();
+        let mut l: Vec<String> = set
+            .rooms
+            .iter()
+            .filter(|r| {
+                r.items
+                    .iter()
+                    .any(|i| i == ch || (!out.is_empty() && *i == out))
+            })
+            .map(|r| r.name.clone())
+            .collect();
+        l.dedup();
+        l
+    }
+
+    /// Peut-il mettre cette voie à l'antenne d'ici : depuis un poste d'une de ses régies.
+    pub fn on_air(&self, u: &User, ch: &str) -> bool {
+        u.station
+            .as_ref()
+            .is_some_and(|st| st.in_any(&self.rooms_of(ch)))
+    }
+
     /// Ce que l'utilisateur peut faire : un administrateur tout, sinon les droits donnés par le
     /// Core.
     pub fn can(&self, u: &User, right: &str) -> bool {

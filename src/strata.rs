@@ -87,15 +87,19 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
         .iter()
         .map(|n| json!({ "value": n.to_string(), "label": n.to_string() }))
         .collect();
-    let options: Vec<Value> = dests
-        .iter()
-        .filter_map(|d| {
+    // Les voies d'abord (même id que leur canal MOS), puis les sorties.
+    let voies = s.channels().into_iter().map(|c| {
+        json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
+            "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
+    });
+    let options: Vec<Value> = voies
+        .chain(dests.iter().filter_map(|d| {
             let id = d["id"].as_str()?;
             Some(
                 json!({ "value": id, "label": d["name"].as_str().unwrap_or(id),
                 "group": kind_label(d["kind"].as_str().unwrap_or("")), "kind": "output" }),
             )
-        })
+        }))
         .collect();
     json!({ "sections": [
         {
@@ -130,7 +134,7 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
             "name": w("Control rooms", "Régies"),
             "icon": "sliders-horizontal",
             "cards": [{
-                "title": w("Air outputs", "Sorties Air"),
+                "title": "Air",
                 "icon": "monitor-play",
                 "fields": [
                     { "key": "rooms", "type": "sets", "label": "", "value": c.rooms, "options": options, "placeholder": w("Control room A", "Régie A") },

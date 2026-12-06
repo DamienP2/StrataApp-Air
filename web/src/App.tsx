@@ -9,7 +9,7 @@ import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
 import { setBig, setSolo } from './live';
-import type { AirState, Clip, Dest, Me, Rundown, Source } from './types';
+import type { AirState, Channel, Clip, Dest, Me, Rundown, Source, Station } from './types';
 
 type Layout = 'cols' | 'rows';
 
@@ -21,6 +21,13 @@ function savedLayout(): Layout {
   } catch {
     return 'cols';
   }
+}
+
+/** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
+function visible(chans: Channel[], st?: Station): Channel[] {
+  if (!st || st.any) return chans;
+  const mine = chans.filter((c) => c.rooms.some((r) => st.rooms.includes(r)));
+  return mine.length ? mine : chans;
 }
 
 function themeNow(): 'light' | 'dark' {
@@ -64,15 +71,15 @@ function Main({ me }: { me: Me }) {
     setSoloId(next);
   };
   // Le clavier : il commande la voie choisie (1 à 6, ou un clic).
-  const live = useRef({ st, sel, wide, solo });
-  live.current = { st, sel, wide, solo };
+  const live = useRef({ st, sel, wide, solo, station: me.user.station });
+  live.current = { st, sel, wide, solo, station: me.user.station };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const tg = e.target as HTMLElement | null;
       if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
-      const { st: s, sel: id, wide: w, solo: so } = live.current;
-      const chans = s?.channels ?? [];
+      const { st: s, sel: id, wide: w, solo: so, station } = live.current;
+      const chans = visible(s?.channels ?? [], station);
       if (/^[1-6]$/.test(e.key)) {
         e.preventDefault();
         return setSel(chans[Number(e.key) - 1]?.id ?? null);
@@ -103,6 +110,8 @@ function Main({ me }: { me: Me }) {
             r: () => go(e.shiftKey ? 'recStop' : 'rec'),
             m: () => go('mark'),
           };
+      // Hors d'un poste de sa régie : rien pour l'antenne.
+      if (!c.air) for (const x of Object.keys(act)) delete act[x];
       act.s = () => toggleSolo(c.id, so);
       act.w = () => setWide(w === c.id ? null : c.id);
       const f = act[k];
@@ -140,6 +149,7 @@ function Main({ me }: { me: Me }) {
         module="Air"
         end={
           <>
+            {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
             {secs != null && <span className={`air-disk${secs < 1800 ? ' warn' : ''}`}>{t('Disk · {time} left', { time: left(secs) })}</span>}
             <span role="group" aria-label={t('Layout')} className="air-layout">
               <button type="button" className={layout === 'cols' ? 'on' : ''} onClick={() => pick('cols')}>
@@ -159,14 +169,14 @@ function Main({ me }: { me: Me }) {
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
       <main className={`air-grid ${wide ? 'wide' : layout}`}>
-        {st?.channels
+        {visible(st?.channels ?? [], me.user.station)
           .filter((c) => !wide || c.id === wide)
           .map((c) => (
             <ChannelPanel
               key={c.id}
               ch={c}
-              fps={st.fps}
-              format={st.format}
+              fps={st?.fps ?? 25}
+              format={st?.format ?? ''}
               me={me}
               dests={dests}
               sources={sources}

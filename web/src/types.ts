@@ -4,11 +4,19 @@ export type Mode = 'next' | 'loop' | 'cue' | 'stop' | 'hold';
 export const MODES: Mode[] = ['next', 'loop', 'cue', 'stop', 'hold'];
 
 export interface Me {
-  user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string };
+  user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string; station?: Station };
   rights: { play: boolean; record: boolean; setup: boolean; clips: boolean; channels?: string[] };
   version: string;
   server: string;
   cockpit?: string | null;
+}
+
+/** Le poste de travail d'où l'on vient (Core › Régies) et ses régies. */
+export interface Station {
+  id: string;
+  name: string;
+  rooms: string[];
+  any?: boolean;
 }
 
 export interface Item {
@@ -59,6 +67,10 @@ export interface Channel {
   playlist: Item[];
   play: Play | null;
   rec: Rec;
+  /** Ses régies. */
+  rooms: string[];
+  /** Mise à l'antenne possible d'ici (un poste d'une de ses régies). */
+  air: boolean;
 }
 
 export interface AirState {

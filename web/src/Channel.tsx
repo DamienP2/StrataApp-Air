@@ -104,6 +104,8 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
+  // L'antenne : seulement depuis un poste d'une régie de la voie.
+  const a = { play: r.play && ch.air, record: r.record && ch.air };
   const player = ch.kind === 'player';
   const play = ch.play;
   const rec = ch.rec;
@@ -192,7 +194,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
   const loaded = !!play?.item;
   const running = play?.state === 'playing' && !play.starved;
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!loaded || !r.play || length <= 0) return;
+    if (!loaded || !a.play || length <= 0) return;
     const b = e.currentTarget.getBoundingClientRect();
     void cmd('seek', { ms: Math.round(((e.clientX - b.left) / b.width) * length) });
   };
@@ -396,22 +398,22 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
             )}
           </div>
           <div className="air-btns">
-            <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!r.play || !items.length} onClick={() => void cmd('prev')}>
+            <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !items.length} onClick={() => void cmd('prev')}>
               <SkipBack size={14} />
             </button>
             {play?.state === 'playing' ? (
-              <button type="button" className="air-btn play on" aria-label={t('Pause')} title={t('Pause')} disabled={!r.play} onClick={() => void cmd('pause')}>
+              <button type="button" className="air-btn play on" aria-label={t('Pause')} title={t('Pause')} disabled={!a.play} onClick={() => void cmd('pause')}>
                 <Pause size={15} fill="currentColor" />
               </button>
             ) : (
-              <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!r.play || !items.length} onClick={() => void cmd('play')}>
+              <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!a.play || !items.length} onClick={() => void cmd('play')}>
                 <Play size={15} fill="currentColor" />
               </button>
             )}
-            <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!r.play || !loaded} onClick={() => void cmd('stop')}>
+            <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.play || !loaded} onClick={() => void cmd('stop')}>
               <Square size={12} fill="currentColor" />
             </button>
-            <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!r.play || !items.length} onClick={() => void cmd('next')}>
+            <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!a.play || !items.length} onClick={() => void cmd('next')}>
               <SkipForward size={14} />
             </button>
             <button type="button" className={`air-btn sq${ch.gang ? ' on' : ''}`} aria-label="Gang" title="Gang" disabled={!r.play} onClick={() => void set({ gang: !ch.gang })}>
@@ -421,12 +423,12 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
           <div className="air-io">
             <button
               type="button"
-              disabled={!r.play || !loaded}
+              disabled={!a.play || !loaded}
               title={t('Set the in point here · right click: clear')}
               onClick={() => void cmd('in')}
               onContextMenu={(e) => {
                 e.preventDefault();
-                if (r.play && loaded) void cmd('clearIn');
+                if (a.play && loaded) void cmd('clearIn');
               }}
             >
               <span className="in">IN </span>
@@ -434,12 +436,12 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
             </button>
             <button
               type="button"
-              disabled={!r.play || !loaded}
+              disabled={!a.play || !loaded}
               title={t('Set the out point here · right click: clear')}
               onClick={() => void cmd('out')}
               onContextMenu={(e) => {
                 e.preventDefault();
-                if (r.play && loaded) void cmd('clearOut');
+                if (a.play && loaded) void cmd('clearOut');
               }}
             >
               <span className="out">OUT </span>
@@ -464,14 +466,14 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
             onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
           />
           <div className="air-btns">
-            <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} disabled={!r.record || rec.active || !ch.source} onClick={() => void cmd('rec')}>
+            <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} disabled={!a.record || rec.active || !ch.source} onClick={() => void cmd('rec')}>
               <i />
               REC
             </button>
-            <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!r.record || !rec.active} onClick={() => void cmd('recStop')}>
+            <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.record || !rec.active} onClick={() => void cmd('recStop')}>
               <Square size={12} fill="currentColor" />
             </button>
-            <button type="button" className="air-btn" disabled={!r.record || !rec.active} onClick={() => void cmd('mark')}>
+            <button type="button" className="air-btn" disabled={!a.record || !rec.active} onClick={() => void cmd('mark')}>
               {t('Mark')}
             </button>
             <button type="button" className={`air-btn sq${ch.schedule?.length || ch.split ? ' on' : ''}`} aria-label={t('Schedule')} title={t('Schedule')} disabled={!r.record} onClick={() => setPlan(true)}>
@@ -489,9 +491,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
                 key={it.id}
                 className={`air-row${i === curIdx ? ' cur' : ''}${it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
                 draggable={r.play && !byRo}
-                onClick={() => r.play && void cmd('load', { index: i })}
+                onClick={() => a.play && void cmd('load', { index: i })}
                 onDoubleClick={async () => {
-                  if (!r.play) return;
+                  if (!a.play) return;
                   await cmd('load', { index: i });
                   void cmd('play');
                 }}

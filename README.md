@@ -40,6 +40,16 @@ Les players et les recorders de production d'un serveur Strata : six voies, A à
 sortie. Recorder : `R` enregistrer, `Maj+R` arrêter, `M` marque. Toutes : `S` écoute seule,
 `W` vue large, `Échap` retour.
 
+## Postes de travail
+
+L'antenne (lecture, pause, stop, suivant, précédent, chargement, recherche, IN / OUT en lecture,
+gang, REC, arrêt, marque) ne part que d'un poste de travail déclaré dans Core › Régies, et
+seulement sur les voies de ses régies : celles qui listent la voie et, pour un player, celle de sa
+sortie. Le Core le dit par `X-Strata-Station`, `X-Strata-Station-Name` et
+`X-Strata-Station-Rooms`. Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
+refuse l'antenne (403). Sur un poste, Air ne montre que les voies de ses régies. Le MOS, les
+programmations et le contrôle externe ne passent pas par un poste.
+
 ## Contrôle externe (Companion, Stream Deck, automates)
 
 Une API HTTP simple sous `/control/` (servie par le Core sans session), gardée par la clé de

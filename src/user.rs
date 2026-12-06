@@ -21,6 +21,44 @@ pub struct User {
     /// dit pas (aucun droit propre alors).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rights: Option<Vec<String>>,
+    /// Le poste de travail d'où vient la requête (déclaré dans Core › Régies), s'il en est un.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station: Option<Station>,
+}
+
+/// Un poste de travail et ses régies (`X-Strata-Station*`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Station {
+    pub id: String,
+    pub name: String,
+    pub rooms: Vec<String>,
+    /// Toutes les régies (Air lancé seul, en développement).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub any: bool,
+}
+
+impl Station {
+    pub fn from_headers(h: &axum::http::HeaderMap) -> Option<Station> {
+        let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let id = get("x-strata-station").filter(|v| !v.trim().is_empty())?;
+        Some(Station {
+            id,
+            name: decode(&get("x-strata-station-name").unwrap_or_default()),
+            rooms: get("x-strata-station-rooms")
+                .unwrap_or_default()
+                .split(',')
+                .map(|r| decode(r.trim()))
+                .filter(|r| !r.is_empty())
+                .collect(),
+            any: false,
+        })
+    }
+
+    /// Ce poste est-il dans l'une de ces régies ?
+    pub fn in_any(&self, rooms: &[String]) -> bool {
+        self.any || rooms.iter().any(|r| self.rooms.contains(r))
+    }
 }
 
 /// Un en-tête encodé en pourcentage.
@@ -66,15 +104,24 @@ impl User {
                     .map(str::to_string)
                     .collect()
             }),
+            station: Station::from_headers(h),
         })
     }
 
-    fn dev() -> User {
+    /// En développement : un administrateur local, sur un poste de toutes les régies (ou celui
+    /// que disent les en-têtes, pour essayer).
+    fn dev(h: &axum::http::HeaderMap) -> User {
         User {
             id: "dev".into(),
             name: "dev".into(),
             display: "Développement".into(),
             admin: true,
+            station: Some(Station::from_headers(h).unwrap_or(Station {
+                id: "dev".into(),
+                name: "Dev".into(),
+                any: true,
+                ..Station::default()
+            })),
             ..User::default()
         }
     }
@@ -88,7 +135,7 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
             return Ok(u);
         }
         if std::env::var("STRATA_AIR_DEV").is_ok_and(|v| v == "1") {
-            return Ok(User::dev());
+            return Ok(User::dev(&parts.headers));
         }
         Err((StatusCode::UNAUTHORIZED, "open Air from Strata Core".into()))
     }
@@ -112,5 +159,17 @@ mod tests {
             ("Ann Lévy", true, 2)
         );
         assert_eq!(decode("100%"), "100%");
+        assert!(u.station.is_none());
+        h.insert("x-strata-station", "s1".parse().unwrap());
+        h.insert("x-strata-station-name", "Poste%201".parse().unwrap());
+        h.insert(
+            "x-strata-station-rooms",
+            "R%C3%A9gie%20A,R%C3%A9gie%20B".parse().unwrap(),
+        );
+        let st = User::from_headers(&h).unwrap().station.unwrap();
+        assert_eq!(st.name, "Poste 1");
+        assert_eq!(st.rooms, vec!["Régie A".to_string(), "Régie B".to_string()]);
+        assert!(st.in_any(&["Régie B".to_string()]));
+        assert!(!st.in_any(&["Régie C".to_string()]));
     }
 }
