@@ -148,7 +148,23 @@ impl Decoder {
             ]
             .map(String::from),
         );
-        if audio {
+        // Toutes les pistes son, voie pour voie (un fichier qui grandit : celle d'Air, la première).
+        let graph = (audio && growing.is_none())
+            .then(|| media::audio_graph(&media::audio_tracks(path), channels))
+            .flatten();
+        if let (true, Some(g)) = (audio, &graph) {
+            a.extend([
+                "-filter_complex".into(),
+                g.clone(),
+                "-map".into(),
+                "[a]".into(),
+                "-ar".into(),
+                "48000".into(),
+                "-f".into(),
+                "f32le".into(),
+                "pipe:3".into(),
+            ]);
+        } else if audio {
             a.extend([
                 "-map".into(),
                 "0:a:0".into(),

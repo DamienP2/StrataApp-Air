@@ -184,11 +184,8 @@ impl Mos {
                 if !o.ready {
                     return Err("not ready".into());
                 }
-                let file = app.clips.new_file(&o.name, "mp4");
+                let (file, size) = app.mam.download(&app, &me, &o, &app.clips)?;
                 let path = app.clips.dir.join(&file);
-                let size = app.mam.download(&app, &me, &o, &path).inspect_err(|_| {
-                    let _ = std::fs::remove_file(&path);
-                })?;
                 let p = crate::media::probe(&path)
                     .filter(|p| p.video)
                     .ok_or_else(|| {

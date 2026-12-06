@@ -532,7 +532,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
             <input
               ref={fileInput}
               type="file"
-              accept="video/*,.mxf,.ts,.mov,.mp4"
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];

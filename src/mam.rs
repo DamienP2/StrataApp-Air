@@ -1,8 +1,8 @@
 //! Le MAM : les vidéos que les plugins du serveur donnent au MOS du Core (les extraits de LiveCut…),
 //! demandées au Core comme le fait une rédaction (`mosReqAll` sur son port bas, en local), et
-//! importées dans les clips d'Air. Le fichier est lu chez le plugin qui le donne (son chemin
-//! `objProxyPath`, sur son port local), au nom de la personne qui l'importe ; une adresse
-//! `http(s)://` complète est lue telle quelle, un chemin `objPath` de ce serveur est copié.
+//! importées dans les clips d'Air telles quelles, sans transcodage : l'original (`objPath`) chez
+//! le plugin qui le donne (sur son port local) ou un fichier de ce serveur, le proxy seulement
+//! faute d'original ; une adresse `http(s)://` complète est lue telle quelle.
 use serde::Serialize;
 use std::{
     io::{Read, Write},
@@ -233,24 +233,59 @@ impl Mam {
     }
 
     /// Le fichier de l'objet copié dans `dest`.
-    pub fn download(&self, app: &App, me: &User, o: &Obj, dest: &Path) -> Result<u64, String> {
-        let mut out = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    /// Copie l'objet dans les clips, tel quel : son original (`objPath`) d'abord, le proxy
+    /// seulement s'il n'y en a pas. Rend le fichier (dans `lib.dir`) et sa taille.
+    pub fn download(
+        &self,
+        app: &App,
+        me: &User,
+        o: &Obj,
+        lib: &crate::clips::Library,
+    ) -> Result<(String, u64), String> {
         let local = o.path.strip_prefix("file://").unwrap_or(&o.path);
+        let mut tries: Vec<&str> = Vec::new();
         if !local.is_empty() && Path::new(local).is_absolute() && Path::new(local).is_file() {
-            let mut f = std::fs::File::open(local).map_err(|e| e.to_string())?;
-            return std::io::copy(&mut f, &mut out).map_err(|e| e.to_string());
+            tries.push(local);
+        } else if o.path.starts_with("http") || o.path.starts_with('/') {
+            tries.push(&o.path);
         }
-        let src = if !o.proxy.is_empty() {
-            o.proxy.clone()
-        } else if o.path.starts_with("http") {
-            o.path.clone()
-        } else {
-            return Err("this media has no file to read".into());
-        };
-        let mut body = Self::open(app, me, o, &src)?;
-        let mut r = body.with_config().limit(u64::MAX).reader();
-        std::io::copy(&mut r, &mut out).map_err(|e| e.to_string())
+        if !o.proxy.is_empty() {
+            tries.push(&o.proxy);
+        }
+        let mut err = String::from("this media has no file to read");
+        for src in tries {
+            let file = lib.new_file(&o.name, &ext_of(src));
+            let path = lib.dir.join(&file);
+            let r = (|| -> Result<u64, String> {
+                let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+                if src == local && Path::new(src).is_file() {
+                    let mut f = std::fs::File::open(src).map_err(|e| e.to_string())?;
+                    return std::io::copy(&mut f, &mut out).map_err(|e| e.to_string());
+                }
+                let mut body = Self::open(app, me, o, src)?;
+                let mut rd = body.with_config().limit(u64::MAX).reader();
+                std::io::copy(&mut rd, &mut out).map_err(|e| e.to_string())
+            })();
+            match r {
+                Ok(n) if n > 0 => return Ok((file, n)),
+                Ok(_) => err = "the file is empty".into(),
+                Err(e) => err = e,
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+        Err(err)
     }
+}
+
+/// L'extension d'un chemin ou d'une adresse (`mp4` si elle n'en dit rien).
+fn ext_of(src: &str) -> String {
+    src.split(['?', '#'])
+        .next()
+        .and_then(|p| p.rsplit('/').next())
+        .and_then(|p| p.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "mp4".into())
 }
 
 #[cfg(test)]
@@ -263,6 +298,9 @@ mod tests {
 <mosObj><objID>livecut:c1</objID><objSlug>Grève</objSlug><objGroup>REC 1</objGroup><objType>VIDEO</objType><objTB>50</objTB><objRev>1</objRev><objDur>500</objDur><objAir>READY</objAir><objPaths><objProxyPath techDescription="MP4">/api/clips/c1/download?inline=1</objProxyPath><objProxyPath techDescription="JPEG">/api/clips/c1/thumb.jpg</objProxyPath></objPaths><description>a</description></mosObj>
 <mosObj><objID>graphics:x</objID><objSlug>Synthé</objSlug><objType>STILL</objType></mosObj>
 </mosListAll></mos>"#;
+        assert_eq!(ext_of("/api/clips/c1/download?inline=1"), "mp4");
+        assert_eq!(ext_of("/media/Sujet.MXF"), "mxf");
+        assert_eq!(ext_of("https://x/a.b/file.m2ts?t=1"), "m2ts");
         let l = parse(xml);
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].dur_ms, 10_000);

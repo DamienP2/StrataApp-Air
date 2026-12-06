@@ -245,6 +245,69 @@ pub struct Probed {
     pub format: String,
 }
 
+/// Les voies de chaque piste son d'un fichier, dans l'ordre (gardé par fichier et date).
+pub fn audio_tracks(path: &Path) -> Vec<u32> {
+    type Cache = Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Vec<u32>)>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let when = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((t, l)) = cache.lock().unwrap().get(path) {
+        if Some(*t) == when {
+            return l.clone();
+        }
+    }
+    let l: Vec<u32> = Command::new(ffprobe())
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=channels",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .and_then(|v| v["streams"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|s| s["channels"].as_u64().unwrap_or(1).clamp(1, 64) as u32)
+        .collect();
+    if let Some(t) = when {
+        cache
+            .lock()
+            .unwrap()
+            .insert(path.to_path_buf(), (t, l.clone()));
+    }
+    l
+}
+
+/// Le filtre qui met toutes les pistes son, voie pour voie, sur les `out` voies de sortie (sans
+/// mélange : la voie n du fichier sur la voie n ; un son mono sur les deux premières).
+pub fn audio_graph(tracks: &[u32], out: u32) -> Option<String> {
+    let total: u32 = tracks.iter().sum();
+    if total == 0 || out == 0 {
+        return None;
+    }
+    let inputs: String = (0..tracks.len()).map(|i| format!("[0:a:{i}]")).collect();
+    let merge = if tracks.len() > 1 {
+        format!("{inputs}amerge=inputs={},", tracks.len())
+    } else {
+        inputs
+    };
+    let map: Vec<String> = if total == 1 {
+        (0..out.min(2)).map(|c| format!("c{c}=c0")).collect()
+    } else {
+        (0..out.min(total)).map(|c| format!("c{c}=c{c}")).collect()
+    };
+    Some(format!("{merge}pan={out}c|{}[a]", map.join("|")))
+}
+
 /// La durée, les flux et le format d'un fichier.
 pub fn probe(path: &Path) -> Option<Probed> {
     let out = Command::new(ffprobe())
@@ -332,6 +395,28 @@ pub fn jpeg(buf: &[u8], w: u32, h: u32, width: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_audio_track() {
+        // Huit pistes mono (MXF) : chacune sur sa voie.
+        assert_eq!(
+            audio_graph(&[1; 8], 8).unwrap(),
+            "[0:a:0][0:a:1][0:a:2][0:a:3][0:a:4][0:a:5][0:a:6][0:a:7]amerge=inputs=8,pan=8c|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4|c5=c5|c6=c6|c7=c7[a]"
+        );
+        assert_eq!(
+            audio_graph(&[2], 8).unwrap(),
+            "[0:a:0]pan=8c|c0=c0|c1=c1[a]"
+        );
+        assert_eq!(
+            audio_graph(&[1], 2).unwrap(),
+            "[0:a:0]pan=2c|c0=c0|c1=c0[a]"
+        );
+        assert_eq!(
+            audio_graph(&[16], 4).unwrap(),
+            "[0:a:0]pan=4c|c0=c0|c1=c1|c2=c2|c3=c3[a]"
+        );
+        assert!(audio_graph(&[], 8).is_none());
+    }
 
     #[test]
     fn formats() {

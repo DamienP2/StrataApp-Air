@@ -445,7 +445,11 @@ async fn set_playlist(
         .update_channel(&id, |c| {
             // Un élément d'un conducteur le reste (sa référence ne vient que d'Air).
             for i in items.iter_mut() {
-                i.mos = c.playlist.iter().find(|o| o.id == i.id).and_then(|o| o.mos.clone());
+                i.mos = c
+                    .playlist
+                    .iter()
+                    .find(|o| o.id == i.id)
+                    .and_then(|o| o.mos.clone());
             }
             c.playlist = items;
             Ok(())
@@ -506,7 +510,13 @@ async fn upload(
     need(&s, &me, "air.clips")?;
     let full = q.name.trim().to_string();
     let (stem, ext) = match full.rsplit_once('.') {
-        Some((a, b)) if !a.is_empty() && b.len() <= 5 => (a.to_string(), b.to_ascii_lowercase()),
+        Some((a, b))
+            if !a.is_empty()
+                && (1..=5).contains(&b.len())
+                && b.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (a.to_string(), b.to_ascii_lowercase())
+        }
         _ => (full.clone(), "mp4".into()),
     };
     let file = s.clips.new_file(&stem, &ext);
@@ -719,23 +729,8 @@ async fn mam_import(
         if !o.ready {
             return Err("this media is not ready yet".into());
         }
-        let ext = o
-            .proxy
-            .split('?')
-            .next()
-            .and_then(|p| p.rsplit_once('.'))
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .filter(|e| e.len() <= 4 && e.chars().all(|c| c.is_ascii_alphanumeric()))
-            .unwrap_or_else(|| "mp4".into());
-        let file = s.clips.new_file(&o.name, &ext);
+        let (file, size) = s.mam.download(&s, &me, &o, &s.clips)?;
         let path = s.clips.dir.join(&file);
-        let size = match s.mam.download(&s, &me, &o, &path) {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = std::fs::remove_file(&path);
-                return Err(e);
-            }
-        };
         let Some(p) = media::probe(&path).filter(|p| p.video) else {
             let _ = std::fs::remove_file(&path);
             return Err("this is not a video file".into());
