@@ -1,0 +1,55 @@
+id = "air"
+name = "Strata Air"
+version = "0.1.0"
+icon = "recplay"
+port = 8105
+access = "/strata/access"
+settings = "/strata/settings"
+
+[requires]
+core = ">=0.5.104, <1"
+
+[run]
+command = "bin/strata-air"
+
+[outputs]
+name = "Sorties"
+
+[mos]
+kind = "playout"
+channels = "/strata/mos/channels"
+
+[[storage]]
+id = "clips"
+name = "Clips"
+description = "Les enregistrements et les clips des players."
+local = true
+
+[[rights]]
+id = "air.access"
+group = "Air"
+name = "Accès"
+default = true
+
+[[rights]]
+id = "air.play"
+group = "Air"
+name = "Piloter les players"
+
+[[rights]]
+id = "air.record"
+group = "Air"
+name = "Enregistrer"
+
+[[rights]]
+id = "air.setup"
+group = "Air"
+name = "Changer le type, la sortie et la source"
+
+[[rights]]
+id = "air.clips"
+group = "Air"
+name = "Gérer les clips"
+
+[scopes]
+app_sources = true

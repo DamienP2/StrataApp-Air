@@ -1,0 +1,99 @@
+// La coquille d'Air : barre du haut (disque restant, colonnes / rangées, heure du serveur) et les
+// six voies, en colonnes ou en rangées au choix de chacun.
+import { useEffect, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
+import { TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
+import { usePoll } from './poll';
+import { ServerClock } from './clock';
+import { ChannelPanel } from './Channel';
+import type { AirState, Clip, Dest, Me, Source } from './types';
+
+type Layout = 'cols' | 'rows';
+
+const LAYOUT_KEY = 'air.layout';
+
+function savedLayout(): Layout {
+  try {
+    return localStorage.getItem(LAYOUT_KEY) === 'rows' ? 'rows' : 'cols';
+  } catch {
+    return 'cols';
+  }
+}
+
+function themeNow(): 'light' | 'dark' {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
+
+/** « 2 h 14 », « 35 min ». */
+function left(s: number): string {
+  const m = Math.floor(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
+}
+
+export function App() {
+  const me = usePoll<Me>('/api/me', 30000);
+  if (!me) return null;
+  return <Main me={me} />;
+}
+
+function Main({ me }: { me: Me }) {
+  useLang();
+  const st = usePoll<AirState>('/api/state', 250);
+  const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
+  const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
+  const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
+  const [layout, setLayout] = useState<Layout>(savedLayout);
+  const [theme, setThemeState] = useState(themeNow());
+  useEffect(() => {
+    setLang((me.user.lang || 'fr') as 'fr' | 'en');
+    if (me.user.theme) {
+      setTheme(me.user.theme as ThemePref);
+      setThemeState(themeNow());
+    }
+  }, [me.user.lang, me.user.theme]);
+  const pick = (l: Layout) => {
+    setLayout(l);
+    try {
+      localStorage.setItem(LAYOUT_KEY, l);
+    } catch {
+      /* navigation privée */
+    }
+  };
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    setThemeState(next);
+  };
+  const secs = st?.disk.seconds;
+  return (
+    <div className="air">
+      <TopBar
+        module="Air"
+        end={
+          <>
+            {secs != null && <span className={`air-disk${secs < 1800 ? ' warn' : ''}`}>{t('Disk · {time} left', { time: left(secs) })}</span>}
+            <span role="group" aria-label={t('Layout')} className="air-layout">
+              <button type="button" className={layout === 'cols' ? 'on' : ''} onClick={() => pick('cols')}>
+                {t('Columns')}
+              </button>
+              <button type="button" className={layout === 'rows' ? 'on' : ''} onClick={() => pick('rows')}>
+                {t('Rows')}
+              </button>
+            </span>
+            <ServerClock name={me.server} />
+            <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+            <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? t('Server administrator') : undefined} named onSignOut={() => (location.href = '/')} />
+          </>
+        }
+      />
+      {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
+      <main className={`air-grid ${layout}`}>
+        {st?.channels.map((c) => (
+          <ChannelPanel key={c.id} ch={c} fps={st.fps} format={st.format} me={me} dests={dests} sources={sources} clips={clips} />
+        ))}
+      </main>
+    </div>
+  );
+}

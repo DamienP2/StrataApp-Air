@@ -1,0 +1,110 @@
+//! Les six voies d'Air (A à F) : chacune player ou recorder, sa sortie ou sa source, sa playlist.
+//! Gardées dans `channels.json`.
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const IDS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Player,
+    Recorder,
+}
+
+/// Ce que fait le player à la fin d'un élément.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Enchaîne le suivant.
+    #[default]
+    Next,
+    /// Reprend l'élément.
+    Loop,
+    /// Prépare le suivant, en pause sur sa première image.
+    Cue,
+    /// Noir, le suivant prêt.
+    Stop,
+    /// Reste sur la dernière image.
+    Hold,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Item {
+    pub id: u64,
+    pub clip: String,
+    pub mode: Mode,
+    pub in_ms: Option<u64>,
+    pub out_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Channel {
+    pub id: String,
+    pub kind: Kind,
+    /// Player : la destination du Core.
+    pub output: String,
+    /// Recorder : la source du Core.
+    pub source: String,
+    /// Recorder : le nom du prochain clip.
+    pub name: String,
+    pub playlist: Vec<Item>,
+}
+
+fn file(dir: &Path) -> std::path::PathBuf {
+    dir.join("channels.json")
+}
+
+/// Les six voies : les dernières gardées, A à D en players et E, F en recorders au départ.
+pub fn load(dir: &Path) -> Vec<Channel> {
+    let saved: Vec<Channel> = std::fs::read_to_string(file(dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    IDS.iter()
+        .enumerate()
+        .map(|(i, id)| {
+            saved
+                .iter()
+                .find(|c| c.id == *id)
+                .cloned()
+                .unwrap_or_else(|| Channel {
+                    id: id.to_string(),
+                    kind: if i < 4 { Kind::Player } else { Kind::Recorder },
+                    ..Channel::default()
+                })
+        })
+        .collect()
+}
+
+pub fn save(dir: &Path, chans: &[Channel]) -> std::io::Result<()> {
+    let tmp = file(dir).with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(chans).unwrap_or_default())?;
+    std::fs::rename(tmp, file(dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("air-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = load(&dir);
+        assert_eq!(c.len(), 6);
+        assert_eq!(c[4].kind, Kind::Recorder);
+        c[0].playlist.push(Item {
+            id: 1,
+            clip: "c1".into(),
+            mode: Mode::Loop,
+            ..Item::default()
+        });
+        save(&dir, &c).unwrap();
+        assert_eq!(load(&dir)[0].playlist[0].mode, Mode::Loop);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

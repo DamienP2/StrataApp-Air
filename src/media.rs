@@ -1,0 +1,364 @@
+//! Ce qui touche aux images et au son : le format de sortie, ffmpeg (lancé avec un tube de plus en
+//! fd 3, tué avec Air), ffprobe et les aperçus JPEG.
+use std::{
+    io::{BufRead, BufReader},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+};
+
+/// Le format des players : taille, cadence des images (pas des trames), entrelacé ou non.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    pub w: u32,
+    pub h: u32,
+    pub num: u32,
+    pub den: u32,
+    pub interlaced: bool,
+}
+
+pub const FORMATS: [&str; 9] = [
+    "1080i50",
+    "1080p25",
+    "1080p50",
+    "720p50",
+    "2160p25",
+    "2160p50",
+    "1080i59.94",
+    "1080p29.97",
+    "720p59.94",
+];
+
+impl Format {
+    /// « 1080i50 », « 720p59.94 » (en entrelacé : des trames par seconde).
+    pub fn parse(s: &str) -> Format {
+        let s = if FORMATS.contains(&s) { s } else { "1080i50" };
+        let at = s.find(['i', 'p']).unwrap_or(4);
+        let h: u32 = s[..at].parse().unwrap_or(1080);
+        let interlaced = &s[at..at + 1] == "i";
+        let r = &s[at + 1..];
+        let (mut num, mut den) = match r {
+            "59.94" => (60000, 1001),
+            "29.97" => (30000, 1001),
+            _ => (r.parse().unwrap_or(25), 1),
+        };
+        if interlaced {
+            if den == 1 {
+                num /= 2;
+            } else {
+                den *= 2;
+            }
+        }
+        let w = match h {
+            720 => 1280,
+            2160 => 3840,
+            _ => 1920,
+        };
+        Format {
+            w,
+            h,
+            num,
+            den,
+            interlaced,
+        }
+    }
+
+    /// Les images par seconde, arrondies (le compte du timecode).
+    pub fn fps(&self) -> u32 {
+        ((self.num as f64 / self.den.max(1) as f64).round() as u32).max(1)
+    }
+
+    /// La durée d'une image.
+    pub fn frame(&self) -> std::time::Duration {
+        std::time::Duration::from_nanos(1_000_000_000 * self.den as u64 / self.num.max(1) as u64)
+    }
+
+    /// L'instant de l'image `n` (ms).
+    pub fn ms_of(&self, n: u64) -> u64 {
+        n * 1000 * self.den as u64 / self.num.max(1) as u64
+    }
+
+    /// Les échantillons à 48 kHz de l'image `n` (1920 en 25 i/s ; 1601 ou 1602 en 29,97).
+    pub fn samples(&self, n: u64) -> usize {
+        let at = |k: u64| k * 48_000 * self.den as u64 / self.num.max(1) as u64;
+        (at(n + 1) - at(n)) as usize
+    }
+
+    pub fn video(&self) -> strata_mxl::Video {
+        strata_mxl::Video {
+            width: self.w,
+            height: self.h,
+            rate: (self.num, self.den),
+            interlaced: self.interlaced,
+        }
+    }
+
+    /// Une image UYVY noire.
+    pub fn black(&self) -> Vec<u8> {
+        [0x80u8, 0x10].repeat((self.w * self.h) as usize)
+    }
+}
+
+/// Le programme : `STRATA_FFMPEG`, sinon `ffmpeg` du système.
+pub fn ffmpeg() -> PathBuf {
+    std::env::var_os("STRATA_FFMPEG")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+}
+
+/// ffprobe : `STRATA_FFPROBE`, sinon à côté de ffmpeg.
+pub fn ffprobe() -> PathBuf {
+    if let Some(p) = std::env::var_os("STRATA_FFPROBE").filter(|s| !s.is_empty()) {
+        return PathBuf::from(p);
+    }
+    let f = ffmpeg();
+    match f.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(dir) => dir.join("ffprobe"),
+        None => PathBuf::from("ffprobe"),
+    }
+}
+
+/// Un ffmpeg lancé : stdout, et fd 3 (un second tube de sortie) si demandé.
+pub struct Proc {
+    pub child: Child,
+    pub fd3: Option<std::fs::File>,
+    /// Les dernières erreurs dites par ffmpeg.
+    pub errors: Arc<Mutex<Vec<String>>>,
+}
+
+impl Proc {
+    pub fn last_error(&self) -> Option<String> {
+        self.errors.lock().unwrap().last().cloned()
+    }
+
+    /// Arrêt propre (SIGINT : ffmpeg ferme son fichier), puis tué au bout de `wait`.
+    pub fn stop(&mut self, wait: std::time::Duration) {
+        // SAFETY: a signal to our own child.
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGINT);
+        }
+        let t = std::time::Instant::now();
+        while t.elapsed() < wait {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+fn pipe() -> Result<(OwnedFd, OwnedFd), String> {
+    let mut fds = [0 as RawFd; 2];
+    // SAFETY: two descriptors written by the kernel, owned once returned.
+    let r = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
+    if r != 0 {
+        return Err(format!("pipe: {}", std::io::Error::last_os_error()));
+    }
+    // SAFETY: fresh descriptors from pipe2.
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+/// Lance ffmpeg avec `args` : stdout en tube si `stdout`, un tube de sortie en fd 3 si `fd3`.
+pub fn spawn(args: &[String], stdout: bool, fd3: bool) -> Result<Proc, String> {
+    let mut cmd = Command::new(ffmpeg());
+    cmd.args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error"]);
+    cmd.args(args);
+    cmd.stdin(Stdio::null());
+    cmd.stdout(if stdout {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    cmd.stderr(Stdio::piped());
+    let (mine, theirs) = if fd3 {
+        let (r, w) = pipe()?;
+        (Some(r), Some(w))
+    } else {
+        (None, None)
+    };
+    let theirs_raw = theirs.as_ref().map(AsRawFd::as_raw_fd);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if let Some(fd) = theirs_raw {
+                let r = if fd == 3 {
+                    libc::fcntl(3, libc::F_SETFD, 0)
+                } else {
+                    libc::dup2(fd, 3)
+                };
+                if r < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start ffmpeg ({}): {e}", ffmpeg().display()))?;
+    drop(theirs);
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    if let Some(err) = child.stderr.take() {
+        let errors = errors.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    continue;
+                }
+                let mut e = errors.lock().unwrap();
+                e.push(line);
+                if e.len() > 5 {
+                    e.remove(0);
+                }
+            }
+        });
+    }
+    Ok(Proc {
+        child,
+        fd3: mine.map(std::fs::File::from),
+        errors,
+    })
+}
+
+/// Ce que ffprobe dit d'un fichier.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Probed {
+    pub dur_ms: u64,
+    pub video: bool,
+    pub audio: bool,
+    /// « 1080i50 · h264 ».
+    pub format: String,
+}
+
+/// La durée, les flux et le format d'un fichier.
+pub fn probe(path: &Path) -> Option<Probed> {
+    let out = Command::new(ffprobe())
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:stream=codec_type,codec_name,height,r_frame_rate,field_order",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let dur = v["format"]["duration"]
+        .as_str()
+        .and_then(|d| d.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let streams = v["streams"].as_array().cloned().unwrap_or_default();
+    let vs = streams.iter().find(|s| s["codec_type"] == "video");
+    let audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let format = vs
+        .map(|s| {
+            let h = s["height"].as_u64().unwrap_or(0);
+            let rate = s["r_frame_rate"]
+                .as_str()
+                .and_then(|r| r.split_once('/'))
+                .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?.max(1.0)))
+                .unwrap_or(0.0);
+            let fo = s["field_order"].as_str().unwrap_or("progressive");
+            let i = fo != "progressive" && fo != "unknown";
+            let r = if i { rate * 2.0 } else { rate };
+            let r = (r * 100.0).round() / 100.0;
+            let codec = s["codec_name"].as_str().unwrap_or("");
+            format!("{h}{}{r} · {codec}", if i { 'i' } else { 'p' })
+        })
+        .unwrap_or_default();
+    Some(Probed {
+        dur_ms: (dur * 1000.0) as u64,
+        video: vs.is_some(),
+        audio,
+        format,
+    })
+}
+
+/// Un aperçu JPEG d'une image UYVY 8 bits, large d'environ `width` pixels.
+pub fn jpeg(buf: &[u8], w: u32, h: u32, width: u32) -> Result<Vec<u8>, String> {
+    let stride = w as usize * 2;
+    if w < 2 || h < 2 || buf.len() < stride * h as usize {
+        return Err("no picture yet".into());
+    }
+    let step = w.div_ceil(width.max(16)).max(1);
+    let (ow, oh) = (w / step, h / step);
+    let mut rgb = Vec::with_capacity((ow * oh * 3) as usize);
+    for oy in 0..oh {
+        let row = &buf[(oy * step) as usize * stride..];
+        for ox in 0..ow {
+            let x = ((ox * step) as usize).min((w as usize & !1).saturating_sub(1));
+            let p = (x & !1) * 2;
+            let (cb, y, cr) = (
+                row[p] as f32 - 128.0,
+                row[p + 1 + 2 * (x & 1)] as f32 - 16.0,
+                row[p + 2] as f32 - 128.0,
+            );
+            // BT.709, plage limitée.
+            let yy = 1.164 * y;
+            let px = [
+                yy + 1.793 * cr,
+                yy - 0.213 * cb - 0.533 * cr,
+                yy + 2.112 * cb,
+            ];
+            rgb.extend(px.iter().map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+    }
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 72)
+        .encode(&rgb, ow as u16, oh as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats() {
+        let f = Format::parse("1080i50");
+        assert_eq!(
+            (f.w, f.h, f.num, f.den, f.interlaced),
+            (1920, 1080, 25, 1, true)
+        );
+        assert_eq!(f.fps(), 25);
+        assert_eq!(f.samples(0), 1920);
+        let f = Format::parse("1080i59.94");
+        assert_eq!((f.num, f.den), (60000, 2002));
+        assert_eq!(f.fps(), 30);
+        assert_eq!((0..5).map(|n| f.samples(n)).sum::<usize>(), 8008);
+        let f = Format::parse("720p59.94");
+        assert_eq!(
+            (f.w, f.num, f.den, f.interlaced),
+            (1280, 60000, 1001, false)
+        );
+        assert_eq!(Format::parse("x"), Format::parse("1080i50"));
+        assert_eq!(Format::parse("2160p50").w, 3840);
+        assert_eq!(Format::parse("1080p25").ms_of(25), 1000);
+    }
+
+    #[test]
+    fn black_jpeg() {
+        let f = Format::parse("720p50");
+        assert!(jpeg(&f.black(), f.w, f.h, 320).is_ok());
+    }
+}

@@ -1,0 +1,234 @@
+//! Les clips d'Air : les enregistrements des recorders et les fichiers importés, dans l'espace
+//! `clips` que le Core donne (`STRATA_STORAGE_CLIPS`). La liste est gardée dans `clips.json`.
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Clip {
+    pub id: String,
+    pub name: String,
+    /// Le fichier, dans le dossier des clips.
+    pub file: String,
+    pub dur_ms: u64,
+    /// En cours d'enregistrement (lisible quand même : il grandit).
+    pub recording: bool,
+    /// Créé (ms depuis 1970).
+    pub created: u64,
+    /// Le recorder qui l'a enregistré (« E »), vide : importé.
+    pub channel: String,
+    /// La source enregistrée (son libellé).
+    pub source: String,
+    /// Les marques posées pendant l'enregistrement (ms depuis le début).
+    pub markers: Vec<u64>,
+    pub size: u64,
+    /// « 1080i50 · h264 ».
+    pub format: String,
+    pub audio: bool,
+}
+
+pub struct Library {
+    pub dir: PathBuf,
+    db: PathBuf,
+    clips: Mutex<Vec<Clip>>,
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Un nom de fichier sûr d'après un nom de clip.
+pub fn file_stem(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    let s = s.trim_matches('_').to_string();
+    if s.is_empty() {
+        "clip".into()
+    } else {
+        s
+    }
+}
+
+impl Library {
+    pub fn open(dir: PathBuf, data: &Path) -> Library {
+        let _ = std::fs::create_dir_all(&dir);
+        let db = data.join("clips.json");
+        let mut clips: Vec<Clip> = std::fs::read_to_string(&db)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        // Un enregistrement coupé par un arrêt d'Air : fini, à sa taille.
+        for c in clips.iter_mut().filter(|c| c.recording) {
+            c.recording = false;
+            if let Some(p) = crate::media::probe(&dir.join(&c.file)) {
+                c.dur_ms = p.dur_ms;
+            }
+        }
+        clips.retain(|c| dir.join(&c.file).exists());
+        let lib = Library {
+            dir,
+            db,
+            clips: Mutex::new(clips),
+        };
+        lib.save();
+        lib
+    }
+
+    fn save(&self) {
+        let v = serde_json::to_vec_pretty(&*self.clips.lock().unwrap()).unwrap_or_default();
+        let tmp = self.db.with_extension("json.tmp");
+        if std::fs::write(&tmp, v).is_ok() {
+            let _ = std::fs::rename(tmp, &self.db);
+        }
+    }
+
+    pub fn list(&self) -> Vec<Clip> {
+        self.clips.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Clip> {
+        self.clips
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+    }
+
+    pub fn path(&self, c: &Clip) -> PathBuf {
+        self.dir.join(&c.file)
+    }
+
+    /// Un fichier libre pour `name` (`.ext`).
+    pub fn new_file(&self, name: &str, ext: &str) -> String {
+        let stem = file_stem(name);
+        let mut f = format!("{stem}.{ext}");
+        let mut n = 2;
+        while self.dir.join(&f).exists() {
+            f = format!("{stem}_{n}.{ext}");
+            n += 1;
+        }
+        f
+    }
+
+    pub fn new_id(&self) -> String {
+        let l = self.clips.lock().unwrap();
+        let mut n = now_ms();
+        while l.iter().any(|c| c.id == format!("c{n}")) {
+            n += 1;
+        }
+        format!("c{n}")
+    }
+
+    pub fn add(&self, c: Clip) {
+        self.clips.lock().unwrap().push(c);
+        self.save();
+    }
+
+    /// Change un clip ; `save` : l'écrire aussitôt (pas pour la durée qui avance chaque seconde).
+    pub fn update(&self, id: &str, save: bool, f: impl FnOnce(&mut Clip)) -> Option<Clip> {
+        let out = {
+            let mut l = self.clips.lock().unwrap();
+            let c = l.iter_mut().find(|c| c.id == id)?;
+            f(c);
+            c.clone()
+        };
+        if save {
+            self.save();
+        }
+        Some(out)
+    }
+
+    /// Retire un clip et son fichier.
+    pub fn remove(&self, id: &str) -> Option<Clip> {
+        let c = {
+            let mut l = self.clips.lock().unwrap();
+            let i = l.iter().position(|c| c.id == id)?;
+            l.remove(i)
+        };
+        let _ = std::fs::remove_file(self.dir.join(&c.file));
+        self.save();
+        Some(c)
+    }
+
+    /// L'espace pris par les clips.
+    pub fn used(&self) -> u64 {
+        self.clips.lock().unwrap().iter().map(|c| c.size).sum()
+    }
+
+    /// Le débit moyen des clips (bits par seconde), 30 Mb/s sans clip assez long.
+    pub fn bitrate(&self) -> u64 {
+        let l = self.clips.lock().unwrap();
+        let (bytes, ms) = l
+            .iter()
+            .filter(|c| c.dur_ms > 10_000)
+            .fold((0u64, 0u64), |(b, m), c| (b + c.size, m + c.dur_ms));
+        (bytes * 8 * 1000)
+            .checked_div(ms)
+            .map_or(30_000_000, |b| b.max(1_000_000))
+    }
+}
+
+/// La place libre sur le disque d'un dossier.
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs fills the struct given.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stems_and_library() {
+        assert_eq!(file_stem("ITW maire / 2031"), "ITW_maire___2031");
+        assert_eq!(file_stem("///"), "clip");
+        let dir = std::env::temp_dir().join(format!("air-test-{}", now_ms()));
+        let lib = Library::open(dir.join("clips"), &dir);
+        let f = lib.new_file("Météo", "ts");
+        assert_eq!(f, "Météo.ts");
+        std::fs::write(lib.dir.join(&f), b"x").unwrap();
+        assert_eq!(lib.new_file("Météo", "ts"), "Météo_2.ts");
+        let id = lib.new_id();
+        lib.add(Clip {
+            id: id.clone(),
+            name: "Météo".into(),
+            file: f,
+            size: 1,
+            ..Clip::default()
+        });
+        assert_eq!(lib.used(), 1);
+        lib.update(&id, true, |c| c.name = "M".into());
+        assert_eq!(
+            Library::open(dir.join("clips"), &dir)
+                .get(&id)
+                .unwrap()
+                .name,
+            "M"
+        );
+        assert!(lib.remove(&id).is_some());
+        assert!(lib.list().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

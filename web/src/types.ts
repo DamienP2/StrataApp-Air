@@ -1,0 +1,108 @@
+// Ce que le serveur d'Air répond.
+export type Kind = 'player' | 'recorder';
+export type Mode = 'next' | 'loop' | 'cue' | 'stop' | 'hold';
+export const MODES: Mode[] = ['next', 'loop', 'cue', 'stop', 'hold'];
+
+export interface Me {
+  user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string };
+  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean };
+  version: string;
+  server: string;
+  cockpit?: string | null;
+}
+
+export interface Item {
+  id: number;
+  clip: string;
+  mode: Mode;
+  inMs: number | null;
+  outMs: number | null;
+  name: string;
+  durMs: number;
+  recording: boolean;
+  missing: boolean;
+}
+
+export interface Play {
+  state: 'idle' | 'cued' | 'playing' | 'paused' | 'held' | 'stopped';
+  index: number | null;
+  item: number | null;
+  posMs: number;
+  inMs: number;
+  outMs: number | null;
+  error: string | null;
+  starved: boolean;
+  output: boolean;
+}
+
+export interface Rec {
+  active: boolean;
+  clip: string | null;
+  elapsedMs: number;
+  error: string | null;
+}
+
+export interface Channel {
+  id: string;
+  kind: Kind;
+  output: string;
+  source: string;
+  name: string;
+  playlist: Item[];
+  play: Play | null;
+  rec: Rec;
+}
+
+export interface AirState {
+  format: string;
+  fps: number;
+  mxl: boolean;
+  disk: { bytes: number | null; seconds: number | null };
+  channels: Channel[];
+}
+
+export interface Clip {
+  id: string;
+  name: string;
+  durMs: number;
+  recording: boolean;
+  created: number;
+  channel: string;
+  source: string;
+  markers: number[];
+  format: string;
+}
+
+export interface Dest {
+  id: string;
+  name: string;
+  kind: string;
+  room: string | null;
+  usedBy: string | null;
+  enabled: boolean;
+}
+
+export interface Source {
+  key: string;
+  label: string;
+  kind: string;
+  relay: boolean;
+  settling: boolean;
+  disconnected: boolean;
+}
+
+const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');
+
+/** « 00:01:12:08 » à `fps` images par seconde. */
+export function tc(ms: number, fps: number): string {
+  const total = Math.max(0, Math.floor((ms * fps) / 1000));
+  const f = total % fps;
+  const s = Math.floor(total / fps);
+  return `${pad(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}:${pad(f)}`;
+}
+
+/** « 01:45 » (ou « 1:02:10 »). */
+export function dur(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}` : `${pad(s / 60)}:${pad(s % 60)}`;
+}

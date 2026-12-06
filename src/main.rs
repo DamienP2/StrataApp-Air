@@ -1,0 +1,406 @@
+//! Strata Air : six voies (A à F), chacune player ou recorder. Un player lit sa playlist vers une
+//! sortie du Core (SDI, ST 2110, NDI, flux réseau) ; un recorder enregistre une source du Core,
+//! lisible par les players pendant qu'elle s'enregistre. Une appli derrière le Core
+//! (docs/APPLIS.md du Core) : elle écoute sur `STRATA_APP_BIND`, le Core la relaie et dit qui est
+//! connecté.
+mod api;
+mod clips;
+mod core;
+mod dests;
+mod media;
+mod player;
+mod recorder;
+mod state;
+mod strata;
+mod user;
+
+use axum::{
+    extract::State,
+    http::{header, HeaderMap, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, RwLock},
+    time::Duration,
+};
+use strata_mxl::Mxl;
+use user::User;
+
+pub type ApiResult<T> = Result<T, (StatusCode, String)>;
+
+/// Du travail bloquant (ffmpeg, appels au Core) hors des fils d'axum.
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// Une régie : son nom et les sorties qui sont à elle.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Room {
+    pub name: String,
+    pub items: Vec<String>,
+}
+
+/// Les réglages d'Air (`settings.json`), réglés dans le Core.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// Le format des players (« 1080i50 »).
+    pub format: String,
+    /// Les canaux de son des players.
+    pub audio_channels: u32,
+    /// Les sorties par régie.
+    pub rooms: Vec<Room>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            format: "1080i50".into(),
+            audio_channels: 8,
+            rooms: Vec::new(),
+        }
+    }
+}
+
+impl Settings {
+    fn file(dir: &Path) -> PathBuf {
+        dir.join("settings.json")
+    }
+
+    pub fn load(dir: &Path) -> Settings {
+        let mut s: Settings = std::fs::read_to_string(Self::file(dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        s.clamp();
+        s
+    }
+
+    pub(crate) fn clamp(&mut self) {
+        if !media::FORMATS.contains(&self.format.as_str()) {
+            self.format = "1080i50".into();
+        }
+        if ![2, 4, 8, 16].contains(&self.audio_channels) {
+            self.audio_channels = 8;
+        }
+        self.rooms.retain(|r| !r.name.trim().is_empty());
+        for r in &mut self.rooms {
+            r.name = r.name.trim().to_string();
+        }
+    }
+
+    pub(crate) fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let tmp = Self::file(dir).with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
+        std::fs::rename(tmp, Self::file(dir))
+    }
+
+    /// La régie d'une sortie.
+    pub fn room_of(&self, dest: &str) -> Option<&str> {
+        self.rooms
+            .iter()
+            .find(|r| r.items.iter().any(|i| i == dest))
+            .map(|r| r.name.as_str())
+    }
+}
+
+pub struct App {
+    pub app_id: String,
+    pub data_dir: PathBuf,
+    pub core: core::Core,
+    pub clips: clips::Library,
+    settings: RwLock<Settings>,
+    chans: Mutex<Vec<state::Channel>>,
+    players: OnceLock<HashMap<String, player::Player>>,
+    pub recs: recorder::Recorders,
+    pub dests: dests::Dests,
+    mxl: Mutex<Option<Arc<Mxl>>>,
+    /// Le domaine MXL déjà essayé sans succès.
+    failed: Mutex<Option<String>>,
+}
+
+impl App {
+    /// MXL, ouvert au premier besoin sur le domaine que donne le Core (ou `STRATA_MXL_DOMAIN`).
+    pub fn mxl(&self) -> Option<Arc<Mxl>> {
+        let mut m = self.mxl.lock().unwrap();
+        if m.is_none() {
+            let domain = std::env::var("STRATA_MXL_DOMAIN")
+                .ok()
+                .filter(|d| !d.is_empty())
+                .or_else(|| self.core.sources().ok().and_then(|l| l.mxl.clone()))?;
+            if self.failed.lock().unwrap().as_deref() == Some(domain.as_str()) {
+                return None;
+            }
+            match Mxl::open_at(Path::new(&domain)) {
+                Ok(x) => {
+                    tracing::info!("MXL {} on {domain}", x.version);
+                    *m = Some(Arc::new(x));
+                }
+                Err(e) => {
+                    tracing::warn!("MXL: {e}");
+                    *self.failed.lock().unwrap() = Some(domain);
+                }
+            }
+        }
+        m.clone()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.read().unwrap().clone()
+    }
+
+    pub fn set_settings(&self, mut v: Settings) -> std::io::Result<Settings> {
+        v.clamp();
+        v.save(&self.data_dir)?;
+        *self.settings.write().unwrap() = v.clone();
+        for p in self.players().values() {
+            p.send(player::Cmd::Reload);
+        }
+        Ok(v)
+    }
+
+    pub fn format(&self) -> media::Format {
+        media::Format::parse(&self.settings.read().unwrap().format)
+    }
+
+    /// Le flux MXL d'une voie (`air/A`) ; son son : `air/A/audio`.
+    pub fn flow(&self, ch: &str) -> String {
+        format!("{}/{ch}", self.app_id)
+    }
+
+    pub fn channels(&self) -> Vec<state::Channel> {
+        self.chans.lock().unwrap().clone()
+    }
+
+    pub fn channel(&self, id: &str) -> Option<state::Channel> {
+        self.chans
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+    }
+
+    /// Change une voie (gardée, son player prévenu, les destinations revues).
+    pub fn update_channel(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut state::Channel) -> Result<(), String>,
+    ) -> Result<state::Channel, String> {
+        let out = {
+            let mut l = self.chans.lock().unwrap();
+            let c = l.iter_mut().find(|c| c.id == id).ok_or("no such channel")?;
+            let mut next = c.clone();
+            f(&mut next)?;
+            *c = next.clone();
+            state::save(&self.data_dir, &l).map_err(|e| e.to_string())?;
+            next
+        };
+        if let Some(p) = self.players().get(id) {
+            p.send(player::Cmd::Reload);
+        }
+        self.dests.poke();
+        Ok(out)
+    }
+
+    /// Tous les players prévenus (un clip a changé).
+    pub fn reload_players(&self) {
+        for p in self.players().values() {
+            p.send(player::Cmd::Reload);
+        }
+    }
+
+    pub fn players(&self) -> &HashMap<String, player::Player> {
+        self.players.get_or_init(HashMap::new)
+    }
+
+    /// Ce que l'utilisateur peut faire : un administrateur tout, sinon les droits donnés par le
+    /// Core.
+    pub fn can(&self, u: &User, right: &str) -> bool {
+        u.admin
+            || u.rights
+                .as_ref()
+                .is_some_and(|r| r.iter().any(|x| x == right))
+    }
+}
+
+#[derive(rust_embed::RustEmbed)]
+#[folder = "web/dist"]
+#[allow_missing = true]
+struct Web;
+
+/// L'interface : les fichiers construits (`web/dist`), `index.html` pour toute autre adresse.
+async fn web(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let (file, path) = match Web::get(path) {
+        Some(f) if !path.is_empty() => (f, path.to_string()),
+        _ => match Web::get("index.html") {
+            Some(f) => (f, "index.html".to_string()),
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    "the interface is not built (web/dist)",
+                )
+                    .into_response()
+            }
+        },
+    };
+    let mime = mime_guess::from_path(&path).first_or_octet_stream();
+    let cache = if path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime.as_ref().to_string()),
+            (header::CACHE_CONTROL, cache.to_string()),
+        ],
+        file.data,
+    )
+        .into_response()
+}
+
+/// Qui est connecté, ce qu'il peut faire, le serveur.
+async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Value> {
+    let can = |r: &str| s.can(&me, r);
+    let rights = json!({
+        "play": can("air.play"),
+        "record": can("air.record"),
+        "setup": can("air.setup"),
+        "clips": can("air.clips"),
+    });
+    let s2 = s.clone();
+    let tz = blocking(move || {
+        s2.core
+            .shared()
+            .ok()
+            .and_then(|v| v["clock"]["timezone"].as_str().map(str::to_string))
+    })
+    .await
+    .ok()
+    .flatten();
+    Json(json!({
+        "user": me,
+        "rights": rights,
+        "version": env!("CARGO_PKG_VERSION"),
+        "server": std::env::var("STRATA_SERVER_NAME").unwrap_or_default(),
+        "timezone": tz,
+        "now": clips::now_ms(),
+        "cockpit": headers.get("x-strata-cockpit").and_then(|v| v.to_str().ok()),
+    }))
+}
+
+/// Le cockpit demande si quelqu'un voit Air : tous ceux que le Core laisse passer.
+async fn access() -> Json<Value> {
+    Json(json!({ "access": true }))
+}
+
+/// Le dossier des clips : celui que donne le Core, sinon `<données>/clips`.
+fn clips_dir(core: &core::Core, data: &Path) -> PathBuf {
+    if let Some(d) = std::env::var_os("STRATA_STORAGE_CLIPS").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    core.runtime()
+        .ok()
+        .and_then(|v| v["storage"]["clips"]["dir"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| data.join("clips"))
+}
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_ansi(false)
+        .init();
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("strata-air {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let bind = std::env::var("STRATA_APP_BIND").unwrap_or_else(|_| "127.0.0.1:8105".into());
+    let data_dir =
+        PathBuf::from(std::env::var("STRATA_APP_DATA").unwrap_or_else(|_| "data".into()));
+    let core_url =
+        std::env::var("STRATA_CORE_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let app_id = std::env::var("STRATA_APP_ID").unwrap_or_else(|_| "air".into());
+    if let Err(e) = std::fs::create_dir_all(&data_dir) {
+        tracing::error!("ERROR cannot create {}: {e}", data_dir.display());
+    }
+    let core = core::Core::new(&core_url);
+    let clips = clips::Library::open(clips_dir(&core, &data_dir), &data_dir);
+    let app = Arc::new(App {
+        app_id,
+        data_dir: data_dir.clone(),
+        core,
+        clips,
+        settings: RwLock::new(Settings::load(&data_dir)),
+        chans: Mutex::new(state::load(&data_dir)),
+        players: OnceLock::new(),
+        recs: recorder::Recorders::default(),
+        dests: dests::Dests::default(),
+        mxl: Mutex::new(None),
+        failed: Mutex::new(None),
+    });
+    let players: HashMap<String, player::Player> = state::IDS
+        .iter()
+        .map(|id| (id.to_string(), player::Player::start(&app, id)))
+        .collect();
+    let _ = app.players.set(players);
+    tracing::info!(
+        "Strata Air {} on {bind}, Core {core_url}, clips in {}",
+        env!("CARGO_PKG_VERSION"),
+        app.clips.dir.display()
+    );
+    {
+        let a = app.clone();
+        std::thread::spawn(move || dests::Dests::run(a));
+        let a = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            a.recs.watch(&a);
+        });
+    }
+    let router = Router::new()
+        .route("/strata/access", get(access))
+        .route("/api/me", get(me))
+        .merge(strata::routes())
+        .merge(api::routes())
+        .fallback(web)
+        .with_state(app.clone());
+    let listener = match tokio::net::TcpListener::bind(&bind).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::error!("ERROR cannot listen on {bind}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let shutdown = async {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM");
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    };
+    let _ = axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown)
+        .await;
+    let a = app.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        a.recs.stop_all(&a);
+        a.dests.give_back_all(&a);
+    })
+    .await;
+    tracing::info!("Strata Air stopped");
+}

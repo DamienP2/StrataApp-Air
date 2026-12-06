@@ -1,0 +1,28 @@
+[package]
+name = "strata-air"
+description = "Strata Air : les players et les recorders de production des serveurs Strata."
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+rust-version = "1.88"
+
+[dependencies]
+# Les flux MXL du Core.
+strata-mxl = { path = "vendor/strata-mxl" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net", "fs", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+mime_guess = "2"
+ureq = { version = "3", default-features = false, features = ["json"] }
+libc = "0.2"
+jpeg-encoder = "0.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
