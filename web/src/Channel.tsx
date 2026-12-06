@@ -499,7 +499,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
               setOver(null);
             }}
           >
-            <span className="n">{i + 1}</span>
+            <span className="n">{i === curIdx ? <Play size={10} fill="currentColor" /> : i + 1}</span>
             <Thumb clip={it.missing ? '' : it.clip} />
             <span className="nm">
               {it.recording && <i className="air-recdot" />}
