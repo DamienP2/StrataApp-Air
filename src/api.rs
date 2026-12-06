@@ -38,6 +38,10 @@ pub fn routes() -> Router<Arc<App>> {
                 .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/clips/{id}", put(rename_clip).delete(delete_clip))
+        .route("/api/live", get(crate::live::ws))
+        .route("/api/mam", get(mam_list))
+        .route("/api/mam/thumb.jpg", get(mam_thumb))
+        .route("/api/mam/import", post(mam_import))
         .route("/api/destinations", get(destinations))
         .route("/api/sources", get(sources))
 }
@@ -59,9 +63,12 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
     list.iter()
         .map(|i| {
             let c = clips.get(&i.clip);
+            let clip_name = c.map(|c| c.name.clone()).unwrap_or_default();
             json!({
                 "id": i.id, "clip": i.clip, "mode": i.mode, "inMs": i.in_ms, "outMs": i.out_ms,
-                "name": c.map(|c| c.name.clone()).unwrap_or_default(),
+                "label": i.label,
+                "name": if i.label.is_empty() { clip_name.clone() } else { i.label.clone() },
+                "clipName": clip_name,
                 "durMs": c.map(|c| c.dur_ms).unwrap_or(0),
                 "recording": c.is_some_and(|c| c.recording),
                 "missing": c.is_none(),
@@ -131,6 +138,7 @@ struct ChannelPatch {
     output: Option<String>,
     source: Option<String>,
     name: Option<String>,
+    codecs: Option<Vec<String>>,
 }
 
 /// La voie ne lit ni n'enregistre rien.
@@ -151,10 +159,10 @@ async fn set_channel(
     if p.kind.is_some() || p.output.is_some() || p.source.is_some() {
         need(&s, &me, "air.setup")?;
     }
-    if p.name.is_some() {
+    if p.name.is_some() || p.codecs.is_some() {
         need(&s, &me, "air.record")?;
     }
-    if (p.kind.is_some() || p.source.is_some()) && !idle(&s, &id) {
+    if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
     }
     if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
@@ -182,6 +190,12 @@ async fn set_channel(
             }
             if let Some(n) = p.name {
                 c.name = n.trim().chars().take(120).collect();
+            }
+            if let Some(l) = p.codecs {
+                c.codecs = crate::recorder::codecs_of(&l)
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
             }
             Ok(())
         })
@@ -298,9 +312,17 @@ async fn set_playlist(
         .max()
         .unwrap_or(0)
         .max(clips::now_ms());
-    for i in items.iter_mut().filter(|i| i.id == 0) {
-        next += 1;
-        i.id = next;
+    for i in items.iter_mut() {
+        if i.id == 0 {
+            next += 1;
+            i.id = next;
+        }
+        i.label = i.label.trim().chars().take(120).collect();
+        if let (Some(a), Some(b)) = (i.in_ms, i.out_ms) {
+            if b <= a {
+                i.out_ms = None;
+            }
+        }
     }
     let c = s
         .update_channel(&id, |c| {
@@ -505,4 +527,97 @@ async fn sources(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>>
     .await?
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(json!({ "sources": v })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct MamQuery {
+    q: String,
+    id: String,
+}
+
+/// Les vidéos du MAM.
+async fn mam_list(
+    State(s): State<Arc<App>>,
+    _me: User,
+    Query(q): Query<MamQuery>,
+) -> ApiResult<Json<Value>> {
+    let l = blocking(move || s.mam.list(&s, &q.q))
+        .await?
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({ "media": l })))
+}
+
+async fn mam_thumb(State(s): State<Arc<App>>, me: User, Query(q): Query<MamQuery>) -> Response {
+    match blocking(move || s.mam.thumb(&s, &me, &q.id)).await {
+        Ok(Ok(jpg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            jpg,
+        )
+            .into_response(),
+        Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct MamImport {
+    id: String,
+}
+
+/// Une vidéo du MAM copiée dans les clips.
+async fn mam_import(
+    State(s): State<Arc<App>>,
+    me: User,
+    Json(b): Json<MamImport>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.clips")?;
+    let clip = blocking(move || -> Result<Clip, String> {
+        let o = s.mam.get(&s, &b.id)?;
+        if !o.ready {
+            return Err("this media is not ready yet".into());
+        }
+        let ext = o
+            .proxy
+            .split('?')
+            .next()
+            .and_then(|p| p.rsplit_once('.'))
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .filter(|e| e.len() <= 4 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or_else(|| "mp4".into());
+        let file = s.clips.new_file(&o.name, &ext);
+        let path = s.clips.dir.join(&file);
+        let size = match s.mam.download(&s, &me, &o, &path) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+        };
+        let Some(p) = media::probe(&path).filter(|p| p.video) else {
+            let _ = std::fs::remove_file(&path);
+            return Err("this is not a video file".into());
+        };
+        let clip = Clip {
+            id: s.clips.new_id(),
+            name: o.name.clone(),
+            file,
+            dur_ms: p.dur_ms,
+            created: clips::now_ms(),
+            source: format!("MAM · {}", o.app),
+            size,
+            format: p.format,
+            audio: p.audio,
+            ..Clip::default()
+        };
+        s.clips.add(clip.clone());
+        tracing::info!("{} imported from the MAM by {}", o.id, me.name);
+        Ok(clip)
+    })
+    .await?
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!(clip)))
 }

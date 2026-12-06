@@ -17,7 +17,9 @@ export interface Item {
   mode: Mode;
   inMs: number | null;
   outMs: number | null;
+  label: string;
   name: string;
+  clipName: string;
   durMs: number;
   recording: boolean;
   missing: boolean;
@@ -48,6 +50,7 @@ export interface Channel {
   output: string;
   source: string;
   name: string;
+  codecs: string[];
   playlist: Item[];
   play: Play | null;
   rec: Rec;
@@ -71,6 +74,7 @@ export interface Clip {
   source: string;
   markers: number[];
   format: string;
+  codecs: string[];
 }
 
 export interface Dest {
@@ -105,4 +109,14 @@ export function tc(ms: number, fps: number): string {
 export function dur(ms: number): string {
   const s = Math.round(ms / 1000);
   return s >= 3600 ? `${Math.floor(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}` : `${pad(s / 60)}:${pad(s % 60)}`;
+}
+
+/** « 00:01:12:08 », « 1:12 » ou « 72 » (secondes) → ms ; null si illisible. */
+export function parseTc(s: string, fps: number): number | null {
+  const p = s.trim().split(/[:.;]/).map((x) => Number(x));
+  if (!p.length || p.some((x) => !Number.isFinite(x) || x < 0)) return null;
+  if (p.length === 4) return Math.round(((p[0] * 3600 + p[1] * 60 + p[2]) * 1000) + (p[3] * 1000) / fps);
+  let sec = 0;
+  for (const x of p) sec = sec * 60 + x;
+  return p.length <= 3 ? Math.round(sec * 1000) : null;
 }

@@ -41,6 +41,9 @@ pub struct Source {
     /// nouveau multiplex) : ce que l'analyse du transport lit d'abord.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
+    /// L'aperçu de la source (`tcp://…`, MPEG-TS 540p avec le son), quand le Core le fait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
     /// La réception d'un flux réseau n'est pas encore stable.
     pub settling: bool,
     /// Un récepteur ST 2110 débranché par le contrôleur NMOS.

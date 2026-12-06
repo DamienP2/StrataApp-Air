@@ -1,11 +1,13 @@
 // Une voie : grosse lettre et statut, Player / Rec, la sortie (player) ou la source (recorder),
 // l'image, les commandes, la playlist ou les clips enregistrés.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
-import { confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { Check, ChevronDown, Headphones, Maximize2, Minimize2, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
+import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Mode, type Source } from './types';
+import { levels, onFrame } from './live';
+import { EditItem, MODE_LABEL, MamPicker } from './Dialogs';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Source } from './types';
 
 interface Props {
   ch: Channel;
@@ -15,9 +17,21 @@ interface Props {
   dests: Dest[];
   sources: Source[];
   clips: Clip[];
+  wide: boolean;
+  onWide: () => void;
+  solo: boolean;
+  onSolo: () => void;
 }
 
-const MODE_LABEL: Record<Mode, string> = { next: 'NEXT', loop: 'LOOP', cue: 'CUE', stop: 'STOP', hold: 'HOLD' };
+/** Les codecs d'enregistrement. */
+const CODECS: [string, string][] = [
+  ['copy', 'Copy'],
+  ['h264', 'H.264'],
+  ['prores', 'ProRes 422'],
+  ['dnxhr', 'DNxHR HQ'],
+  ['xdcam', 'XDCAM HD422'],
+];
+const codecName = (id: string) => t(CODECS.find((c) => c[0] === id)?.[1] ?? id);
 
 async function run(p: Promise<unknown>) {
   try {
@@ -27,31 +41,38 @@ async function run(p: Promise<unknown>) {
   }
 }
 
-/** L'image de la voie, relue dès que la précédente est arrivée. */
-function Preview({ id, fast, children }: { id: string; fast: boolean; children?: ReactNode }) {
-  const [n, setN] = useState(0);
+/** L'image de la voie en direct, et ses niveaux. */
+function Screen({ id, children }: { id: string; children?: ReactNode }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   const [ok, setOk] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const next = () => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setN((x) => x + 1), fast ? 80 : 1000);
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    let n = 0;
+    return onFrame(id, (img) => {
+      const c = canvas.current;
+      if (!c) return;
+      if (!img) {
+        setOk(false);
+        return;
+      }
+      const k = ++n;
+      void createImageBitmap(img)
+        .then((bmp) => {
+          if (k !== n) return bmp.close();
+          if (c.width !== bmp.width || c.height !== bmp.height) {
+            c.width = bmp.width;
+            c.height = bmp.height;
+          }
+          c.getContext('2d')?.drawImage(bmp, 0, 0);
+          bmp.close();
+          setOk(true);
+        })
+        .catch(() => undefined);
+    });
+  }, [id]);
   return (
     <div className="air-screen">
-      <img
-        src={`/api/channels/${id}/preview.jpg?n=${n}`}
-        alt=""
-        style={{ visibility: ok ? 'visible' : 'hidden' }}
-        onLoad={() => {
-          setOk(true);
-          next();
-        }}
-        onError={() => {
-          setOk(false);
-          next();
-        }}
-      />
+      <canvas ref={canvas} style={{ visibility: ok ? 'visible' : 'hidden' }} />
+      <VuLive read={() => levels[id] ?? []} size="compact" overlay className="air-vu" />
       {children}
     </div>
   );
@@ -67,16 +88,16 @@ function Picker({ label, value, disabled, onOpen }: { label: string; value: stri
   );
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide, onWide, solo, onSolo }: Props) {
   const r = me.rights;
   const player = ch.kind === 'player';
   const play = ch.play;
   const rec = ch.rec;
   const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
-  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
+  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
   const savePlaylist = (items: Partial<Item>[]) =>
-    run(api('PUT', `/api/channels/${ch.id}/playlist`, { items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null })) }));
+    run(api('PUT', `/api/channels/${ch.id}/playlist`, { items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null, label: i.label ?? '' })) }));
 
   // Statut.
   let state: [string, string];
@@ -166,24 +187,35 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
     void savePlaylist(next);
   };
   const fileInput = useRef<HTMLInputElement>(null);
-  const addMenu = (e: React.MouseEvent) => {
+  // Où va le clip choisi (MAM, import) : ajouté, ou à la place de l'élément `replace`.
+  const target = useRef<number | null>(null);
+  const [mam, setMam] = useState(false);
+  const [edit, setEdit] = useState<Item | null>(null);
+  const put = (clip: string) => {
+    const i = target.current;
+    void savePlaylist(i == null ? [...items, { clip, mode: 'next' }] : items.map((it, k) => (k === i ? { ...it, clip, label: '', inMs: null, outMs: null } : it)));
+  };
+  const clipMenu = (e: { clientX: number; clientY: number }, replace: number | null) => {
+    target.current = replace;
     const entries: MenuEntry[] = clips.slice(0, 60).map((c) => ({
       label: c.name,
       side: c.recording ? t('REC') : dur(c.durMs),
       warn: c.recording,
-      onClick: () => void savePlaylist([...items, { clip: c.id, mode: 'next' }]),
+      onClick: () => put(c.id),
     }));
     if (!entries.length) entries.push({ note: t('No clip') });
-    if (r.clips) entries.push('sep', { label: t('Import…'), icon: <Plus size={14} />, onClick: () => fileInput.current?.click() });
+    entries.push('sep', { label: 'MAM…', onClick: () => setMam(true) });
+    if (r.clips) entries.push({ label: t('Import…'), icon: <Plus size={14} />, onClick: () => fileInput.current?.click() });
     openContextMenu(e, entries);
   };
+  const addMenu = (e: React.MouseEvent) => clipMenu(e, null);
   const upload = async (f: File) => {
     toast(t('Importing {name}…', { name: f.name }));
     try {
       const res = await fetch(`/api/clips?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, credentials: 'same-origin' });
       if (!res.ok) throw new Error((await res.text()) || res.statusText);
       const c = (await res.json()) as Clip;
-      await savePlaylist([...items, { clip: c.id, mode: 'next' }]);
+      put(c.id);
       toast(t('{name} imported', { name: c.name }));
     } catch (e) {
       toast(friendly(e), 'error');
@@ -192,13 +224,12 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
   const rowMenu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
     if (!r.play) return;
+    const at = { clientX: e.clientX, clientY: e.clientY };
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
-      ...MODES.map((m) => ({ label: MODE_LABEL[m], disabled: items[i].mode === m, onClick: () => void savePlaylist(items.map((it, k) => (k === i ? { ...it, mode: m } : it))) })),
-      'sep',
-      { label: t('Move up'), disabled: i === 0, onClick: () => move(i, i - 1) },
-      { label: t('Move down'), disabled: i === items.length - 1, onClick: () => move(i, i + 2) },
-      { label: t('Remove'), danger: true, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
+      { label: t('Edit…'), onClick: () => setEdit(items[i]) },
+      { label: t('Replace…'), onClick: () => setTimeout(() => clipMenu(at, i)) },
+      { label: t('Delete'), danger: true, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
     ]);
   };
 
@@ -207,7 +238,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
   const [name, setName] = useState(ch.name);
   useEffect(() => setName(ch.name), [ch.name]);
   const recClip = rec.active ? clips.find((c) => c.id === rec.clip) : undefined;
-  const clipMenu = (e: React.MouseEvent, c: Clip) => {
+  const recMenu = (e: React.MouseEvent, c: Clip) => {
     e.preventDefault();
     if (!r.clips) return;
     openContextMenu(e, [
@@ -230,11 +261,27 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
     ]);
   };
 
+  const codecs = ch.codecs?.length ? ch.codecs : ['copy'];
+  const codecMenu = (e: React.MouseEvent) => {
+    openContextMenu(
+      e,
+      CODECS.map(([id]) => {
+        const on = codecs.includes(id);
+        return {
+          label: codecName(id),
+          icon: on ? <Check size={14} /> : <span style={{ width: 14 }} />,
+          disabled: on && codecs.length === 1,
+          onClick: () => void set({ codecs: on ? codecs.filter((x) => x !== id) : [...codecs, id] }),
+        };
+      }),
+    );
+  };
+
   const caption = player ? (cur?.name ?? '') : (src?.label ?? '');
   const error = player ? play?.error : rec.error;
 
   return (
-    <section className="air-ch">
+    <section className={`air-ch${wide ? ' big' : ''}`}>
       <div className="air-side">
         <div className="air-head">
           <span className="air-letter">{ch.id}</span>
@@ -254,13 +301,24 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
         {player ? (
           <Picker label={t('Output')} value={dest ? (dest.room ? `${dest.room} · ${dest.name}` : dest.name) : ch.output ? ch.output : '—'} disabled={!r.setup} onOpen={outMenu} />
         ) : (
-          <Picker label={t('Source')} value={src?.label ?? (ch.source || '—')} disabled={!r.setup || rec.active} onOpen={srcMenu} />
+          <>
+            <Picker label={t('Source')} value={src?.label ?? (ch.source || '—')} disabled={!r.setup || rec.active} onOpen={srcMenu} />
+            <Picker label="Codec" value={codecs.map(codecName).join(' + ')} disabled={!r.record || rec.active} onOpen={codecMenu} />
+          </>
         )}
         <div className="air-video">
-          <Preview id={ch.id} fast={player ? play?.state === 'playing' : rec.active}>
+          <Screen id={ch.id}>
             {!player && <span className={`dot${rec.active ? ' on' : ''}`} />}
             <span className="cap">{caption}</span>
-          </Preview>
+            <span className="air-tools">
+              <button type="button" className={`air-ico${solo ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={onSolo}>
+                <Headphones size={14} />
+              </button>
+              <button type="button" className="air-ico" aria-label={wide ? t('Back') : t('Large view')} title={wide ? t('Back') : t('Large view')} onClick={onWide}>
+                {wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+            </span>
+          </Screen>
         </div>
       </div>
 
@@ -396,11 +454,14 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
                 }}
               >
                 <span className="n">{i + 1}</span>
-                <span className="nm">{it.name || t('Missing clip')}</span>
+                <span className="nm">
+                  {it.recording && <i className="air-recdot" />}
+                  {it.name || t('Missing clip')}
+                </span>
                 <span className="d">{it.recording ? t('REC') : dur(Math.max(0, (it.outMs ?? it.durMs) - (it.inMs ?? 0)))}</span>
                 <button
                   type="button"
-                  className={`air-tag${it.recording ? ' live' : ''}`}
+                  className={`air-tag m-${it.mode}`}
                   disabled={!r.play}
                   title={t('End of the clip')}
                   onClick={(e) => {
@@ -433,7 +494,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
           mine.map((c, i) => {
             const now = rec.active && rec.clip === c.id;
             return (
-              <div key={c.id} className={`air-row${now ? ' cur' : ''}`} onContextMenu={(e) => clipMenu(e, c)} title={c.source}>
+              <div key={c.id} className={`air-row${now ? ' cur' : ''}`} onContextMenu={(e) => recMenu(e, c)} title={c.source}>
                 <span className="n">{i + 1}</span>
                 <span className="nm">{c.name}</span>
                 <span className="d">{dur(now ? rec.elapsedMs : c.durMs)}</span>
@@ -443,6 +504,8 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips }: Pro
           })
         )}
       </div>
+      {edit && <EditItem item={edit} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
+      {mam && <MamPicker onClose={() => setMam(false)} onPick={(c) => put(c.id)} />}
     </section>
   );
 }

@@ -38,6 +38,8 @@ pub struct Item {
     pub mode: Mode,
     pub in_ms: Option<u64>,
     pub out_ms: Option<u64>,
+    /// Son nom dans la playlist (vide : celui du clip).
+    pub label: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -51,6 +53,8 @@ pub struct Channel {
     pub source: String,
     /// Recorder : le nom du prochain clip.
     pub name: String,
+    /// Recorder : les codecs enregistrés (le premier est le clip lu ; vide : copie).
+    pub codecs: Vec<String>,
     pub playlist: Vec<Item>,
 }
 

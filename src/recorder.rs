@@ -37,6 +37,152 @@ pub struct Recorders {
     errors: Mutex<HashMap<String, String>>,
 }
 
+/// Les codecs d'enregistrement : id, extension du fichier.
+pub const CODECS: [(&str, &str); 5] = [
+    ("copy", "ts"),
+    ("h264", "ts"),
+    ("prores", "mov"),
+    ("dnxhr", "mxf"),
+    ("xdcam", "mxf"),
+];
+
+/// Les codecs d'une voie, connus et sans doublon (copie par défaut).
+pub fn codecs_of(list: &[String]) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for c in list {
+        if let Some((id, _)) = CODECS.iter().find(|(id, _)| id == c) {
+            if !out.contains(id) {
+                out.push(id);
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push("copy");
+    }
+    out
+}
+
+pub fn ext_of(codec: &str) -> &'static str {
+    CODECS
+        .iter()
+        .find(|(id, _)| *id == codec)
+        .map(|c| c.1)
+        .unwrap_or("ts")
+}
+
+/// Les options de sortie d'un codec (`height` et `interlaced` : le format de la source).
+pub fn codec_args(codec: &str, height: u32, interlaced: bool) -> Vec<String> {
+    let mut a: Vec<&str> = vec!["-map", "0:v:0", "-map", "0:a?"];
+    let il: &[&str] = if interlaced {
+        &["-flags", "+ildct+ilme", "-top", "1"]
+    } else {
+        &[]
+    };
+    match codec {
+        "h264" => {
+            a.extend([
+                "-c:v", "libx264", "-preset", "veryfast", "-b:v", "50M", "-maxrate", "50M",
+                "-bufsize", "50M", "-pix_fmt", "yuv420p", "-g", "25",
+            ]);
+            if interlaced {
+                a.extend(["-flags", "+ildct+ilme", "-x264opts", "tff=1"]);
+            }
+            a.extend(["-c:a", "aac", "-b:a", "192k", "-f", "mpegts"]);
+        }
+        "prores" => {
+            a.extend([
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "2",
+                "-pix_fmt",
+                "yuv422p10le",
+                "-vendor",
+                "apl0",
+            ]);
+            a.extend(il);
+            // En fragments : lisible pendant qu'il s'écrit.
+            a.extend([
+                "-c:a",
+                "pcm_s24le",
+                "-f",
+                "mov",
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof",
+                "-frag_duration",
+                "1000000",
+            ]);
+        }
+        "dnxhr" => {
+            a.extend([
+                "-c:v",
+                "dnxhd",
+                "-profile:v",
+                "dnxhr_hq",
+                "-pix_fmt",
+                "yuv422p",
+            ]);
+            a.extend(il);
+            a.extend(["-c:a", "pcm_s24le", "-f", "mxf"]);
+        }
+        "xdcam" => {
+            // XDCAM HD422 : MPEG-2 4:2:2 à 50 Mb/s, en 1080 (ou 720 pour une source 720p).
+            let size = if height == 720 {
+                "scale=1280:720"
+            } else {
+                "scale=1920:1080:interl=-1"
+            };
+            a.extend([
+                "-vf",
+                size,
+                "-c:v",
+                "mpeg2video",
+                "-pix_fmt",
+                "yuv422p",
+                "-b:v",
+                "50M",
+                "-minrate",
+                "50M",
+                "-maxrate",
+                "50M",
+                "-bufsize",
+                "17825792",
+                "-rc_init_occupancy",
+                "17825792",
+                "-g",
+                "12",
+                "-bf",
+                "2",
+                "-intra_vlc",
+                "1",
+                "-non_linear_quant",
+                "1",
+                "-dc",
+                "10",
+                "-qmin",
+                "1",
+                "-qmax",
+                "12",
+                "-lmin",
+                "QP2LAMBDA",
+            ]);
+            if height != 720 {
+                a.extend(il);
+            }
+            a.extend(["-c:a", "pcm_s24le", "-f", "mxf"]);
+        }
+        _ => a.extend(["-c", "copy", "-f", "mpegts"]),
+    }
+    a.into_iter().map(String::from).collect()
+}
+
+/// « 1080i50 » → (1080, entrelacé).
+fn shape(format: &str) -> (u32, bool) {
+    let digits: String = format.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let h = digits.parse().unwrap_or(1080);
+    (h, format[digits.len()..].starts_with('i'))
+}
+
 /// « 20261205-203114 », à l'heure du serveur.
 fn stamp() -> String {
     let t = (now_ms() / 1000) as libc::time_t;
@@ -100,35 +246,56 @@ impl Recorders {
             .relay
             .clone()
             .ok_or("this source cannot be recorded (no relay)")?;
-        let relay = if relay.starts_with("tcp://") && !relay.contains('?') {
-            format!("{relay}?timeout=5000000")
-        } else {
-            relay
-        };
+        let relay = crate::live::with_timeout(&relay);
         let name = match cfg.name.trim() {
             "" => format!("{ch}_{}", stamp()),
             n => n.to_string(),
         };
-        let file = app.clips.new_file(&name, "ts");
-        let path = app.clips.dir.join(&file);
-        let args: Vec<String> = [
-            "-i", &relay, "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "mpegts", "-y",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .chain([path.to_string_lossy().into_owned()])
-        .collect();
-        let proc = media::spawn(&args, false, false)?;
         let format = app
             .core
             .status(&cfg.source)
             .ok()
             .and_then(|v| v["relayStatus"]["format"].as_str().map(str::to_string))
             .unwrap_or_else(|| src.kind.to_uppercase());
+        let (height, interlaced) = shape(&format);
+        let codecs = codecs_of(&cfg.codecs);
+        // Un flux à bas débit s'écouterait plusieurs secondes avant de commencer.
+        let mut args: Vec<String> = [
+            "-probesize",
+            "2000000",
+            "-analyzeduration",
+            "2000000",
+            "-i",
+            &relay,
+        ]
+        .map(String::from)
+        .to_vec();
+        let mut files = Vec::new();
+        for c in &codecs {
+            let f = app.clips.new_file(&name, ext_of(c));
+            // Réservé tout de suite (deux codecs de même extension n'ont pas le même fichier).
+            let _ = std::fs::File::create(app.clips.dir.join(&f));
+            args.extend(codec_args(c, height, interlaced));
+            args.push("-y".into());
+            args.push(app.clips.dir.join(&f).to_string_lossy().into_owned());
+            files.push(f);
+        }
+        let file = files.remove(0);
+        let proc = match media::spawn(&args, false, false) {
+            Ok(p) => p,
+            Err(e) => {
+                for f in std::iter::once(&file).chain(&files) {
+                    let _ = std::fs::remove_file(app.clips.dir.join(f));
+                }
+                return Err(e);
+            }
+        };
         let clip = Clip {
             id: app.clips.new_id(),
             name,
             file,
+            alts: files,
+            codecs: codecs.iter().map(|c| c.to_string()).collect(),
             recording: true,
             created: now_ms(),
             channel: ch.to_string(),
@@ -188,13 +355,11 @@ impl Recorders {
                     ended.push((ch.clone(), r.clip.clone(), why));
                     continue;
                 }
-                let size = std::fs::metadata(
-                    app.clips
-                        .dir
-                        .join(app.clips.get(&r.clip).map(|c| c.file).unwrap_or_default()),
-                )
-                .map(|m| m.len())
-                .unwrap_or(0);
+                let size = app
+                    .clips
+                    .get(&r.clip)
+                    .map(|c| app.clips.size_of(&c))
+                    .unwrap_or(0);
                 let ms = r.started.elapsed().as_millis() as u64;
                 let save = (ms / 1000).is_multiple_of(10);
                 app.clips.update(&r.clip, save, |c| {
@@ -234,7 +399,7 @@ fn finish(app: &App, id: &str) -> Option<Clip> {
     let c = app.clips.get(id)?;
     let path = app.clips.path(&c);
     let probed = media::probe(&path);
-    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(c.size);
+    let size = app.clips.size_of(&c);
     app.clips.update(id, true, |c| {
         c.recording = false;
         c.size = size;
@@ -248,4 +413,25 @@ fn finish(app: &App, id: &str) -> Option<Clip> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codecs() {
+        assert_eq!(codecs_of(&[]), vec!["copy"]);
+        assert_eq!(
+            codecs_of(&["x".into(), "prores".into(), "prores".into(), "h264".into()]),
+            vec!["prores", "h264"]
+        );
+        assert_eq!(ext_of("xdcam"), "mxf");
+        assert_eq!(shape("1080i50"), (1080, true));
+        assert_eq!(shape("720p50"), (720, false));
+        assert_eq!(shape("SDI"), (1080, false));
+        let a = codec_args("xdcam", 1080, true);
+        assert!(a.contains(&"+ildct+ilme".to_string()) && a.contains(&"mxf".to_string()));
+        assert!(codec_args("copy", 1080, true).contains(&"copy".to_string()));
+    }
 }

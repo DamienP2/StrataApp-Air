@@ -97,7 +97,49 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-tag { font-size: 10px; font-weight: 600; background: var(--panel-3); color: var(--text-2); border-radius: 4px; padding: 2px 5px; border: 0; font-family: inherit; cursor: pointer; flex: none; min-width: 38px; }
 .air-tag:disabled { cursor: default; }
 .air-tag.live { background: rgba(255, 59, 92, .16); color: var(--t-red); }
-.air-row.cur .air-tag { background: var(--op-4); }
 .air-add { display: flex; align-items: center; justify-content: center; width: 100%; height: 28px; margin-top: 4px; border: 1px dashed var(--line-2); border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
 .air-add:hover { color: var(--text); border-color: var(--text-3); }
 .rows .air-add { grid-column: 1 / -1; }
+
+/* Le direct : image, niveaux. */
+.air-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.air-screen .air-vu { position: absolute; right: 4px; top: 4px; bottom: 4px; }
+.air-recdot { display: inline-block; width: 7px; height: 7px; border-radius: 4px; background: var(--live); margin-right: 6px; vertical-align: 1px; }
+
+/* Écoute seule, vue large. */
+.air-tools { position: absolute; right: 24px; top: 4px; display: flex; gap: 2px; }
+.air-ico { width: 24px; height: 22px; border: 0; border-radius: 5px; background: rgba(0, 0, 0, .45); color: #d6d9e6; display: grid; place-items: center; cursor: pointer; flex: none; opacity: .75; }
+.air-ico:hover { opacity: 1; }
+.air-ico.on { background: var(--accent); color: var(--on-accent); opacity: 1; }
+
+.air-grid.wide { grid-template-columns: minmax(0, 1fr); }
+.air-ch.big { flex-direction: row; gap: 14px; padding: 12px; }
+.air-ch.big .air-side { flex: 1; min-width: 0; }
+.air-ch.big .air-video { flex: 1; min-height: 0; aspect-ratio: auto; }
+.air-ch.big .air-ctrl { width: 360px; flex: none; }
+.air-ch.big .air-list { width: 360px; flex: none; border-top: 0; border-left: 1px solid var(--line); padding: 0 0 0 10px; margin: 0; }
+
+/* Les modes de fin d'élément. */
+.air-tag.m-next { color: var(--t-blue); background: color-mix(in srgb, var(--t-blue) 16%, transparent); }
+.air-tag.m-loop { color: var(--t-violet); background: color-mix(in srgb, var(--t-violet) 16%, transparent); }
+.air-tag.m-cue { color: var(--t-yellow); background: color-mix(in srgb, var(--t-yellow) 16%, transparent); }
+.air-tag.m-stop { color: var(--t-red); background: color-mix(in srgb, var(--t-red) 16%, transparent); }
+.air-tag.m-hold { color: var(--t-orange); background: color-mix(in srgb, var(--t-orange) 16%, transparent); }
+.air-row.cur .air-tag { filter: brightness(1.15); }
+
+/* Fenêtres. */
+.air-form { display: flex; flex-direction: column; gap: 12px; min-width: 340px; }
+.air-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-12); color: var(--text-2); min-width: 0; }
+.air-form input { width: 100%; box-sizing: border-box; }
+.air-form2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.air-mam { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: min(640px, 80vw); }
+.air-mam-list { max-height: 60vh; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.air-mam-note { color: var(--text-3); font-size: var(--fs-12); margin: 8px 2px; }
+.air-mam-row { display: flex; align-items: center; gap: 10px; padding: 6px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.air-mam-row:hover:not(:disabled) { background: var(--panel-2); }
+.air-mam-row:disabled { opacity: .5; cursor: default; }
+.air-mam-row .th { width: 96px; aspect-ratio: 16 / 9; background: #05060a; border-radius: 4px; overflow: hidden; flex: none; }
+.air-mam-row .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.air-mam-row .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-13, 13px); }
+.air-mam-row .nm small { color: var(--text-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.air-mam-row .d { font-family: var(--mono); font-size: 11px; color: var(--text-2); }

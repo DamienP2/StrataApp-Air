@@ -1,6 +1,6 @@
 id = "air"
 name = "Strata Air"
-version = "0.1.0"
+version = "0.2.0"
 icon = "recplay"
 port = 8105
 access = "/strata/access"

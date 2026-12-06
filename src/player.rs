@@ -67,9 +67,10 @@ impl Player {
         let fmt = app.format();
         let shown: Shown = Arc::new(Mutex::new((fmt, Arc::new(fmt.black()))));
         let (a, c, s, sh) = (app.clone(), ch.to_string(), status.clone(), shown.clone());
+        let tap = app.live.tap(ch);
         std::thread::Builder::new()
             .name(format!("player-{ch}"))
-            .spawn(move || Engine::new(a, c, s, sh).run(rx))
+            .spawn(move || Engine::new(a, c, s, sh, tap).run(rx))
             .expect("player thread");
         Player {
             tx: Mutex::new(tx),
@@ -254,6 +255,7 @@ struct Engine {
     ch: String,
     status: Arc<Mutex<Status>>,
     shown_slot: Shown,
+    tap: Arc<crate::live::Tap>,
     fmt: Format,
     channels: u32,
     out: Option<Out>,
@@ -275,7 +277,13 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(app: Arc<App>, ch: String, status: Arc<Mutex<Status>>, shown_slot: Shown) -> Engine {
+    fn new(
+        app: Arc<App>,
+        ch: String,
+        status: Arc<Mutex<Status>>,
+        shown_slot: Shown,
+        tap: Arc<crate::live::Tap>,
+    ) -> Engine {
         let fmt = app.format();
         let black = Arc::new(fmt.black());
         Engine {
@@ -284,6 +292,7 @@ impl Engine {
             ch,
             status,
             shown_slot,
+            tap,
             fmt,
             out: None,
             out_failed: false,
@@ -503,7 +512,9 @@ impl Engine {
         if let Some(c) = &mut self.cur {
             let path = path_of(&c.clip);
             c.dec = None;
-            let growing = c.clip.recording.then(|| {
+            // Seul un TS se suit en grandissant (les autres se lisent jusqu'où ils sont écrits).
+            let ts = path.extension().is_some_and(|e| e == "ts");
+            let growing = (c.clip.recording && ts).then(|| {
                 let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 (size, c.clip.dur_ms)
             });
@@ -666,6 +677,8 @@ impl Engine {
             self.pcm.resize(samples * self.channels as usize, 0.0);
         }
         self.write();
+        *self.shown_slot.lock().unwrap() = (self.fmt, self.shown.clone());
+        self.tap.push_f32(&self.pcm, self.channels as usize);
         self.frame_n += 1;
         if k.is_multiple_of(5) {
             self.publish();

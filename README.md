@@ -7,8 +7,16 @@ Les players et les recorders de production d'un serveur Strata : six voies, A à
   choisie parmi celles données à Air et rangées par régie. Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
-- **Recorder** : une source du Core enregistrée telle quelle (son relais, sans réencodage), avec
-  un nom de clip et des marques. **Un clip se lit dans un player pendant qu'il s'enregistre.**
+- **Recorder** : une source du Core enregistrée, avec un nom de clip et des marques, dans un ou
+  plusieurs codecs à la fois : copie (le relais tel quel, `.ts`), H.264 50 Mb/s (`.ts`),
+  ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier est le
+  clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre** (suivi en
+  direct pour un `.ts`, jusqu'où il est écrit pour les autres).
+- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie en grand ; une voie écoutée
+  seule dans le navigateur (WebSocket `/api/live`).
+- **Playlist** : clic droit sur un élément pour le modifier (nom, IN, OUT, fin), le remplacer ou le
+  supprimer ; « + » ajoute un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent
+  au MOS du Core, LiveCut…), ou un fichier importé.
 - La place qui reste sur le disque des clips, en temps d'enregistrement, en haut.
 
 Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
@@ -28,6 +36,9 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   `air/<voie>/audio`) ; une sortie prise par Air lui est réservée.
 - Il sert le relais de chaque source (MPEG-TS) que les recorders copient.
 - Il donne le dossier des clips (`STRATA_STORAGE_CLIPS`).
+- Il sert l'aperçu de chaque source (`proxy`) que montrent les recorders.
+- Son MOS donne les objets des plugins (`mosReqAll` sur le port bas, en local) : le MAM d'Air. Le
+  fichier est lu chez le plugin qui le donne, sur son port local, au nom de la personne.
 
 ## L'appli dans le Core
 

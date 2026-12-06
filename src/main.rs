@@ -7,6 +7,8 @@ mod api;
 mod clips;
 mod core;
 mod dests;
+mod live;
+mod mam;
 mod media;
 mod player;
 mod recorder;
@@ -123,6 +125,8 @@ pub struct App {
     players: OnceLock<HashMap<String, player::Player>>,
     pub recs: recorder::Recorders,
     pub dests: dests::Dests,
+    pub live: live::Live,
+    pub mam: mam::Mam,
     mxl: Mutex<Option<Arc<Mxl>>>,
     /// Le domaine MXL déjà essayé sans succès.
     failed: Mutex<Option<String>>,
@@ -349,6 +353,8 @@ async fn main() {
         players: OnceLock::new(),
         recs: recorder::Recorders::default(),
         dests: dests::Dests::default(),
+        live: live::Live::default(),
+        mam: mam::Mam::default(),
         mxl: Mutex::new(None),
         failed: Mutex::new(None),
     });
@@ -365,6 +371,10 @@ async fn main() {
     {
         let a = app.clone();
         std::thread::spawn(move || dests::Dests::run(a));
+        let a = app.clone();
+        std::thread::spawn(move || live::run_players(a));
+        let a = app.clone();
+        std::thread::spawn(move || live::run_monitors(a));
         let a = app.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));

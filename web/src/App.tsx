@@ -6,6 +6,7 @@ import { TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from 
 import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
+import { setBig, setSolo } from './live';
 import type { AirState, Clip, Dest, Me, Source } from './types';
 
 type Layout = 'cols' | 'rows';
@@ -44,6 +45,20 @@ function Main({ me }: { me: Me }) {
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
   const [layout, setLayout] = useState<Layout>(savedLayout);
   const [theme, setThemeState] = useState(themeNow());
+  const [wide, setWide] = useState<string | null>(null);
+  const [solo, setSoloId] = useState<string | null>(null);
+  useEffect(() => setBig(wide), [wide]);
+  useEffect(() => {
+    if (!wide) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('.st-modal, .st-ctx-menu') && setWide(null);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [wide]);
+  const toggleSolo = (id: string) => {
+    const next = solo === id ? null : id;
+    setSolo(next);
+    setSoloId(next);
+  };
   useEffect(() => {
     setLang((me.user.lang || 'fr') as 'fr' | 'en');
     if (me.user.theme) {
@@ -89,10 +104,25 @@ function Main({ me }: { me: Me }) {
         }
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
-      <main className={`air-grid ${layout}`}>
-        {st?.channels.map((c) => (
-          <ChannelPanel key={c.id} ch={c} fps={st.fps} format={st.format} me={me} dests={dests} sources={sources} clips={clips} />
-        ))}
+      <main className={`air-grid ${wide ? 'wide' : layout}`}>
+        {st?.channels
+          .filter((c) => !wide || c.id === wide)
+          .map((c) => (
+            <ChannelPanel
+              key={c.id}
+              ch={c}
+              fps={st.fps}
+              format={st.format}
+              me={me}
+              dests={dests}
+              sources={sources}
+              clips={clips}
+              wide={wide === c.id}
+              onWide={() => setWide(wide === c.id ? null : c.id)}
+              solo={solo === c.id}
+              onSolo={() => toggleSolo(c.id)}
+            />
+          ))}
       </main>
     </div>
   );

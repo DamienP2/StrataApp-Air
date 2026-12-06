@@ -13,6 +13,10 @@ pub struct Clip {
     pub name: String,
     /// Le fichier, dans le dossier des clips.
     pub file: String,
+    /// Les autres fichiers du même enregistrement (d'autres codecs).
+    pub alts: Vec<String>,
+    /// Les codecs de `file` puis de `alts` (vide : importé).
+    pub codecs: Vec<String>,
     pub dur_ms: u64,
     /// En cours d'enregistrement (lisible quand même : il grandit).
     pub recording: bool,
@@ -114,6 +118,15 @@ impl Library {
         self.dir.join(&c.file)
     }
 
+    /// La taille de tous les fichiers d'un clip.
+    pub fn size_of(&self, c: &Clip) -> u64 {
+        std::iter::once(&c.file)
+            .chain(&c.alts)
+            .filter_map(|f| std::fs::metadata(self.dir.join(f)).ok())
+            .map(|m| m.len())
+            .sum()
+    }
+
     /// Un fichier libre pour `name` (`.ext`).
     pub fn new_file(&self, name: &str, ext: &str) -> String {
         let stem = file_stem(name);
@@ -161,7 +174,9 @@ impl Library {
             let i = l.iter().position(|c| c.id == id)?;
             l.remove(i)
         };
-        let _ = std::fs::remove_file(self.dir.join(&c.file));
+        for f in std::iter::once(&c.file).chain(&c.alts) {
+            let _ = std::fs::remove_file(self.dir.join(f));
+        }
         self.save();
         Some(c)
     }
