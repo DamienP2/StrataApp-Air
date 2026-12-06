@@ -124,14 +124,6 @@ impl Settings {
         std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
         std::fs::rename(tmp, Self::file(dir))
     }
-
-    /// La régie d'une sortie.
-    pub fn room_of(&self, dest: &str) -> Option<&str> {
-        self.rooms
-            .iter()
-            .find(|r| r.items.iter().any(|i| i == dest))
-            .map(|r| r.name.as_str())
-    }
 }
 
 pub struct App {
@@ -275,6 +267,56 @@ impl App {
     /// Peut-il piloter cette voie (`air.ch.a` … `air.ch.h`).
     pub fn can_channel(&self, u: &User, ch: &str) -> bool {
         self.can(u, &format!("air.ch.{}", ch.to_ascii_lowercase()))
+    }
+
+    /// La sortie de chaque player qui en a une.
+    pub fn player_outputs(&self) -> Vec<(String, String)> {
+        self.channels()
+            .into_iter()
+            .filter(|c| c.kind == state::Kind::Player && !c.output.is_empty())
+            .map(|c| (c.id, c.output))
+            .collect()
+    }
+
+    /// Les régies telles qu'elles se montrent : un player autorisé y amène sa sortie.
+    pub fn rooms_view(&self) -> Vec<Room> {
+        let outs = self.player_outputs();
+        let mut rooms = self.settings().rooms;
+        for r in &mut rooms {
+            let linked: Vec<String> = outs
+                .iter()
+                .filter(|(p, _)| r.items.contains(p))
+                .map(|(_, o)| o.clone())
+                .collect();
+            for o in linked {
+                if !r.items.contains(&o) {
+                    r.items.push(o);
+                }
+            }
+        }
+        rooms
+    }
+
+    /// Les régies à garder : sans les sorties amenées par leurs players (elles les suivent).
+    pub fn rooms_to_keep(&self, mut rooms: Vec<Room>) -> Vec<Room> {
+        let outs = self.player_outputs();
+        for r in &mut rooms {
+            let linked: Vec<String> = outs
+                .iter()
+                .filter(|(p, _)| r.items.contains(p))
+                .map(|(_, o)| o.clone())
+                .collect();
+            r.items.retain(|i| !linked.contains(i));
+        }
+        rooms
+    }
+
+    /// La régie d'une sortie : celle qui la liste, sinon celle du player qui la prend.
+    pub fn room_of_output(&self, dest: &str) -> Option<String> {
+        self.rooms_view()
+            .into_iter()
+            .find(|r| r.items.iter().any(|i| i == dest))
+            .map(|r| r.name)
     }
 
     /// Les régies d'une voie : celles qui la listent et, pour un player, celle de sa sortie.

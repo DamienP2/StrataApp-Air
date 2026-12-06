@@ -80,9 +80,16 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
     let w = |en: &'static str, f: &'static str| if fr { f } else { en };
     let c = s.settings();
     // Les voies d'abord (même id que leur canal MOS), puis les sorties.
+    // Un player amène sa sortie dans la régie qui l'autorise (`with`).
     let voies = s.channels().into_iter().map(|c| {
+        let player = c.kind == state::Kind::Player;
+        let with: Vec<&str> = if player && !c.output.is_empty() {
+            vec![c.output.as_str()]
+        } else {
+            vec![]
+        };
         json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
-            "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
+            "kind": if player { "player" } else { "recorder" }, "with": with })
     });
     let options: Vec<Value> = voies
         .chain(dests.iter().filter_map(|d| {
@@ -124,7 +131,7 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
                 "title": "Air",
                 "icon": "monitor-play",
                 "fields": [
-                    { "key": "rooms", "type": "sets", "label": "", "value": c.rooms, "options": options, "placeholder": w("Control room A", "Régie A") },
+                    { "key": "rooms", "type": "sets", "label": "", "value": s.rooms_view(), "options": options, "placeholder": w("Control room A", "Régie A") },
                 ],
             }],
         },
@@ -183,12 +190,14 @@ async fn put_settings(
             }
             "apiKey" => c.api_key = v.as_str().unwrap_or("").to_string(),
             "rooms" => {
-                c.rooms = serde_json::from_value::<Vec<Room>>(v.clone()).map_err(|e| {
-                    (
-                        StatusCode::BAD_REQUEST,
-                        json!({ "error": e.to_string() }).to_string(),
-                    )
-                })?
+                c.rooms = s.rooms_to_keep(serde_json::from_value::<Vec<Room>>(v.clone()).map_err(
+                    |e| {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            json!({ "error": e.to_string() }).to_string(),
+                        )
+                    },
+                )?)
             }
             _ => {}
         }

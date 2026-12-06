@@ -799,7 +799,6 @@ async fn delete_clip(
 /// Les sorties qu'Air peut utiliser, avec leur régie et le player qui les prend.
 async fn destinations(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
-        let set = s.settings();
         let chans = s.channels();
         s.core.destinations().map(|l| {
             l.iter()
@@ -813,7 +812,7 @@ async fn destinations(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Va
                         "id": id,
                         "name": d["name"].as_str().unwrap_or(id),
                         "kind": crate::strata::kind_label(d["kind"].as_str().unwrap_or("")),
-                        "room": set.room_of(id),
+                        "room": s.room_of_output(id),
                         "usedBy": by,
                         "enabled": d["enabled"].as_bool().unwrap_or(true),
                     }))
