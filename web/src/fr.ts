@@ -114,6 +114,8 @@ export const fr: Record<string, string> = {
   'Clear the playlist?': 'Vider la playlist ?',
   Clear: 'Vider',
   'Clear the playlist': 'Vider la playlist',
+  Playlist: 'Playlist',
+  'Not provided': 'Non fournie',
   Clips: 'Clips',
   Headphones: 'Casque',
   'Unlink the sound': 'Délier le son de l’image',

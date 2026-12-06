@@ -1,6 +1,6 @@
 //! Les conducteurs (MOS) : un conducteur envoie ses éléments vidéo à la voie choisie dans la
-//! rédaction (`channel` = « A »…, parmi celles que sa régie lui donne) ; ils prennent la tête de
-//! la playlist du player, par ordre alphabétique, ses clips à la main restent après. Les conducteurs viennent du Core
+//! rédaction (`channel` = « A »…, parmi celles que sa régie lui donne) ; chaque conducteur a son
+//! onglet dans la playlist du player, « Playlist » (les clips mis à la main) reste. Les conducteurs viennent du Core
 //! (`/api/mos/running-orders`, en attente longue) ; un objet d'Air (`air:<clip>`) est lu tel quel,
 //! un objet d'un autre plugin est importé du MAM au nom d'Air. Air dit l'état de chaque élément à la rédaction :
 //! `READY` / `NOT READY` (clip là ou non), `PLAY` / `STOP` (à l'antenne ou non).
@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     clips::{self, Clip},
-    state::{Item, Kind, Mode, MosRef},
+    state::{Item, Kind, Mode, MosRef, Tab},
     user::User,
     App,
 };
@@ -128,6 +128,65 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
     out
 }
 
+/// Un onglet de conducteur refait. Nouveau : par ordre alphabétique ; ensuite l'ordre choisi à
+/// la main reste, un élément remplacé garde sa place (même id), un nouveau va au bout, un retiré
+/// part (sauf celui à l'antenne : il part quand il a fini). Les ajouts à la main restent.
+fn merge_tab(
+    old: Option<&Tab>,
+    id: String,
+    name: String,
+    mut fresh: Vec<Item>,
+    live: Option<u64>,
+) -> Tab {
+    fresh.sort_by_cached_key(|i| i.label.to_lowercase());
+    let mut items = Vec::new();
+    for i in old.map(|t| t.items.as_slice()).unwrap_or_default() {
+        if let Some(n) = fresh.iter().position(|f| f.id == i.id) {
+            items.push(fresh.remove(n));
+        } else if i.mos.is_none() || Some(i.id) == live {
+            items.push(i.clone());
+        }
+    }
+    items.extend(fresh);
+    Tab {
+        id,
+        name,
+        items,
+        gone: false,
+    }
+}
+
+/// Les onglets d'une voie d'après ses conducteurs (`ros` : id, nom, éléments). L'onglet d'un
+/// conducteur fini ou retiré reste tant que le player le lit (`keep`), puis part ; « Playlist »
+/// (`id` vide) ne bouge pas et reste au bout.
+pub fn tabs_for(
+    tabs: &[Tab],
+    mut ros: Vec<(String, String, Vec<Item>)>,
+    live: Option<u64>,
+    keep: Option<&str>,
+) -> Vec<Tab> {
+    let mut out = Vec::new();
+    let mut hand = Vec::new();
+    for t in tabs {
+        if t.id.is_empty() {
+            hand.push(t.clone());
+        } else if let Some(n) = ros.iter().position(|r| r.0 == t.id) {
+            let (id, name, items) = ros.remove(n);
+            out.push(merge_tab(Some(t), id, name, items, live));
+        } else if keep == Some(t.id.as_str()) {
+            out.push(Tab {
+                gone: true,
+                ..t.clone()
+            });
+        }
+    }
+    for (id, name, items) in ros {
+        out.push(merge_tab(None, id, name, items, live));
+    }
+    out.extend(hand);
+    out
+}
+
 impl Mos {
     /// Le clip d'un objet : un clip d'Air, ou un objet déjà importé.
     fn clip_of(app: &App, obj: &str) -> Option<Clip> {
@@ -137,61 +196,88 @@ impl Mos {
         app.clips.list().into_iter().find(|c| c.mos == obj)
     }
 
-    /// Les playlists des players, refaites d'après les éléments que les conducteurs leur envoient.
+    /// Les onglets des players, refaits d'après les conducteurs qui leur envoient des éléments.
     pub fn sync(&self, app: &Arc<App>) {
         let ros = self.ros.lock().unwrap().clone();
         for c in app.channels() {
             if c.kind != Kind::Player {
                 continue;
             }
-            let old: HashMap<u64, &Item> = c.playlist.iter().map(|i| (i.id, i)).collect();
-            let mut list = Vec::new();
-            for RoItem {
-                r,
-                in_ms,
-                out_ms,
-                mode,
-            } in ros.iter().flat_map(|ro| items_for(ro, &c.id))
-            {
-                let id = item_id(&r.ro, &r.story, &r.item);
-                let clip = Self::clip_of(app, &r.obj);
-                if clip.is_none() {
-                    self.import(app, &r.obj);
+            // Chaque conducteur : son id, son nom, ses éléments et leur clip.
+            let mut fresh = Vec::new();
+            for ro in &ros {
+                let list: Vec<(RoItem, String)> = items_for(ro, &c.id)
+                    .into_iter()
+                    .map(|i| {
+                        let clip = Self::clip_of(app, &i.r.obj);
+                        if clip.is_none() {
+                            self.import(app, &i.r.obj);
+                        }
+                        (i, clip.map(|c| c.id).unwrap_or_default())
+                    })
+                    .collect();
+                if list.is_empty() {
+                    continue;
                 }
-                let prev = old.get(&id);
-                list.push(Item {
-                    id,
-                    clip: clip.map(|c| c.id).unwrap_or_default(),
-                    // La fin choisie dans la rédaction (CUE par défaut), sinon celle d'Air.
-                    mode: mode.or(prev.map(|p| p.mode)).unwrap_or(Mode::Cue),
-                    in_ms: in_ms.or(prev.and_then(|p| p.in_ms)),
-                    out_ms: out_ms.or(prev.and_then(|p| p.out_ms)),
-                    audio_in_ms: prev.and_then(|p| p.audio_in_ms),
-                    audio_out_ms: prev.and_then(|p| p.audio_out_ms),
-                    label: r.slug.clone(),
-                    mos: Some(r),
-                });
+                let id = ro["id"].as_str().unwrap_or("").to_string();
+                let name = ro["slug"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map_or_else(|| id.clone(), str::to_string);
+                fresh.push((id, name, list));
             }
-            // Retiré du conducteur : il quitte la playlist, sauf s'il est à l'antenne (il part
-            // quand il a fini) ; remplacé, il garde sa place (même id).
-            if let Some(live) = on_air(app, &c.id) {
-                if !list.iter().any(|i| i.id == live) {
-                    if let Some(i) = c.playlist.iter().find(|i| i.id == live && i.mos.is_some()) {
-                        list.push(i.clone());
-                    }
+            let st = app.players().get(&c.id).map(|p| p.status());
+            let live = on_air(app, &c.id);
+            // L'onglet que le player lit encore (un élément chargé, pas arrêté).
+            let keep = st
+                .filter(|s| s.item.is_some() && !matches!(s.state, "idle" | "stopped"))
+                .map(|_| c.active.clone());
+            let r = app.update_channel(&c.id, |ch| {
+                let old: HashMap<u64, &Item> = ch.all_items().map(|i| (i.id, i)).collect();
+                let ros: Vec<(String, String, Vec<Item>)> = fresh
+                    .iter()
+                    .map(|(id, name, list)| {
+                        let items = list
+                            .iter()
+                            .map(
+                                |(
+                                    RoItem {
+                                        r,
+                                        in_ms,
+                                        out_ms,
+                                        mode,
+                                    },
+                                    clip,
+                                )| {
+                                    let iid = item_id(&r.ro, &r.story, &r.item);
+                                    let prev = old.get(&iid);
+                                    Item {
+                                        id: iid,
+                                        clip: clip.clone(),
+                                        // La fin choisie dans la rédaction (CUE par défaut), sinon celle d'Air.
+                                        mode: mode.or(prev.map(|p| p.mode)).unwrap_or(Mode::Cue),
+                                        in_ms: in_ms.or(prev.and_then(|p| p.in_ms)),
+                                        out_ms: out_ms.or(prev.and_then(|p| p.out_ms)),
+                                        audio_in_ms: prev.and_then(|p| p.audio_in_ms),
+                                        audio_out_ms: prev.and_then(|p| p.audio_out_ms),
+                                        label: r.slug.clone(),
+                                        mos: Some(r.clone()),
+                                    }
+                                },
+                            )
+                            .collect();
+                        (id.clone(), name.clone(), items)
+                    })
+                    .collect();
+                let tabs = tabs_for(&ch.tabs, ros, live, keep.as_deref());
+                if tabs == ch.tabs {
+                    return Err(String::new());
                 }
-            }
-            // Par ordre alphabétique.
-            list.sort_by_cached_key(|i| i.label.to_lowercase());
-            // Les clips mis à la main restent, après ceux des conducteurs.
-            list.extend(c.playlist.iter().filter(|i| i.mos.is_none()).cloned());
-            if list != c.playlist {
-                let _ = app.update_channel(&c.id, |ch| {
-                    ch.playlist = list.clone();
-                    Ok(())
-                });
-            }
-            for i in &list {
+                ch.tabs = tabs;
+                Ok(())
+            });
+            let tabs = r.map(|c| c.tabs).unwrap_or(c.tabs);
+            for i in tabs.iter().filter(|t| !t.gone).flat_map(|t| &t.items) {
                 let st = if i.clip.is_empty() {
                     "NOT READY"
                 } else {
@@ -300,11 +386,18 @@ impl Mos {
         }
     }
 
-    /// À l'antenne : `PLAY` pour l'élément qui part, `STOP` pour celui qui finit (chaque 500 ms).
+    /// À l'antenne : `PLAY` pour l'élément qui part, `STOP` pour celui qui finit (chaque 500 ms) ;
+    /// les onglets revus toutes les 5 s.
     pub fn watch_air(app: Arc<App>) {
         let mut on: HashMap<String, (MosRef, String)> = HashMap::new();
+        let mut tick = 0u64;
         loop {
+            tick += 1;
             std::thread::sleep(Duration::from_millis(500));
+            // Toutes les 5 s : l'onglet d'un conducteur fini part quand le player ne le lit plus.
+            if tick.is_multiple_of(10) {
+                app.mos.sync(&app);
+            }
             for c in app.channels() {
                 let now = app
                     .players()
@@ -357,5 +450,116 @@ mod tests {
         assert_eq!(item_id("a", "b", "c"), item_id("a", "b", "c"));
         assert_ne!(item_id("a", "b", "c"), item_id("a", "b", "d"));
         assert!(item_id("x", "y", "z") < (1 << 53));
+    }
+
+    fn it(id: u64, label: &str, mos: bool) -> Item {
+        Item {
+            id,
+            label: label.into(),
+            mos: mos.then(MosRef::default),
+            ..Item::default()
+        }
+    }
+
+    fn ids(t: &Tab) -> Vec<u64> {
+        t.items.iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn a_tab_per_rundown() {
+        let hand = Tab {
+            name: "Playlist".into(),
+            items: vec![it(9, "z", false)],
+            ..Tab::default()
+        };
+        let ro = |id: &str, l: Vec<Item>| (id.to_string(), format!("JT {id}"), l);
+        // Un onglet par conducteur, « Playlist » au bout ; un nouvel onglet : par ordre alphabétique.
+        let t = tabs_for(
+            std::slice::from_ref(&hand),
+            vec![
+                ro(
+                    "R1",
+                    vec![
+                        it(1, "Météo", true),
+                        it(2, "accident", true),
+                        it(3, "Bourse", true),
+                    ],
+                ),
+                ro("R2", vec![it(4, "Sport", true)]),
+            ],
+            None,
+            None,
+        );
+        assert_eq!(
+            t.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["R1", "R2", ""]
+        );
+        assert_eq!((t[0].name.as_str(), ids(&t[0])), ("JT R1", vec![2, 3, 1]));
+        assert_eq!(t[2], hand);
+        // L'ordre choisi à la main reste ; un ajout à la main reste ; un nouveau va au bout, un
+        // retiré part, un remplacé garde sa place.
+        let mut mine = t.clone();
+        mine[0].items = vec![
+            it(1, "Météo", true),
+            it(8, "ajout", false),
+            it(2, "accident", true),
+            it(3, "Bourse", true),
+        ];
+        let t = tabs_for(
+            &mine,
+            vec![
+                ro(
+                    "R1",
+                    vec![
+                        it(1, "Météo", true),
+                        it(2, "Accident (v2)", true),
+                        it(5, "Alerte", true),
+                    ],
+                ),
+                ro("R2", vec![it(4, "Sport", true)]),
+            ],
+            None,
+            None,
+        );
+        assert_eq!(ids(&t[0]), [1, 8, 2, 5]);
+        assert_eq!(t[0].items[2].label, "Accident (v2)");
+        // Retiré à l'antenne : il reste jusqu'à sa fin.
+        let t2 = tabs_for(
+            &t,
+            vec![
+                ro("R1", vec![it(1, "Météo", true)]),
+                ro("R2", vec![it(4, "Sport", true)]),
+            ],
+            Some(5),
+            None,
+        );
+        assert_eq!(ids(&t2[0]), [1, 8, 5]);
+        // Un conducteur fini : son onglet reste tant que le player le lit, puis part.
+        let gone = tabs_for(
+            &t,
+            vec![ro("R1", vec![it(1, "Météo", true)])],
+            None,
+            Some("R2"),
+        );
+        assert_eq!(gone.len(), 3);
+        assert!(gone[1].gone && ids(&gone[1]) == [4]);
+        let gone = tabs_for(
+            &gone,
+            vec![ro("R1", vec![it(1, "Météo", true)])],
+            None,
+            Some("R1"),
+        );
+        assert_eq!(
+            gone.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["R1", ""]
+        );
+        // Revenu : il n'est plus fini.
+        let back = tabs_for(
+            &gone,
+            vec![ro("R2", vec![it(4, "Sport", true)])],
+            None,
+            None,
+        );
+        assert!(back.iter().all(|t| !t.gone));
     }
 }

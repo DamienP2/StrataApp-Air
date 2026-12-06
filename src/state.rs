@@ -108,7 +108,92 @@ pub struct Channel {
     pub split: u32,
     /// Player : lancé avec les autres players du groupe.
     pub gang: bool,
+    /// Player : les éléments de l'onglet chargé (ce que le player lit) ; recopiés de `tabs`.
     pub playlist: Vec<Item>,
+    /// Player : les onglets de playlist, un par conducteur et « Playlist » (`id` vide).
+    pub tabs: Vec<Tab>,
+    /// Player : l'onglet chargé.
+    pub active: String,
+}
+
+/// Un onglet de playlist : un conducteur (`id` = son roID) ou la playlist à la main (`id` vide).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Tab {
+    pub id: String,
+    pub name: String,
+    pub items: Vec<Item>,
+    /// Le conducteur n'envoie plus rien : l'onglet part quand le player ne le lit plus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+impl Channel {
+    /// Les onglets remis d'aplomb (« Playlist » toujours là, à la fin) et `playlist` recopiée de
+    /// l'onglet chargé. Une ancienne playlist devient « Playlist » (sans ses éléments de conducteur).
+    pub fn settle(&mut self) {
+        if !self.tabs.iter().any(|t| t.id.is_empty()) {
+            let items = if self.tabs.is_empty() {
+                self.playlist
+                    .iter()
+                    .filter(|i| i.mos.is_none())
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.tabs.push(Tab {
+                items,
+                ..Tab::default()
+            });
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.id.is_empty()) {
+            if i + 1 != self.tabs.len() {
+                let t = self.tabs.remove(i);
+                self.tabs.push(t);
+            }
+        }
+        if !self.tabs.iter().any(|t| t.id == self.active) {
+            self.active = String::new();
+        }
+        self.playlist = self
+            .tab(&self.active)
+            .map(|t| t.items.clone())
+            .unwrap_or_default();
+    }
+
+    pub fn tab(&self, id: &str) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn tab_mut(&mut self, id: &str) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Les éléments d'un onglet, tels que l'interface les range : un élément d'un conducteur garde
+    /// sa référence (elle ne vient que d'Air) et ne peut pas en sortir ainsi.
+    pub fn put_tab(&mut self, tab: &str, mut items: Vec<Item>) -> Result<(), String> {
+        let t = self.tab_mut(tab).ok_or("no such playlist")?;
+        for i in items.iter_mut() {
+            i.mos = t
+                .items
+                .iter()
+                .find(|o| o.id == i.id)
+                .and_then(|o| o.mos.clone());
+        }
+        for o in t.items.iter().filter(|o| o.mos.is_some()) {
+            if !items.iter().any(|i| i.id == o.id) {
+                items.push(o.clone());
+            }
+        }
+        t.items = items;
+        Ok(())
+    }
+
+    /// Les éléments de tous les onglets.
+    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
+        self.tabs.iter().flat_map(|t| t.items.iter())
+    }
 }
 
 fn file(dir: &Path) -> std::path::PathBuf {
@@ -124,7 +209,7 @@ pub fn load(dir: &Path) -> Vec<Channel> {
     IDS.iter()
         .enumerate()
         .map(|(i, id)| {
-            saved
+            let mut c = saved
                 .iter()
                 .find(|c| c.id == *id)
                 .cloned()
@@ -132,7 +217,9 @@ pub fn load(dir: &Path) -> Vec<Channel> {
                     id: id.to_string(),
                     kind: if i < 4 { Kind::Player } else { Kind::Recorder },
                     ..Channel::default()
-                })
+                });
+            c.settle();
+            c
         })
         .collect()
 }
@@ -196,14 +283,86 @@ mod tests {
         let mut c = load(&dir);
         assert_eq!(c.len(), 8);
         assert_eq!(c[4].kind, Kind::Recorder);
-        c[0].playlist.push(Item {
+        c[0].tab_mut("").unwrap().items.push(Item {
             id: 1,
             clip: "c1".into(),
             mode: Mode::Loop,
             ..Item::default()
         });
+        c[0].settle();
         save(&dir, &c).unwrap();
         assert_eq!(load(&dir)[0].playlist[0].mode, Mode::Loop);
+        // Une ancienne playlist : ses éléments à la main deviennent « Playlist ».
+        let mut old = Channel {
+            playlist: vec![
+                Item {
+                    id: 1,
+                    ..Item::default()
+                },
+                Item {
+                    id: 2,
+                    mos: Some(MosRef::default()),
+                    ..Item::default()
+                },
+            ],
+            ..Channel::default()
+        };
+        old.settle();
+        assert_eq!(old.tabs.len(), 1);
+        assert_eq!(old.playlist.len(), 1);
+        // « Playlist » reste la dernière ; un onglet chargé disparu : retour à « Playlist ».
+        old.tabs.insert(
+            0,
+            Tab {
+                id: "RO".into(),
+                ..Tab::default()
+            },
+        );
+        old.active = "X".into();
+        old.settle();
+        assert_eq!(old.active, "");
+        assert!(old.tabs.last().unwrap().id.is_empty());
+        // Un élément de conducteur ne sort pas d'un onglet par un envoi de l'interface ; un
+        // élément ajouté à la main, si.
+        let m = Item {
+            id: 7,
+            mos: Some(MosRef::default()),
+            ..Item::default()
+        };
+        old.tab_mut("RO").unwrap().items = vec![
+            m.clone(),
+            Item {
+                id: 8,
+                ..Item::default()
+            },
+        ];
+        old.put_tab("RO", vec![]).unwrap();
+        assert_eq!(old.tab("RO").unwrap().items, vec![m.clone()]);
+        let forged = Item {
+            id: 9,
+            mos: Some(MosRef::default()),
+            ..Item::default()
+        };
+        old.put_tab(
+            "RO",
+            vec![
+                forged,
+                Item {
+                    id: 7,
+                    ..Item::default()
+                },
+            ],
+        )
+        .unwrap();
+        let ids: Vec<(u64, bool)> = old
+            .tab("RO")
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| (i.id, i.mos.is_some()))
+            .collect();
+        assert_eq!(ids, vec![(9, false), (7, true)]);
+        assert!(old.put_tab("ZZ", vec![]).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

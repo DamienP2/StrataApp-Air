@@ -242,6 +242,8 @@ impl App {
                 .ok_or("no such channel")?;
             let mut next = c.clone();
             f(&mut next)?;
+            // L'onglet chargé fait la playlist du player.
+            next.settle();
             *c = next.clone();
             state::save(&self.data_dir, &l).map_err(|e| e.to_string())?;
             next

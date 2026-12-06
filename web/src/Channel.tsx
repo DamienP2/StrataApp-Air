@@ -1,7 +1,7 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Headphones, Link2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2 } from 'lucide-react';
+import { CalendarClock, GripVertical, Headphones, Link2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
 import { friendly, report } from './errors';
@@ -130,15 +130,22 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
   const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
+  // Onglets : celui qu'on regarde (par défaut celui que le player a chargé).
+  const tabs = ch.tabs ?? [];
+  const [view, setView] = useState<string | null>(null);
+  const tab = tabs.find((x) => x.id === view) ?? tabs.find((x) => x.id === ch.active);
+  const tabId = tab?.id ?? '';
+  const onLoaded = tabId === (ch.active ?? '');
   const savePlaylist = (items: Partial<Item>[]) =>
-    run(api('PUT', `/api/channels/${ch.id}/playlist`, { items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null, audioInMs: i.audioInMs ?? null, audioOutMs: i.audioOutMs ?? null, label: i.label ?? '' })) }));
+    run(api('PUT', `/api/channels/${ch.id}/playlist`, { tab: tabId, items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null, audioInMs: i.audioInMs ?? null, audioOutMs: i.audioOutMs ?? null, label: i.label ?? '' })) }));
 
   // Source (recorder) : rangées par type.
   const src = sources.find((s) => s.key === ch.source);
-  // Player : position, IN/OUT.
-  const items = ch.playlist;
+  // Player : position, IN/OUT (l'onglet chargé) ; la liste : l'onglet regardé.
+  const loadedItems = ch.playlist;
+  const items = tab?.items ?? loadedItems;
   const curIdx = play?.index ?? null;
-  const cur = curIdx != null ? items[curIdx] : undefined;
+  const cur = curIdx != null ? loadedItems[curIdx] : undefined;
   const pos = play?.posMs ?? 0;
   const inMs = play?.inMs ?? 0;
   const length = cur ? (cur.recording && !cur.outMs ? Math.max(cur.durMs, pos) : cur.durMs) : 0;
@@ -196,7 +203,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   };
   // Un clic choisit l'élément, un double clic le charge ; Suppr / ← l'enlève.
   const [pick, setPick] = useState<number | null>(null);
-  useEffect(() => setPick(null), [items.length]);
+  useEffect(() => setPick(null), [items.length, tabId]);
   const remove = (i: number) => !items[i]?.mos && void savePlaylist(items.filter((_, k) => k !== i));
   const pickRef = useRef({ pick, selected, can: r.play, remove });
   pickRef.current = { pick, selected, can: r.play, remove };
@@ -263,8 +270,13 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
       { label: t('Edit…'), onClick: () => setEdit(items[i]) },
-      { label: t('Replace…'), disabled: items[i].mos, onClick: () => openAdd(i) },
-      { label: t('Delete'), danger: true, disabled: items[i].mos, keys: 'Suppr', onClick: () => remove(i) },
+      // Une vidéo du conducteur ne se remplace ni ne s'enlève ici.
+      ...(items[i].mos
+        ? []
+        : [
+            { label: t('Replace…'), onClick: () => openAdd(i) },
+            { label: t('Delete'), danger: true, keys: 'Suppr', onClick: () => remove(i) },
+          ]),
     ]);
   };
 
@@ -447,7 +459,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           )}
         </div>
         <div className="air-btns">
-          <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !items.length} onClick={() => void cmd('prev')}>
+          <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('prev')}>
             <SkipBack size={14} />
           </button>
           {play?.state === 'playing' ? (
@@ -455,28 +467,42 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
               <Pause size={15} fill="currentColor" />
             </button>
           ) : (
-            <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!a.play || !items.length} onClick={() => void cmd('play')}>
+            <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('play')}>
               <Play size={15} fill="currentColor" />
             </button>
           )}
           <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.play || !loaded} onClick={() => void cmd('stop')}>
             <Square size={12} fill="currentColor" />
           </button>
-          <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!a.play || !items.length} onClick={() => void cmd('next')}>
+          <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('next')}>
             <SkipForward size={14} />
           </button>
           {gangBtn(r.play)}
         </div>
       </div>
 
+      {tabs.length > 1 && (
+        <div className="air-pltabs" role="tablist">
+          {tabs.map((x) => (
+            <button key={x.id} type="button" role="tab" aria-selected={x.id === tabId} className={`air-pltab${x.id === tabId ? ' on' : ''}${x.id ? '' : ' hand'}`} onClick={() => setView(x.id)}>
+              {x.id === ch.active && <span className="live" />}
+              <span className="t">{x.id ? x.name : t('Playlist')}</span>
+              {x.id && <span className="mos">MOS</span>}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="air-list">
-        {items.map((it, i) => (
+        {items.map((it, i) => {
+          // Une vidéo du conducteur pas encore là : elle arrive toute seule.
+          const wait = it.mos && !it.clip;
+          return (
           <div
             key={it.id}
-            className={`air-row${i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
-            draggable={r.play && !it.mos}
+            className={`air-row${onLoaded && i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${wait ? ' wait' : it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
+            draggable={r.play}
             onClick={() => setPick(i)}
-            onDoubleClick={() => r.play && void cmd('load', { index: i })}
+            onDoubleClick={() => r.play && !wait && void cmd('load', { index: i, tab: tabId })}
             onContextMenu={(e) => rowMenu(e, i)}
             onDragStart={(e) => {
               setDrag(i);
@@ -499,12 +525,32 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
               setOver(null);
             }}
           >
-            <span className="n">{i + 1}</span>
-            <Thumb clip={it.missing ? '' : it.clip} />
+            {tabId ? (
+              <span className="grip">
+                <GripVertical size={13} />
+              </span>
+            ) : (
+              <span className="n">{i + 1}</span>
+            )}
+            {wait ? (
+              <span className="al">
+                <TriangleAlert size={14} />
+              </span>
+            ) : (
+              <Thumb clip={it.missing ? '' : it.clip} />
+            )}
             <span className="nm">
               {it.recording && <i className="air-recdot" />}
               {it.name || t('Missing clip')}
             </span>
+            {tabId && !it.mos && (
+              <span className="added">
+                <Plus size={11} />
+              </span>
+            )}
+            {wait ? (
+              <span className="nf">{t('Not provided')}</span>
+            ) : (
             <span className="side">
             <button
               type="button"
@@ -520,8 +566,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
             </button>
             <span className="d">{it.recording ? t('REC') : dur(Math.max(0, (it.outMs ?? it.durMs) - (it.inMs ?? 0)))}</span>
             </span>
+            )}
           </div>
-        ))}
+          );
+        })}
         {r.play && (
           <div className="air-addrow">
             <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={() => openAdd(null)}>
