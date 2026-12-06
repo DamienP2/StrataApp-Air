@@ -201,38 +201,40 @@ export function ChannelsPage() {
   };
   return (
     <div className="air-chpage">
-      {setup && (
-        <div className="air-chtop">
-          <div className="air-f">
-            <span className="st-field-label">{t('Channels')}</span>
-            <div className="air-step">
-              <button type="button" aria-label="−" disabled={setup.count <= 1} onClick={() => void change({ count: setup.count - 1 })}>
-                <Minus size={14} />
-              </button>
-              <b>{setup.count}</b>
-              <button type="button" aria-label="+" disabled={setup.count >= setup.max} onClick={() => void change({ count: setup.count + 1 })}>
-                <Plus size={14} />
-              </button>
+      <div className="air-chstick">
+        {setup && (
+          <div className="air-chtop">
+            <div className="air-f">
+              <span className="st-field-label">{t('Channels')}</span>
+              <div className="air-step">
+                <button type="button" aria-label="−" disabled={setup.count <= 1} onClick={() => void change({ count: setup.count - 1 })}>
+                  <Minus size={14} />
+                </button>
+                <b>{setup.count}</b>
+                <button type="button" aria-label="+" disabled={setup.count >= setup.max} onClick={() => void change({ count: setup.count + 1 })}>
+                  <Plus size={14} />
+                </button>
+              </div>
+            </div>
+            <div className="air-f">
+              <span className="st-field-label">{t('Format')}</span>
+              <Dropdown value={setup.format} options={setup.formats.map((f) => ({ value: f, label: f }))} onChange={(v) => void change({ format: v })} />
+            </div>
+            <div className="air-f">
+              <span className="st-field-label">{t('Sound')}</span>
+              <Dropdown value={String(setup.audioChannels)} options={setup.audioOptions.map((n) => ({ value: String(n), label: t('{n} channels', { n }) }))} onChange={(v) => void change({ audioChannels: Number(v) })} />
             </div>
           </div>
-          <div className="air-f">
-            <span className="st-field-label">{t('Format')}</span>
-            <Dropdown value={setup.format} options={setup.formats.map((f) => ({ value: f, label: f }))} onChange={(v) => void change({ format: v })} />
-          </div>
-          <div className="air-f">
-            <span className="st-field-label">{t('Sound')}</span>
-            <Dropdown value={String(setup.audioChannels)} options={setup.audioOptions.map((n) => ({ value: String(n), label: t('{n} channels', { n }) }))} onChange={(v) => void change({ audioChannels: Number(v) })} />
-          </div>
+        )}
+        <div className="air-chline head">
+          <span />
+          <span />
+          <span>{t('Type')}</span>
+          <span>
+            {t('Output')} / {t('Source')}
+          </span>
+          <span>{t('Allowed')}</span>
         </div>
-      )}
-      <div className="air-chline head">
-        <span />
-        <span />
-        <span>{t('Type')}</span>
-        <span>
-          {t('Output')} / {t('Source')}
-        </span>
-        <span>{t('Allowed')}</span>
       </div>
       {(st?.channels ?? []).map((ch) => {
         const player = ch.kind === 'player';

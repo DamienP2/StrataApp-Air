@@ -166,8 +166,9 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-checks input:checked + i { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .air-checks input:focus-visible + i { outline: 2px solid var(--accent-2); }
 /* La page Canaux (réglages du Core) : un tableau, une voie par rangée */
-.air-chpage { display: flex; flex-direction: column; padding: 4px 2px 16px; }
-.air-chline { display: grid; grid-template-columns: 160px 230px 128px 260px minmax(0, 1fr); column-gap: 20px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.air-chpage { display: flex; flex-direction: column; height: 100%; overflow: auto; box-sizing: border-box; padding: 0 16px 16px; }
+.air-chstick { position: sticky; top: 0; z-index: 2; background: var(--page-bg, var(--bg)); padding-top: 12px; }
+.air-chline { display: grid; grid-template-columns: 128px 230px 128px 260px minmax(0, 1fr); column-gap: 20px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
 .air-chline.head { border-top: 0; padding: 6px 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
 .air-chcap { aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #05060a; }
 .air-chcap .air-screen { width: 100%; height: 100%; }
