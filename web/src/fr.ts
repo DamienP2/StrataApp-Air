@@ -1,5 +1,13 @@
 // Les textes français d'Air (ceux de @strata/ui sont dans le paquet).
 export const fr: Record<string, string> = {
+  'Not added to the playlist': 'Pas ajouté à la playlist',
+  'This codec cannot be read': 'Ce codec ne peut pas être lu',
+  'Channel {id}': 'Voie {id}',
+  Settings: 'Réglages',
+  'Allowed outputs': 'Sorties autorisées',
+  'Allowed codecs': 'Codecs autorisés',
+  'This output is not allowed for this channel': 'Cette sortie n’est pas permise à cette voie',
+  'This codec is not allowed for this channel': 'Ce codec n’est pas permis à cette voie',
   'Server administrator': 'Administrateur des serveurs',
   'Server time': 'Heure du serveur',
   Theme: 'Thème',

@@ -60,6 +60,8 @@ export interface Channel {
   source: string;
   name: string;
   codecs: string[];
+  allowedOutputs: string[];
+  allowedCodecs: string[];
   gang: boolean;
   split: number;
   schedule: Sched[];

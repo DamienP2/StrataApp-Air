@@ -103,6 +103,14 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
         .collect();
     json!({ "sections": [
         {
+            "id": "canaux",
+            "name": w("Channels", "Canaux"),
+            "icon": "monitor-play",
+            // L'image et les réglages de chaque voie : la page d'Air, montrée dans l'onglet du Core.
+            "page": "/canaux?embed=1",
+            "cards": [],
+        },
+        {
             "id": "players",
             "name": "Players",
             "icon": "monitor-play",

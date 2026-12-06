@@ -7,6 +7,7 @@ import { friendly } from './errors';
 import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
+import { ChannelsPage } from './Setup';
 import { setSolo } from './live';
 import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
@@ -30,7 +31,18 @@ function left(s: number): string {
 export function App() {
   const me = usePoll<Me>('/api/me', 30000);
   if (!me) return null;
+  // La page « Canaux » des réglages du Core (dans son onglet).
+  if (location.pathname.startsWith('/canaux')) return <Embedded me={me} />;
   return <Main me={me} />;
+}
+
+function Embedded({ me }: { me: Me }) {
+  useLang();
+  useEffect(() => {
+    setLang((me.user.lang || 'fr') as 'fr' | 'en');
+    if (me.user.theme) setTheme(me.user.theme as ThemePref);
+  }, [me.user.lang, me.user.theme]);
+  return <ChannelsPage />;
 }
 
 function Main({ me }: { me: Me }) {

@@ -1,7 +1,8 @@
 # Strata Air
 
 Les players et les recorders de production d'un serveur Strata : six voies, A à F, chacune
-**player** ou **recorder**, en colonnes ou en rangées au choix de chacun.
+**player** ou **recorder**, côte à côte ; la roue de chaque voie règle son type, sa sortie ou sa
+source, ses codecs (parmi ce que le Core lui permet).
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
   choisie parmi celles données à Air et rangées par régie. Pour chaque élément : point d'entrée et
@@ -12,15 +13,20 @@ Les players et les recorders de production d'un serveur Strata : six voies, A à
   ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier est le
   clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre** (suivi en
   direct pour un `.ts`, jusqu'où il est écrit pour les autres).
-- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie en grand ; une voie écoutée
+- **Tous les fichiers, tels quels** : un player lit ce que lit le ffmpeg du serveur (ProRes, DNxHR,
+  XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
+  la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
+  pas n'entre pas dans la playlist (un avertissement le dit).
+- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie écoutée
   seule dans le navigateur (WebSocket `/api/live`).
 - **Playlist** : clic droit sur un élément pour le modifier (nom, IN, OUT, fin), le remplacer ou le
   supprimer ; « + » ajoute un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent
   au MOS du Core, LiveCut…), ou un fichier importé.
-- **Conducteur** : un player suit un conducteur de la rédaction (MOS) ; sa playlist est faite des
-  éléments vidéo envoyés à sa voie (si la régie du conducteur donne cette voie). Les vidéos d'un
-  autre plugin sont importées du MAM au nom de celui qui a choisi le conducteur. Air dit à la
-  rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
+- **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
+  du conducteur ; elles prennent la tête de sa playlist, les clips mis à la main restent après.
+  Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
+  Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
+- **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.
 - **Gang** : les players en gang partent ensemble, à la même image (lecture, pause, stop, suivant,
   précédent).
 - **Programmation** d'un recorder : des enregistrements à heure fixe (une fois ou chaque jour) et un
@@ -78,6 +84,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 ## Réglages (dans le Core)
 
+- *Réglages › Air › Canaux* : l'image de chaque voie, son type, sa sortie ou sa source, et ce qui
+  lui est permis (les sorties d'un player, les codecs d'un recorder).
 - *Réglages › Air* : le format des players (1080i50 par défaut) et leurs canaux de son.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
   (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,

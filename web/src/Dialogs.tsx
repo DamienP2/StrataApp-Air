@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Modal, t, toast } from '@strata/ui';
 import { api } from './api';
-import { friendly } from './errors';
+import { friendly, report } from './errors';
 import { Plus, X } from 'lucide-react';
 import { dur, type Clip, type Mode, type Sched } from './types';
 
@@ -43,7 +43,7 @@ export function MamPicker({ onPick, onClose }: { onPick: (c: Clip) => void; onCl
       onPick(c);
       onClose();
     } catch (e) {
-      toast(friendly(e), 'error');
+      report(e);
     } finally {
       setBusy('');
     }

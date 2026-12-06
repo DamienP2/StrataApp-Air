@@ -151,6 +151,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                 json!({
                     "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
+                    "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
                     "play": play,
                     "rec": s.recs.status(&c.id),
@@ -179,6 +180,8 @@ struct ChannelPatch {
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
+    allowed_outputs: Option<Vec<String>>,
+    allowed_codecs: Option<Vec<String>>,
     gang: Option<bool>,
     split: Option<u32>,
     schedule: Option<Vec<crate::state::Sched>>,
@@ -208,6 +211,28 @@ async fn set_channel(
     }
     if p.gang.is_some() {
         need(&s, &me, "air.play")?;
+    }
+    // Ce qui est permis à une voie : l'administrateur, dans les réglages du Core.
+    if (p.allowed_outputs.is_some() || p.allowed_codecs.is_some()) && !me.admin {
+        return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
+    }
+    if let Some(cur) = s.channel(&id) {
+        if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
+            if !cur.allowed_outputs.is_empty() && !cur.allowed_outputs.iter().any(|x| x == o) {
+                return Err(bad(
+                    StatusCode::FORBIDDEN,
+                    "this output is not allowed for this channel",
+                ));
+            }
+        }
+        if let Some(l) = &p.codecs {
+            if !cur.allowed_codecs.is_empty() && l.iter().any(|c| !cur.allowed_codecs.contains(c)) {
+                return Err(bad(
+                    StatusCode::FORBIDDEN,
+                    "this codec is not allowed for this channel",
+                ));
+            }
+        }
     }
     if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
@@ -240,6 +265,32 @@ async fn set_channel(
             }
             if let Some(g) = p.gang {
                 c.gang = g;
+            }
+            if let Some(l) = p.allowed_outputs {
+                c.allowed_outputs = l.into_iter().filter(|x| !x.is_empty()).take(64).collect();
+                if !c.allowed_outputs.is_empty() && !c.allowed_outputs.contains(&c.output) {
+                    c.output.clear();
+                }
+            }
+            if let Some(l) = p.allowed_codecs {
+                c.allowed_codecs = crate::recorder::codecs_of(&l)
+                    .into_iter()
+                    .map(String::from)
+                    .collect();
+                if l.is_empty() {
+                    c.allowed_codecs.clear();
+                }
+                let keep: Vec<String> = c
+                    .codecs
+                    .iter()
+                    .filter(|x| c.allowed_codecs.is_empty() || c.allowed_codecs.contains(x))
+                    .cloned()
+                    .collect();
+                c.codecs = if keep.is_empty() {
+                    c.allowed_codecs.iter().take(1).cloned().collect()
+                } else {
+                    keep
+                };
             }
             if let Some(n) = p.split {
                 c.split = n.min(24 * 60);
@@ -423,6 +474,28 @@ async fn set_playlist(
     need_ch(&s, &me, &id)?;
     let mut items = b.items;
     items.truncate(500);
+    // Un clip qui entre dans la playlist doit se lire.
+    let have: Vec<String> = s
+        .channel(&id)
+        .map(|c| c.playlist.into_iter().map(|i| i.clip).collect())
+        .unwrap_or_default();
+    let new: Vec<Clip> = items
+        .iter()
+        .filter(|i| !i.clip.is_empty() && !have.contains(&i.clip))
+        .filter_map(|i| s.clips.get(&i.clip))
+        .filter(|c| !c.recording)
+        .collect();
+    if !new.is_empty() {
+        let dir = s.clips.dir.clone();
+        blocking(move || -> Result<(), String> {
+            for c in new {
+                media::readable(&dir.join(&c.file)).map_err(|e| format!("{e} ({})", c.name))?;
+            }
+            Ok(())
+        })
+        .await?
+        .map_err(|e| bad(StatusCode::UNSUPPORTED_MEDIA_TYPE, e))?;
+    }
     let mut next = items
         .iter()
         .map(|i| i.id)
@@ -539,10 +612,12 @@ async fn upload(
     f.flush().await.map_err(err)?;
     drop(f);
     let p2 = path.clone();
-    let probed = blocking(move || media::probe(&p2)).await?;
-    let Some(p) = probed.filter(|p| p.video) else {
-        let _ = tokio::fs::remove_file(&path).await;
-        return Err(bad(StatusCode::BAD_REQUEST, "this is not a video file"));
+    let p = match blocking(move || media::check(&p2)).await? {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(bad(StatusCode::UNSUPPORTED_MEDIA_TYPE, e));
+        }
     };
     let clip = Clip {
         id: s.clips.new_id(),
@@ -731,10 +806,9 @@ async fn mam_import(
         }
         let (file, size) = s.mam.download(&s, &me, &o, &s.clips)?;
         let path = s.clips.dir.join(&file);
-        let Some(p) = media::probe(&path).filter(|p| p.video) else {
+        let p = media::check(&path).inspect_err(|_| {
             let _ = std::fs::remove_file(&path);
-            return Err("this is not a video file".into());
-        };
+        })?;
         let clip = Clip {
             id: s.clips.new_id(),
             name: o.name.clone(),
@@ -753,7 +827,14 @@ async fn mam_import(
         Ok(clip)
     })
     .await?
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    .map_err(|e| {
+        let code = if media::is_refusal(&e) {
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        } else {
+            StatusCode::BAD_GATEWAY
+        };
+        bad(code, e)
+    })?;
     Ok(Json(json!(clip)))
 }
 

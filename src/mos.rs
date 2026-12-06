@@ -186,12 +186,9 @@ impl Mos {
                 }
                 let (file, size) = app.mam.download(&app, &me, &o, &app.clips)?;
                 let path = app.clips.dir.join(&file);
-                let p = crate::media::probe(&path)
-                    .filter(|p| p.video)
-                    .ok_or_else(|| {
-                        let _ = std::fs::remove_file(&path);
-                        "not a video".to_string()
-                    })?;
+                let p = crate::media::check(&path).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })?;
                 let clip = Clip {
                     id: app.clips.new_id(),
                     name: o.name.clone(),

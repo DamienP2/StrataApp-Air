@@ -77,6 +77,10 @@ pub struct Channel {
     pub kind: Kind,
     /// Player : la destination du Core.
     pub output: String,
+    /// Player : les sorties qu'il peut prendre (réglées dans le Core ; vide : toutes).
+    pub allowed_outputs: Vec<String>,
+    /// Recorder : les codecs qu'il peut enregistrer (réglés dans le Core ; vide : tous).
+    pub allowed_codecs: Vec<String>,
     /// Recorder : la source du Core.
     pub source: String,
     /// Recorder : le nom du prochain clip.

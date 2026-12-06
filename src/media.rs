@@ -245,6 +245,70 @@ pub struct Probed {
     pub format: String,
 }
 
+/// Ce qu'Air dit d'un fichier qu'il ne lira pas (l'interface en fait un avertissement).
+pub const NOT_VIDEO: &str = "this is not a video file";
+pub const UNREADABLE: &str = "this codec cannot be read";
+
+/// Un refus de lecture (`NOT_VIDEO`, `UNREADABLE`).
+pub fn is_refusal(e: &str) -> bool {
+    e.starts_with(NOT_VIDEO) || e.starts_with(UNREADABLE)
+}
+
+/// Le fichier se lit : sa première image et le début de son son se décodent (gardé par fichier
+/// et date). Sinon l'erreur dit le codec.
+pub fn readable(path: &Path) -> Result<(), String> {
+    type Cache =
+        Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Result<(), String>)>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let when = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((t, r)) = cache.lock().unwrap().get(path) {
+        if Some(*t) == when {
+            return r.clone();
+        }
+    }
+    let p = probe(path).filter(|p| p.video);
+    let r = match &p {
+        None => Err(NOT_VIDEO.to_string()),
+        Some(p) => {
+            let ok = Command::new(ffmpeg())
+                .args(["-nostdin", "-v", "error", "-xerror", "-i"])
+                .arg(path)
+                .args([
+                    "-t", "0.2", "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                Ok(())
+            } else {
+                let codec = p.format.rsplit(" · ").next().unwrap_or("").trim();
+                Err(if codec.is_empty() {
+                    UNREADABLE.to_string()
+                } else {
+                    format!("{UNREADABLE}: {codec}")
+                })
+            }
+        }
+    };
+    if let Some(t) = when {
+        cache
+            .lock()
+            .unwrap()
+            .insert(path.to_path_buf(), (t, r.clone()));
+    }
+    r
+}
+
+/// Un fichier qu'Air lira : son format, ou le refus.
+pub fn check(path: &Path) -> Result<Probed, String> {
+    readable(path)?;
+    probe(path).ok_or_else(|| NOT_VIDEO.to_string())
+}
+
 /// Les voies de chaque piste son d'un fichier, dans l'ordre (gardé par fichier et date).
 pub fn audio_tracks(path: &Path) -> Vec<u32> {
     type Cache = Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Vec<u32>)>>;
