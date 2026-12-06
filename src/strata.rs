@@ -107,7 +107,18 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
             "icon": "monitor-play",
             // L'image et les réglages de chaque voie : la page d'Air, montrée dans l'onglet du Core.
             "page": "/canaux?embed=1",
-            "cards": [],
+            // Les profils des recorders, pour que le Core dise qui s'en sert (la page les règle).
+            "cards": [{
+                "title": w("Recording", "Enregistrement"),
+                "fields": [{
+                    "key": "recProfiles", "type": "list", "label": "", "readonly": true,
+                    "columns": [
+                        { "key": "channel", "type": "text", "label": w("Channel", "Voie") },
+                        { "key": "profile", "type": "profile", "kind": "video", "label": w("Profile", "Profil") },
+                    ],
+                    "value": rec_profiles(s),
+                }],
+            }],
         },
         {
             "id": "control",
@@ -136,6 +147,20 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
             }],
         },
     ]})
+}
+
+/// Les profils du Core choisis par les recorders : une ligne par voie et par profil.
+fn rec_profiles(s: &App) -> Vec<Value> {
+    s.channels()
+        .iter()
+        .filter(|c| c.kind == state::Kind::Recorder)
+        .flat_map(|c| {
+            c.codecs.iter().filter_map(|x| {
+                let id = x.strip_prefix(crate::recorder::PROFILE)?;
+                Some(json!({ "channel": format!("Air {}", c.id), "profile": id }))
+            })
+        })
+        .collect()
 }
 
 fn speaks_french(me: &User) -> bool {

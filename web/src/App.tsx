@@ -1,7 +1,7 @@
 // La coquille d'Air : barre du haut (écoute, disque restant, heure du serveur), les players en colonnes et
 // les recorders empilés.
 import { useEffect, useRef, useState } from 'react';
-import { Headphones, Moon, Sun } from 'lucide-react';
+import { Film, Headphones, LayoutDashboard, Moon, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -9,6 +9,7 @@ import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
 import { ChannelsPage } from './Setup';
+import { ClipsView } from './Clips';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
 import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
@@ -33,6 +34,16 @@ export function SoloBar({ id, className = '' }: { id?: string | null; className?
       </button>
     </div>
   );
+}
+
+type View = 'channels' | 'clips';
+const VIEW_KEY = 'air.view';
+function viewNow(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'clips' ? 'clips' : 'channels';
+  } catch {
+    return 'channels';
+  }
 }
 
 function themeNow(): 'light' | 'dark' {
@@ -69,6 +80,15 @@ function Main({ me }: { me: Me }) {
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
   const [sel, setSel] = useState<string | null>(null);
+  const [view, setViewState] = useState<View>(viewNow);
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* rien à garder */
+    }
+  };
   const [theme, setThemeState] = useState(themeNow());
   const [solo, setSoloId] = useState<string | null>(soloNow());
   useEffect(() => onSolo(setSoloId), []);
@@ -149,6 +169,7 @@ function Main({ me }: { me: Me }) {
       dests={dests}
       sources={sources}
       clips={clips}
+      profiles={st?.profiles}
       selected={sel === c.id}
       onSelect={() => setSel(c.id)}
       solo={solo === c.id}
@@ -173,10 +194,24 @@ function Main({ me }: { me: Me }) {
         }
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
-      <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, players.length + (recs.length ? 1 : 0))}, minmax(0, 1fr))` }}>
-        {players.map(panel)}
-        {recs.length > 0 && <div className={`air-recs${players.length ? '' : ' wide'}`}>{recs.map(panel)}</div>}
-      </main>
+      <div className="air-shell">
+        <nav className="air-rail">
+          <button type="button" className={view === 'channels' ? 'on' : ''} aria-label={t('Lanes')} title={t('Lanes')} onClick={() => setView('channels')}>
+            <LayoutDashboard size={18} />
+          </button>
+          <button type="button" className={view === 'clips' ? 'on' : ''} aria-label="Clips" title="Clips" onClick={() => setView('clips')}>
+            <Film size={18} />
+          </button>
+        </nav>
+        {view === 'clips' ? (
+          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
+        ) : (
+          <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, players.length + (recs.length ? 1 : 0))}, minmax(0, 1fr))` }}>
+            {players.map(panel)}
+            {recs.length > 0 && <div className={`air-recs${players.length ? '' : ' wide'}`}>{recs.map(panel)}</div>}
+          </main>
+        )}
+      </div>
     </div>
   );
 }

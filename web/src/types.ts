@@ -88,6 +88,16 @@ export interface Channel {
   rooms: string[];
   /** Mise à l'antenne possible d'ici (un poste d'une de ses régies). */
   air: boolean;
+  /** Un recorder : ce qu'il enregistre, un profil par ligne. */
+  specs?: Spec[];
+}
+
+/** Un codec d'enregistrement ou un profil du Core (`profile:<id>`), nommé et décrit. */
+export interface Spec {
+  codec?: string;
+  id?: string;
+  name: string;
+  spec: string;
 }
 
 export interface AirState {
@@ -95,6 +105,8 @@ export interface AirState {
   fps: number;
   mxl: boolean;
   disk: { bytes: number | null; seconds: number | null };
+  /** Les profils vidéo du Core. */
+  profiles?: Spec[];
   channels: Channel[];
 }
 
@@ -108,6 +120,7 @@ export interface Clip {
   source: string;
   format: string;
   codecs: string[];
+  size?: number;
   /** L'objet MOS d'où il vient (importé). */
   mos?: string;
 }

@@ -140,6 +140,12 @@ fn disk(s: &App) -> Value {
 async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
         let fmt = s.format();
+        let set_format = s.settings().format;
+        let profiles = s
+            .core
+            .runtime()
+            .map(|r| crate::recorder::video_profiles(&r))
+            .unwrap_or_default();
         let all: HashMap<String, Clip> = s
             .clips
             .list()
@@ -151,6 +157,27 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .iter()
             .map(|c| {
                 let play = s.players().get(&c.id).map(|p| p.status());
+                let rec = s.recs.status(&c.id);
+                // Ce qu'enregistre un recorder : un nom et une description par profil.
+                let specs: Vec<Value> = if c.kind == Kind::Recorder {
+                    let clip = rec.clip.as_ref().and_then(|id| all.get(id));
+                    let format = clip
+                        .map(|x| x.format.as_str())
+                        .filter(|f| !f.is_empty())
+                        .unwrap_or(&set_format);
+                    let codecs = clip
+                        .filter(|x| !x.codecs.is_empty())
+                        .map_or(&c.codecs, |x| &x.codecs);
+                    crate::recorder::codecs_of(codecs)
+                        .iter()
+                        .map(|x| {
+                            let (name, spec) = crate::recorder::label(x, format, &profiles);
+                            json!({ "codec": x, "name": name, "spec": spec })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 json!({
                     "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
@@ -159,7 +186,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "items": items(&t.items, &all) })).collect::<Vec<_>>(),
                     "active": c.active,
                     "play": play,
-                    "rec": s.recs.status(&c.id),
+                    "rec": rec, "specs": specs,
                     "gang": c.gang, "split": c.split, "schedule": c.schedule,
                     "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
                 })
@@ -170,6 +197,11 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             "fps": fmt.fps(),
             "mxl": s.mxl().is_some(),
             "disk": disk(&s),
+            "profiles": profiles.iter().map(|p| {
+                let id = format!("{}{}", crate::recorder::PROFILE, p["id"].as_str().unwrap_or_default());
+                let (name, spec) = crate::recorder::label(&id, "", &profiles);
+                json!({ "id": id, "name": name, "spec": spec })
+            }).collect::<Vec<_>>(),
             "channels": chans,
         })
     })
@@ -341,10 +373,7 @@ async fn set_channel(
                 }
             }
             if let Some(l) = p.allowed_codecs {
-                c.allowed_codecs = crate::recorder::codecs_of(&l)
-                    .into_iter()
-                    .map(String::from)
-                    .collect();
+                c.allowed_codecs = crate::recorder::codecs_of(&l);
                 if l.is_empty() {
                     c.allowed_codecs.clear();
                 }
@@ -382,10 +411,7 @@ async fn set_channel(
                 c.schedule = l;
             }
             if let Some(l) = p.codecs {
-                c.codecs = crate::recorder::codecs_of(&l)
-                    .into_iter()
-                    .map(String::from)
-                    .collect();
+                c.codecs = crate::recorder::codecs_of(&l);
             }
             Ok(())
         })

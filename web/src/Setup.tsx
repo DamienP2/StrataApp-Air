@@ -1,14 +1,14 @@
 // Le réglage des voies : la fenêtre d'une voie (type, sortie ou source, codecs, parmi ce qui lui
 // est permis) et la page « Canaux » des réglages du Core (le nombre de voies, le format et le son des
 // players, puis l'image de chaque voie et ce qui lui est permis : ses sorties, ses codecs).
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Minus, Plus } from 'lucide-react';
 import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
 import { usePoll } from './poll';
 import { Ident } from './Channel';
-import { type AirState, type Channel, type Dest, type Kind, type Source } from './types';
+import { type AirState, type Channel, type Dest, type Kind, type Source, type Spec } from './types';
 
 /** Les codecs d'enregistrement. */
 export const CODECS: [string, string][] = [
@@ -19,6 +19,9 @@ export const CODECS: [string, string][] = [
   ['xdcam', 'XDCAM HD422'],
 ];
 export const codecName = (id: string) => t(CODECS.find((c) => c[0] === id)?.[1] ?? id);
+
+/** Les profils vidéo du Core puis les codecs : id, nom. */
+const choices = (profiles: Spec[] = []): [string, string][] => [...profiles.map((p): [string, string] => [p.id ?? '', p.name]), ...CODECS.map(([id]): [string, string] => [id, codecName(id)])];
 
 const destLabel = (d: Dest) => (d.room ? `${d.room} · ${d.name}` : d.name);
 const kindLabel = (k: string) => (k === 'sdi' ? 'SDI' : k === 'ndi' ? 'NDI' : k === '2110' ? 'ST 2110' : k === 'stream' ? t('Streams') : k.toUpperCase());
@@ -55,12 +58,45 @@ function Pills({ list, on, onFlip, disabled }: { list: [string, string][]; on: s
 }
 
 /** La fenêtre de réglage d'une voie. */
-export function ChannelSettings({ ch, dests, sources, canSetup, canRecord, busy, onClose }: { ch: Channel; dests: Dest[]; sources: Source[]; canSetup: boolean; canRecord: boolean; busy: boolean; onClose: () => void }) {
+export function ChannelSettings({
+  ch,
+  dests,
+  sources,
+  profiles = [],
+  canSetup,
+  canRecord,
+  busy,
+  onClose,
+}: {
+  ch: Channel;
+  dests: Dest[];
+  sources: Source[];
+  profiles?: Spec[];
+  canSetup: boolean;
+  canRecord: boolean;
+  busy: boolean;
+  onClose: () => void;
+}) {
   const [kind, setKind] = useState<Kind>(ch.kind);
   const [output, setOutput] = useState(ch.output);
   const [source, setSource] = useState(ch.source);
   const [codecs, setCodecs] = useState<string[]>(ch.codecs?.length ? ch.codecs : ['copy']);
-  const allowed = CODECS.filter(([id]) => !ch.allowedCodecs?.length || ch.allowedCodecs.includes(id));
+  const ok = (id: string) => !ch.allowedCodecs?.length || ch.allowedCodecs.includes(id);
+  const allowed = CODECS.filter(([id]) => ok(id));
+  const profs = profiles.filter((p) => p.id && ok(p.id));
+  // Un profil choisi mais disparu du Core reste montré (à décocher).
+  const gone = codecs.filter((c) => c.startsWith('profile:') && !profiles.some((p) => p.id === c));
+  const flipCodec = (id: string) => setCodecs(codecs.includes(id) ? codecs.filter((x) => x !== id) : [...codecs, id]);
+  const check = (id: string, label: ReactNode) => {
+    const on = codecs.includes(id);
+    return (
+      <label key={id} className={busy || !canRecord ? 'off' : ''}>
+        <input type="checkbox" checked={on} disabled={busy || !canRecord || (on && codecs.length === 1)} onChange={() => flipCodec(id)} />
+        <i>{on && <Check size={12} />}</i>
+        {label}
+      </label>
+    );
+  };
   const player = kind === 'player';
   const save = async () => {
     const patch: Record<string, unknown> = {};
@@ -114,20 +150,26 @@ export function ChannelSettings({ ch, dests, sources, canSetup, canRecord, busy,
               <span className="st-field-label">{t('Source')}</span>
               <Dropdown value={source} options={sourceOptions(sources, ch.source)} onChange={setSource} disabled={!canSetup || busy} />
             </div>
+            {(profs.length > 0 || gone.length > 0) && (
+              <div>
+                <span className="st-field-label">{t('Profiles')}</span>
+                <div className="air-checks">
+                  {profs.map((p) =>
+                    check(
+                      p.id!,
+                      <span className="air-chk-prof">
+                        {p.name}
+                        <small>{p.spec}</small>
+                      </span>,
+                    ),
+                  )}
+                  {gone.map((id) => check(id, id.slice(8)))}
+                </div>
+              </div>
+            )}
             <div>
               <span className="st-field-label">Codecs</span>
-              <div className="air-checks">
-                {allowed.map(([id]) => {
-                  const on = codecs.includes(id);
-                  return (
-                    <label key={id} className={busy || !canRecord ? 'off' : ''}>
-                      <input type="checkbox" checked={on} disabled={busy || !canRecord || (on && codecs.length === 1)} onChange={() => setCodecs(on ? codecs.filter((x) => x !== id) : [...codecs, id])} />
-                      <i>{on && <Check size={12} />}</i>
-                      {codecName(id)}
-                    </label>
-                  );
-                })}
-              </div>
+              <div className="air-checks">{allowed.map(([id]) => check(id, codecName(id)))}</div>
             </div>
           </>
         )}
@@ -243,7 +285,8 @@ export function ChannelsPage() {
         const src = sources.find((s) => s.key === ch.source);
         const caption = player ? (p?.item != null ? (ch.playlist.find((i) => i.id === p.item)?.name ?? '') : '') : (src?.label ?? '');
         const allDests = dests.map((d) => d.id);
-        const allCodecs = CODECS.map((c) => c[0]);
+        const all = choices(st?.profiles);
+        const allCodecs = all.map((c) => c[0]);
         return (
           <section key={ch.id} className="air-chline">
             <div className="air-chcap">
@@ -272,7 +315,7 @@ export function ChannelsPage() {
                 <span className="st-muted">{t('No output: give Air outputs in its Access tab of the Core')}</span>
               )
             ) : (
-              <Pills list={CODECS.map(([id]) => [id, codecName(id)])} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
+              <Pills list={all} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
             )}
           </section>
         );
