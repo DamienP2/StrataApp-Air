@@ -12,7 +12,8 @@ import { setSolo } from './live';
 import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
-function visible(chans: Channel[], st?: Station): Channel[] {
+function visible(all: Channel[], st?: Station): Channel[] {
+  const chans = all.filter((c) => c.active !== false);
   if (!st || st.any) return chans;
   const mine = chans.filter((c) => c.rooms.some((r) => st.rooms.includes(r)));
   return mine.length ? mine : chans;
@@ -140,7 +141,7 @@ function Main({ me }: { me: Me }) {
         }
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
-      <main className="air-grid cols">
+      <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, visible(st?.channels ?? [], me.user.station).length)}, minmax(0, 1fr))` }}>
         {visible(st?.channels ?? [], me.user.station).map((c) => (
             <ChannelPanel
               key={c.id}

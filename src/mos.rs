@@ -101,7 +101,7 @@ impl Mos {
     pub fn sync(&self, app: &Arc<App>) {
         let ros = self.ros.lock().unwrap().clone();
         for c in app.channels() {
-            if c.kind != Kind::Player {
+            if c.kind != Kind::Player || c.off {
                 continue;
             }
             let old: HashMap<u64, &Item> = c.playlist.iter().map(|i| (i.id, i)).collect();

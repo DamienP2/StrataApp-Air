@@ -75,6 +75,9 @@ pub struct Sched {
 pub struct Channel {
     pub id: String,
     pub kind: Kind,
+    /// Coupée dans les réglages du Core : ni montrée, ni lue, ni enregistrée, ni proposée au MOS.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Player : la destination du Core.
     pub output: String,
     /// Player : les sorties qu'il peut prendre (réglées dans le Core ; vide : toutes).

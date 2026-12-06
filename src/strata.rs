@@ -32,6 +32,7 @@ async fn mos_channels(State(s): State<Arc<App>>) -> Json<Value> {
     let l: Vec<Value> = s
         .channels()
         .iter()
+        .filter(|c| !c.off)
         .map(|c| {
             json!({ "id": c.id, "name": format!("Air {}", c.id),
                 "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
@@ -88,7 +89,7 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
         .map(|n| json!({ "value": n.to_string(), "label": n.to_string() }))
         .collect();
     // Les voies d'abord (même id que leur canal MOS), puis les sorties.
-    let voies = s.channels().into_iter().map(|c| {
+    let voies = s.channels().into_iter().filter(|c| !c.off).map(|c| {
         json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
             "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
     });

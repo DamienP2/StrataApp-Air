@@ -84,8 +84,9 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 ## Réglages (dans le Core)
 
-- *Réglages › Air › Canaux* : l'image de chaque voie, son type, sa sortie ou sa source, et ce qui
-  lui est permis (les sorties d'un player, les codecs d'un recorder).
+- *Réglages › Air › Canaux* : l'image de chaque voie, active ou non (une voie coupée disparaît des
+  players, du MOS et des programmations), son type, sa sortie ou sa source, et ce qui lui est permis
+  (les sorties d'un player, les codecs d'un recorder).
 - *Réglages › Air* : le format des players (1080i50 par défaut) et leurs canaux de son.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
   (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,

@@ -149,7 +149,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .map(|c| {
                 let play = s.players().get(&c.id).map(|p| p.status());
                 json!({
-                    "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
+                    "id": c.id, "kind": c.kind, "active": !c.off, "output": c.output, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
                     "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
@@ -180,6 +180,7 @@ struct ChannelPatch {
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
+    active: Option<bool>,
     allowed_outputs: Option<Vec<String>>,
     allowed_codecs: Option<Vec<String>>,
     gang: Option<bool>,
@@ -213,7 +214,9 @@ async fn set_channel(
         need(&s, &me, "air.play")?;
     }
     // Ce qui est permis à une voie : l'administrateur, dans les réglages du Core.
-    if (p.allowed_outputs.is_some() || p.allowed_codecs.is_some()) && !me.admin {
+    if (p.active.is_some() || p.allowed_outputs.is_some() || p.allowed_codecs.is_some())
+        && !me.admin
+    {
         return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
     }
     if let Some(cur) = s.channel(&id) {
@@ -234,7 +237,9 @@ async fn set_channel(
             }
         }
     }
-    if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
+    if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some() || p.active == Some(false))
+        && !idle(&s, &id)
+    {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
     }
     if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
@@ -265,6 +270,9 @@ async fn set_channel(
             }
             if let Some(g) = p.gang {
                 c.gang = g;
+            }
+            if let Some(a) = p.active {
+                c.off = !a;
             }
             if let Some(l) = p.allowed_outputs {
                 c.allowed_outputs = l.into_iter().filter(|x| !x.is_empty()).take(64).collect();
@@ -317,7 +325,7 @@ async fn set_channel(
             Ok(())
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    if p.kind.is_some() {
+    if p.kind.is_some() || p.active.is_some() {
         let s2 = s.clone();
         let _ = blocking(move || s2.mos.sync(&s2)).await;
     }
@@ -349,6 +357,9 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
     let ch = s
         .channel(id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
+    if ch.off {
+        return Err(bad(StatusCode::CONFLICT, "this channel is off"));
+    }
     match b.cmd.as_str() {
         "rec" => {
             return s

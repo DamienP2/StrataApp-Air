@@ -230,6 +230,9 @@ impl Recorders {
         if self.active(ch) {
             return Err("already recording".into());
         }
+        if app.channel(ch).is_some_and(|c| c.off) {
+            return Err("this channel is off".into());
+        }
         let (rec, clip) = self.spawn(app, ch, name)?;
         self.errors.lock().unwrap().remove(ch);
         self.map.lock().unwrap().insert(ch.to_string(), rec);
@@ -386,6 +389,9 @@ impl Recorders {
     pub fn plan(&self, app: &Arc<App>) {
         let now = now_ms();
         for c in app.channels() {
+            if c.off {
+                continue;
+            }
             if c.kind != Kind::Recorder {
                 continue;
             }

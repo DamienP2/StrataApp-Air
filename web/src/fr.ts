@@ -6,6 +6,8 @@ export const fr: Record<string, string> = {
   Settings: 'Réglages',
   'Allowed outputs': 'Sorties autorisées',
   Allowed: 'Autorisés',
+  Active: 'Actif',
+  'This channel is off': 'Cette voie est coupée',
   'Allowed codecs': 'Codecs autorisés',
   'This output is not allowed for this channel': 'Cette sortie n’est pas permise à cette voie',
   'This codec is not allowed for this channel': 'Ce codec n’est pas permis à cette voie',

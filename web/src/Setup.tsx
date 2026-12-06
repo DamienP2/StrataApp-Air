@@ -3,7 +3,7 @@
 // permis : ses sorties, ses codecs).
 import { useState } from 'react';
 import { Check } from 'lucide-react';
-import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
+import { Dropdown, Modal, Segmented, Switch, t, type DropOption } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
 import { usePoll } from './poll';
@@ -154,6 +154,7 @@ export function ChannelsPage() {
       <div className="air-chline head">
         <span />
         <span />
+        <span>{t('Active')}</span>
         <span>{t('Type')}</span>
         <span>
           {t('Output')} / {t('Source')}
@@ -171,7 +172,7 @@ export function ChannelsPage() {
         const allDests = dests.map((d) => d.id);
         const allCodecs = CODECS.map((c) => c[0]);
         return (
-          <section key={ch.id} className="air-chline">
+          <section key={ch.id} className={`air-chline${ch.active === false ? ' off' : ''}`}>
             <div className="air-chcap">
               <Screen id={ch.id}>
                 {playing && <span className="air-chtc">{player ? tc(Math.max(0, (p?.outMs ?? 0) - (p?.posMs ?? 0)), fps) : tc(ch.rec.elapsedMs, fps)}</span>}
@@ -180,8 +181,9 @@ export function ChannelsPage() {
             </div>
             <div className="air-chrow">
               <span className="air-chname">{ch.id}</span>
-              <span className={`air-state ${state[1]}`}>{state[0]}</span>
+              {ch.active !== false && <span className={`air-state ${state[1]}`}>{state[0]}</span>}
             </div>
+            <Switch checked={ch.active !== false} disabled={playing} title={playing ? t('Stop the channel first') : undefined} onChange={(on) => void put(ch, { active: on })} />
             <Segmented<Kind>
               value={ch.kind}
               onChange={(v) => v !== ch.kind && void put(ch, { kind: v })}

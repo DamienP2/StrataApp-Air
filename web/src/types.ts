@@ -56,6 +56,7 @@ export interface Rec {
 export interface Channel {
   id: string;
   kind: Kind;
+  active: boolean;
   output: string;
   source: string;
   name: string;
