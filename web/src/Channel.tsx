@@ -146,11 +146,43 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const pct = (ms: number) => (length > 0 ? Math.min(100, Math.max(0, (ms / length) * 100)) : 0);
   const loaded = !!play?.item;
   const running = play?.state === 'playing' && !play.starved;
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!loaded || !a.play || length <= 0) return;
-    const b = e.currentTarget.getBoundingClientRect();
-    void cmd('seek', { ms: Math.round(((e.clientX - b.left) / b.width) * length) });
+  const barRef = useRef<HTMLDivElement>(null);
+  const msAt = (x: number) => {
+    const b = barRef.current?.getBoundingClientRect();
+    return b && b.width > 0 ? Math.round(Math.min(1, Math.max(0, (x - b.left) / b.width)) * length) : 0;
   };
+  // La tête de lecture reste entre IN et OUT.
+  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!loaded || !a.play || length <= 0 || mark) return;
+    void cmd('seek', { ms: Math.min(outMs, Math.max(inMs, msAt(e.clientX))) });
+  };
+  // IN / OUT : déplacés sur la barre (clic droit : effacés).
+  const [mark, setMark] = useState<{ which: 'in' | 'out'; ms: number } | null>(null);
+  const grab = (which: 'in' | 'out') => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!loaded || !a.play || e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setMark({ which, ms: which === 'in' ? inMs : outMs });
+  };
+  const slide = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!mark) return;
+    const ms = msAt(e.clientX);
+    const step = 1000 / Math.max(1, fps);
+    setMark({ ...mark, ms: mark.which === 'in' ? Math.min(ms, outMs - step) : Math.max(ms, inMs + step) });
+  };
+  const drop = () => {
+    if (!mark) return;
+    const m = mark;
+    setTimeout(() => setMark(null), 0);
+    if (m.ms !== (m.which === 'in' ? inMs : outMs)) void cmd(m.which, { ms: m.ms });
+  };
+  const clearMark = (which: 'in' | 'out') => (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (a.play && loaded) void cmd(which === 'in' ? 'clearIn' : 'clearOut');
+  };
+  const shownIn = mark?.which === 'in' ? mark.ms : inMs;
+  const shownOut = mark?.which === 'out' ? mark.ms : outMs;
 
   // Playlist : déplacer, retirer, mode, ajouter.
   const [drag, setDrag] = useState<number | null>(null);
@@ -389,12 +421,28 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} fmt={(v) => tc(v, fps)} />
           <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} dir={-1} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
         </div>
-        <div className="air-bar" onClick={seek} title={loaded ? t('Click to go there') : undefined}>
+        <div ref={barRef} className="air-bar" onClick={seek}>
           {loaded && (
             <>
-              <div className="zone" style={{ left: `${pct(inMs)}%`, width: `${Math.max(0, pct(outMs) - pct(inMs))}%` }} />
-              <div className="done" style={{ left: `${pct(inMs)}%`, width: `${Math.max(0, pct(pos) - pct(inMs))}%` }} />
+              <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
+              <div className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(Math.min(pos, shownOut)) - pct(shownIn))}%` }} />
+              {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
+              {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
               <div className="head" style={{ left: `${pct(pos)}%` }} />
+              {(['in', 'out'] as const).map((w) => (
+                <div
+                  key={w}
+                  className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
+                  style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
+                  title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
+                  onPointerDown={grab(w)}
+                  onPointerMove={slide}
+                  onPointerUp={drop}
+                  onPointerCancel={() => setMark(null)}
+                  onClick={(e) => e.stopPropagation()}
+                  onContextMenu={clearMark(w)}
+                />
+              ))}
             </>
           )}
         </div>
@@ -418,34 +466,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
             <SkipForward size={14} />
           </button>
           {gangBtn(r.play)}
-        </div>
-        <div className="air-io">
-          <button
-            type="button"
-            disabled={!a.play || !loaded}
-            title={t('Set the in point here · right click: clear')}
-            onClick={() => void cmd('in')}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (a.play && loaded) void cmd('clearIn');
-            }}
-          >
-            <span className="in">IN </span>
-            {tc(cur?.inMs ?? 0, fps)}
-          </button>
-          <button
-            type="button"
-            disabled={!a.play || !loaded}
-            title={t('Set the out point here · right click: clear')}
-            onClick={() => void cmd('out')}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              if (a.play && loaded) void cmd('clearOut');
-            }}
-          >
-            <span className="out">OUT </span>
-            {cur?.outMs != null ? tc(cur.outMs, fps) : cur && !cur.recording ? tc(cur.durMs, fps) : '--:--:--:--'}
-          </button>
         </div>
       </div>
 

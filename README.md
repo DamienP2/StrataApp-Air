@@ -49,6 +49,8 @@ sa source, ses codecs (parmi ce que le Core lui permet).
 - **Envoyer vers…** (clic droit sur un recorder, puis un de ses clips) : tous ses fichiers vers un serveur de
   stockage du Core. Les clips d'Air sont aussi des objets MOS (`air:<clip>`) : la rédaction les
   met dans ses conducteurs, le MAM les montre.
+- **IN / OUT** sur la barre de lecture d'un player : deux crochets à glisser (clic droit : effacé),
+  hachuré au-delà ; la tête de lecture reste entre les deux.
 - Vignettes des clips ; compteurs à l'image près (temps écoulé, restant, enregistrement), le
   restant en rouge dans les 10 dernières secondes.
 - **Droits par voie** : *Voie A* … *Voie H* (qui pilote quelle voie), en plus des droits généraux.

@@ -48,7 +48,14 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-bar { position: relative; height: 8px; border-radius: 4px; background: var(--line); cursor: pointer; }
 .air-bar .zone { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); border-radius: 4px; }
 .air-bar .done { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 4px; }
-.air-bar .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; }
+.air-bar .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; z-index: 2; pointer-events: none; }
+.air-bar .cut { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,.55) 0 3px, rgba(0,0,0,.35) 3px 6px); border-radius: 4px; pointer-events: none; }
+.air-bar .mk { position: absolute; top: -6px; bottom: -6px; width: 9px; margin-left: -4px; z-index: 3; cursor: ew-resize; touch-action: none; }
+.air-bar .mk::before { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: var(--text-2); }
+.air-bar .mk.in::after, .air-bar .mk.out::after { content: ''; position: absolute; top: 0; width: 5px; height: 2px; background: var(--text-2); }
+.air-bar .mk.in::after { left: 4px; } .air-bar .mk.out::after { left: 1px; }
+.air-bar .mk:hover::before, .air-bar .mk.on::before, .air-bar .mk:hover::after, .air-bar .mk.on::after { background: var(--text); }
+.air-bar .mk.ro { cursor: default; }
 
 .air-btns { display: flex; gap: 4px; }
 .air-btn { flex: 1; height: 32px; border: 0; border-radius: 6px; background: var(--op-3); color: var(--text); display: grid; place-items: center; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; }
@@ -60,11 +67,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-btn.rec.on { background: var(--live-btn); color: #fff; }
 .air-btn.rec i { width: 10px; height: 10px; border-radius: 5px; background: currentColor; }
 
-.air-io { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.air-io button { border: 0; border-radius: 6px; background: var(--panel-2); color: var(--text); padding: 5px 6px; font-family: var(--mono); font-size: 11px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; }
-.air-io button:disabled { cursor: default; color: var(--text-3); }
-.air-io .in { color: var(--pvw); }
-.air-io .out { color: var(--live); }
 
 .air-name { height: 28px; box-sizing: border-box; border: 1px solid var(--line); background: var(--panel-2); border-radius: 6px; color: var(--text); font: inherit; font-size: var(--fs-12); padding: 0 8px; width: 100%; min-height: 0 !important; }
 
