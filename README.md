@@ -29,7 +29,8 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   restent).
 - **Montage d'un élément** : pistes image (V) et son (A1, A2, avec leur forme d'onde), IN / OUT de
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
-  hors de ses points, à l'antenne comme à l'écoute) ; nom et fin de l'élément.
+  hors de ses points, à l'antenne comme à l'écoute) ; la tête de lecture fait entendre le son,
+  à la souris comme image par image ; nom et fin de l'élément.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
   du conducteur (sans choix : le premier de la régie) ; elles prennent la tête de sa playlist, par
   ordre alphabétique, les clips mis à la main restent après. Remplacée dans le conducteur, une

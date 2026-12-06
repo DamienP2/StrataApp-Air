@@ -21,6 +21,8 @@ interface Proxy {
 function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) {
   const [read, setRead] = useState<(() => number[]) | null>(null);
   const gain = useRef<GainNode | null>(null);
+  // L'entrée commune du son de la vidéo et des grains de la tête de lecture.
+  const mix = useRef<GainNode | null>(null);
   useEffect(() => {
     const v = video.current;
     if (!v || !on) return;
@@ -33,10 +35,13 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
       a.fftSize = 2048;
       return a;
     });
-    src.connect(split);
+    const m = ctx.createGain();
+    src.connect(m);
+    m.connect(split);
     an.forEach((a, i) => split.connect(a, i));
-    src.connect(g).connect(ctx.destination);
+    m.connect(g).connect(ctx.destination);
     gain.current = g;
+    mix.current = m;
     const buf = new Float32Array(2048);
     setRead(() => () =>
       an.map((a) => {
@@ -53,11 +58,67 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
       removeEventListener('pointerdown', wake, true);
       removeEventListener('keydown', wake, true);
       gain.current = null;
+      mix.current = null;
       setRead(null);
       void ctx.close();
     };
   }, [video, on]);
-  return { read, gain };
+  return { read, gain, mix };
+}
+
+const SCRUB_RATE = 12000;
+const GRAIN = 0.09;
+
+/** Le son sous la tête de lecture, vidéo arrêtée : un grain du son du clip à chaque déplacement. */
+function useScrub(clip: string, mix: React.RefObject<GainNode | null>) {
+  const busy = useRef(false);
+  const next = useRef<number | null>(null);
+  const last = useRef<AudioBufferSourceNode | null>(null);
+  const play = useCallback(
+    async (ms: number) => {
+      const m = mix.current;
+      if (!m || m.context.state !== 'running') return;
+      if (busy.current) {
+        next.current = ms;
+        return;
+      }
+      busy.current = true;
+      try {
+        const n = Math.round(GRAIN * SCRUB_RATE);
+        const a = Math.floor((ms / 1000) * SCRUB_RATE) * 4;
+        const r = await fetch(`/api/clips/${clip}/scrub.pcm`, { headers: { Range: `bytes=${a}-${a + n * 4 - 1}` } });
+        if (!r.ok) return;
+        const raw = new Int16Array((await r.arrayBuffer()).slice(0, n * 4));
+        const len = raw.length >> 1;
+        if (!len || mix.current !== m) return;
+        const ctx = m.context;
+        const buf = ctx.createBuffer(2, len, SCRUB_RATE);
+        const fade = Math.min(len >> 2, Math.round(0.006 * SCRUB_RATE));
+        for (let c = 0; c < 2; c++) {
+          const d = buf.getChannelData(c);
+          for (let i = 0; i < len; i++) {
+            const e = Math.min(1, i / fade, (len - 1 - i) / fade);
+            d[i] = (raw[i * 2 + c] / 32768) * e;
+          }
+        }
+        last.current?.stop();
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(m);
+        src.start();
+        last.current = src;
+      } catch {
+        // Pas de son : la tête reste muette.
+      } finally {
+        busy.current = false;
+        const q = next.current;
+        next.current = null;
+        if (q != null) void play(q);
+      }
+    },
+    [clip, mix],
+  );
+  return play;
 }
 
 export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave: (i: Item) => void; onClose: () => void }) {
@@ -94,6 +155,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const durMs = item.durMs || clip?.durMs || 0;
   const frame = 1000 / fps;
   const meter = useMeter(video, !!px?.ready);
+  const grain = useScrub(item.clip, meter.mix);
   // Les points du son en vigueur.
   const audA = linked ? (inMs ?? 0) : (aIn ?? inMs ?? 0);
   const audB = linked ? (outMs ?? durMs) : (aOut ?? outMs ?? durMs);
@@ -196,11 +258,16 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       setPos(at);
       const v = video.current;
       if (v) {
+        const was = !v.paused;
         v.pause();
         v.currentTime = at / 1000 + 0.0005;
+        if (!was) {
+          gainAt(at);
+          void grain(at);
+        }
       }
     },
-    [durMs, frame, fps],
+    [durMs, frame, fps, gainAt, grain],
   );
   const toggle = useCallback(() => {
     const v = video.current;

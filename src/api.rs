@@ -44,6 +44,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/clips/{id}/proxy", get(proxy_status))
         .route("/api/clips/{id}/proxy.mp4", get(proxy_file))
         .route("/api/clips/{id}/wave", get(proxy_wave))
+        .route("/api/clips/{id}/scrub.pcm", get(proxy_scrub))
         .route("/api/clips/{id}/send", post(send_clip))
         .route("/api/sends", get(sends))
         .route("/api/sends/{job}", get(send_status))
@@ -1021,6 +1022,31 @@ async fn proxy_wave(
         .await?
         .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(Json(json!({ "peaks": w })))
+}
+
+/// Le son de la tête de lecture (fait avec les crêtes s'il manque), lu par morceaux (`Range`).
+async fn proxy_scrub(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+    req: axum::extract::Request,
+) -> Response {
+    use tower::ServiceExt;
+    if s.clips.get(&id).is_none() {
+        return (StatusCode::NOT_FOUND, "no preview").into_response();
+    }
+    let p = crate::proxy::Proxies::scrub_path(&s, &id);
+    if !p.exists() {
+        let (s2, id2) = (s.clone(), id.clone());
+        let made = blocking(move || crate::proxy::Proxies::wave(&s2, &id2)).await;
+        if !matches!(made, Ok(Ok(_))) || !p.exists() {
+            return (StatusCode::NOT_FOUND, "no preview").into_response();
+        }
+    }
+    match tower_http::services::ServeFile::new(p).oneshot(req).await {
+        Ok(r) => r.into_response(),
+        Err(e) => match e {},
+    }
 }
 
 async fn proxy_file(

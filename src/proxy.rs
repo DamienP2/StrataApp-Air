@@ -6,6 +6,9 @@ use serde::Serialize;
 
 use crate::{clips, media, App};
 
+/// La fréquence du son de la tête de lecture.
+pub const SCRUB_RATE: u32 = 12_000;
+
 struct Job {
     proc: media::Proc,
     progress: PathBuf,
@@ -159,8 +162,14 @@ impl Proxies {
         Ok(ProxyStatus::default())
     }
 
+    /// Le son de la copie légère pour la tête de lecture (s16le, stéréo, `SCRUB_RATE` Hz), fait
+    /// avec les crêtes.
+    pub fn scrub_path(app: &App, id: &str) -> PathBuf {
+        Self::dir(app).join(format!("{}.scrub", clips::file_stem(id)))
+    }
+
     /// Les crêtes du son de la copie légère, `BUCKETS` par canal (gauche puis droite, 0 à 255),
-    /// gardées à côté d'elle.
+    /// gardées à côté d'elle avec le son de la tête de lecture.
     pub fn wave(app: &App, id: &str) -> Result<Vec<Vec<u8>>, String> {
         use std::io::Read;
         const BUCKETS: usize = 800;
@@ -169,8 +178,9 @@ impl Proxies {
             return Err("no preview".into());
         }
         let cache = Self::dir(app).join(format!("{}.peaks", clips::file_stem(id)));
+        let scrub = Self::scrub_path(app, id);
         if let Ok(b) = std::fs::read(&cache) {
-            if b.len() == BUCKETS * 2 {
+            if b.len() == BUCKETS * 2 && scrub.exists() {
                 return Ok(vec![b[..BUCKETS].to_vec(), b[BUCKETS..].to_vec()]);
             }
         }
@@ -181,7 +191,7 @@ impl Proxies {
             "-ac",
             "2",
             "-ar",
-            "4000",
+            &SCRUB_RATE.to_string(),
             "-f",
             "s16le",
             "-",
@@ -220,6 +230,10 @@ impl Proxies {
                     .collect()
             })
             .collect();
+        let part = scrub.with_extension("scrub.part");
+        if std::fs::write(&part, &raw).is_ok() {
+            let _ = std::fs::rename(&part, &scrub);
+        }
         let _ = std::fs::write(&cache, out.concat());
         Ok(out)
     }
@@ -236,5 +250,6 @@ impl Proxies {
         let _ = std::fs::remove_file(Self::path(app, id));
         let _ =
             std::fs::remove_file(Self::dir(app).join(format!("{}.peaks", clips::file_stem(id))));
+        let _ = std::fs::remove_file(Self::scrub_path(app, id));
     }
 }
