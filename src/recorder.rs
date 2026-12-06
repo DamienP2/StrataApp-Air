@@ -1,6 +1,7 @@
 //! Les recorders : le relais de la source (MPEG-TS servi par le Core, sans réencodage) copié par
 //! ffmpeg dans un fichier `.ts` de l'espace `clips`. Le fichier se lit pendant qu'il s'écrit.
 use serde::Serialize;
+use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -48,18 +49,27 @@ pub const CODECS: [(&str, &str); 5] = [
     ("xdcam", "mxf"),
 ];
 
-/// Les codecs d'une voie, connus et sans doublon (copie par défaut).
-pub fn codecs_of(list: &[String]) -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = Vec::new();
+/// Un codec qui est un profil vidéo du Core : `profile:<id>`.
+pub const PROFILE: &str = "profile:";
+
+/// Les codecs d'une voie, connus (ou profils) et sans doublon (copie par défaut).
+pub fn codecs_of(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for c in list {
-        if let Some((id, _)) = CODECS.iter().find(|(id, _)| id == c) {
-            if !out.contains(id) {
-                out.push(id);
-            }
+        let known = CODECS.iter().any(|(id, _)| id == c)
+            || c.strip_prefix(PROFILE).is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .chars()
+                        .all(|x| x.is_ascii_alphanumeric() || x == '-' || x == '_')
+            });
+        if known && !out.contains(c) {
+            out.push(c.clone());
         }
     }
     if out.is_empty() {
-        out.push("copy");
+        out.push("copy".into());
     }
     out
 }
@@ -70,6 +80,132 @@ pub fn ext_of(codec: &str) -> &'static str {
         .find(|(id, _)| *id == codec)
         .map(|c| c.1)
         .unwrap_or("ts")
+}
+
+/// Les profils vidéo du Core (`runtime().profiles`).
+pub fn video_profiles(runtime: &Value) -> Vec<Value> {
+    runtime["profiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["kind"] == "video")
+        .cloned()
+        .collect()
+}
+
+/// Le profil d'un codec `profile:<id>`, parmi ceux du Core.
+pub fn profile_of<'a>(codec: &str, profiles: &'a [Value]) -> Option<&'a Value> {
+    let id = codec.strip_prefix(PROFILE)?;
+    profiles.iter().find(|p| p["id"] == id)
+}
+
+/// L'extension et les options de sortie d'un codec ou d'un profil (None : profil inconnu).
+pub fn output(
+    codec: &str,
+    height: u32,
+    interlaced: bool,
+    profiles: &[Value],
+) -> Option<(String, Vec<String>)> {
+    if !codec.starts_with(PROFILE) {
+        return Some((
+            ext_of(codec).to_string(),
+            codec_args(codec, height, interlaced),
+        ));
+    }
+    let p = profile_of(codec, profiles)?;
+    let ext = p["ext"].as_str().filter(|e| !e.is_empty())?.to_string();
+    let mut a: Vec<String> = ["-map", "0:v:0", "-map", "0:a?"].map(String::from).to_vec();
+    let given: Vec<String> = p["ffmpeg"]
+        .as_array()?
+        .iter()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect();
+    // Le fichier se lit pendant qu'il s'écrit : un MOV ou un MP4 en fragments.
+    let mut i = 0;
+    while i < given.len() {
+        if given[i] == "-movflags" && i + 1 < given.len() {
+            i += 2;
+            continue;
+        }
+        a.push(given[i].clone());
+        i += 1;
+    }
+    if matches!(ext.as_str(), "mov" | "mp4") {
+        let f = a.iter().rposition(|x| x == "-f").unwrap_or(a.len());
+        a.splice(
+            f..f,
+            [
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof",
+                "-frag_duration",
+                "1000000",
+            ]
+            .map(String::from),
+        );
+    }
+    Some((ext, a))
+}
+
+/// La chrominance d'un codec.
+fn chroma(codec: &str) -> &'static str {
+    if codec.starts_with("H.26") {
+        "4:2:0"
+    } else if codec.starts_with("ProRes") {
+        "4:2:2 10 bits"
+    } else {
+        "4:2:2"
+    }
+}
+
+/// « 1920×1080 » et « 50i » → « 1080i50 ».
+fn broadcast(size: &str, fps: &str) -> String {
+    let h = size.split_once('×').map_or(size, |x| x.1);
+    let (rate, scan) = match fps.strip_suffix('i') {
+        Some(r) => (r, 'i'),
+        None => (fps.trim_end_matches('p'), 'p'),
+    };
+    format!("{h}{scan}{rate}")
+}
+
+/// Le nom et la description d'un codec d'enregistrement (`format` : celui de la source, que gardent
+/// les anciens codecs) : « 1080p50 », « XDCAM HD422 · 1080i50 · 4:2:2 · 50 Mb/s · MXF OP1a ».
+pub fn label(codec: &str, format: &str, profiles: &[Value]) -> (String, String) {
+    let join = |l: &[&str]| {
+        l.iter()
+            .filter(|x| !x.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    if let Some(id) = codec.strip_prefix(PROFILE) {
+        let Some(p) = profile_of(codec, profiles) else {
+            return (id.to_string(), String::new());
+        };
+        let s = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+        let c = s("codec");
+        let rate = p["rate"]
+            .as_u64()
+            .map(|r| format!("{r} Mb/s"))
+            .unwrap_or_default();
+        return (
+            s("name"),
+            join(&[
+                &c,
+                &broadcast(&s("size"), &s("fps")),
+                chroma(&c),
+                &rate,
+                &s("container"),
+            ]),
+        );
+    }
+    let spec = match codec {
+        "h264" => join(&["H.264", format, "4:2:0", "50 Mb/s", "TS"]),
+        "prores" => join(&["ProRes 422", format, "4:2:2 10 bits", "MOV"]),
+        "dnxhr" => join(&["DNxHR HQ", format, "4:2:2", "MXF OP1a"]),
+        "xdcam" => join(&["XDCAM HD422", format, "4:2:2", "50 Mb/s", "MXF OP1a"]),
+        _ => String::new(),
+    };
+    (format.to_string(), spec)
 }
 
 /// Les options de sortie d'un codec (`height` et `interlaced` : le format de la source).
@@ -304,7 +440,29 @@ impl Recorders {
             .and_then(|v| v["relayStatus"]["format"].as_str().map(str::to_string))
             .unwrap_or_else(|| src.kind.to_uppercase());
         let (height, interlaced) = shape(&format);
-        let codecs = codecs_of(&cfg.codecs);
+        let profiles = app
+            .core
+            .runtime()
+            .map(|r| video_profiles(&r))
+            .unwrap_or_default();
+        // Un profil disparu du Core n'est pas enregistré (la copie si plus rien).
+        let mut outs: Vec<(String, String, Vec<String>)> = codecs_of(&cfg.codecs)
+            .into_iter()
+            .filter_map(|c| {
+                let o = output(&c, height, interlaced, &profiles);
+                if o.is_none() {
+                    tracing::warn!("recorder {ch}: unknown profile {c}");
+                }
+                o.map(|(e, a)| (c, e, a))
+            })
+            .collect();
+        if outs.is_empty() {
+            outs.push((
+                "copy".into(),
+                "ts".into(),
+                codec_args("copy", height, interlaced),
+            ));
+        }
         // Un flux à bas débit s'écouterait plusieurs secondes avant de commencer.
         let mut args: Vec<String> = [
             "-probesize",
@@ -317,11 +475,11 @@ impl Recorders {
         .map(String::from)
         .to_vec();
         let mut files = Vec::new();
-        for c in &codecs {
-            let f = app.clips.new_file(&name, ext_of(c));
+        for (_, ext, a) in &outs {
+            let f = app.clips.new_file(&name, ext);
             // Réservé tout de suite (deux codecs de même extension n'ont pas le même fichier).
             let _ = std::fs::File::create(app.clips.dir.join(&f));
-            args.extend(codec_args(c, height, interlaced));
+            args.extend(a.iter().cloned());
             args.push("-y".into());
             args.push(app.clips.dir.join(&f).to_string_lossy().into_owned());
             files.push(f);
@@ -341,7 +499,7 @@ impl Recorders {
             name,
             file,
             alts: files,
-            codecs: codecs.iter().map(|c| c.to_string()).collect(),
+            codecs: outs.into_iter().map(|o| o.0).collect(),
             recording: true,
             created: now_ms(),
             channel: ch.to_string(),
@@ -515,5 +673,86 @@ mod tests {
         let a = codec_args("xdcam", 1080, true);
         assert!(a.contains(&"+ildct+ilme".to_string()) && a.contains(&"mxf".to_string()));
         assert!(codec_args("copy", 1080, true).contains(&"copy".to_string()));
+        assert_eq!(
+            codecs_of(&[
+                "profile:antenne-hd".into(),
+                "profile:".into(),
+                "profile:a b".into()
+            ]),
+            vec!["profile:antenne-hd"]
+        );
+    }
+
+    fn profiles() -> Vec<Value> {
+        let rt = serde_json::json!({ "profiles": [
+            { "id": "antenne-hd", "name": "1080p50", "kind": "video", "codec": "XDCAM HD422",
+              "rate": 50, "container": "MXF OP1a", "size": "1920×1080", "fps": "50i", "ext": "mxf",
+              "ffmpeg": ["-vf", "scale=1920:1080:interl=1", "-c:v", "mpeg2video", "-f", "mxf"] },
+            { "id": "web", "name": "Web", "kind": "video", "codec": "H.264", "rate": 8,
+              "container": "MP4", "size": "1280×720", "fps": "25p", "ext": "mp4",
+              "ffmpeg": ["-c:v", "libx264", "-movflags", "+faststart", "-f", "mp4"] },
+            { "id": "son", "name": "Son", "kind": "audio", "ext": "wav", "ffmpeg": ["-vn"] },
+        ]});
+        video_profiles(&rt)
+    }
+
+    #[test]
+    fn profile_output() {
+        let p = profiles();
+        assert_eq!(p.len(), 2);
+        let (ext, a) = output("profile:antenne-hd", 1080, true, &p).unwrap();
+        assert_eq!(ext, "mxf");
+        assert_eq!(&a[..4], ["-map", "0:v:0", "-map", "0:a?"]);
+        assert_eq!(
+            &a[4..],
+            [
+                "-vf",
+                "scale=1920:1080:interl=1",
+                "-c:v",
+                "mpeg2video",
+                "-f",
+                "mxf"
+            ]
+        );
+        // Un MP4 en fragments, lisible pendant qu'il s'écrit.
+        let (ext, a) = output("profile:web", 1080, true, &p).unwrap();
+        assert_eq!(ext, "mp4");
+        assert!(!a.contains(&"+faststart".to_string()));
+        let f = a.iter().position(|x| x == "-f").unwrap();
+        assert_eq!(a[f - 4], "-movflags");
+        assert!(output("profile:son", 1080, true, &p).is_none());
+        assert!(output("profile:nope", 1080, true, &p).is_none());
+        assert_eq!(output("xdcam", 1080, true, &p).unwrap().0, "mxf");
+    }
+
+    #[test]
+    fn labels() {
+        let p = profiles();
+        assert_eq!(
+            label("profile:antenne-hd", "", &p),
+            (
+                "1080p50".into(),
+                "XDCAM HD422 · 1080i50 · 4:2:2 · 50 Mb/s · MXF OP1a".into()
+            )
+        );
+        assert_eq!(
+            label("profile:web", "", &p).1,
+            "H.264 · 720p25 · 4:2:0 · 8 Mb/s · MP4"
+        );
+        assert_eq!(
+            label("profile:nope", "", &p),
+            ("nope".into(), String::new())
+        );
+        assert_eq!(
+            label("xdcam", "1080i50", &p),
+            (
+                "1080i50".into(),
+                "XDCAM HD422 · 1080i50 · 4:2:2 · 50 Mb/s · MXF OP1a".into()
+            )
+        );
+        assert_eq!(
+            label("copy", "720p50", &p),
+            ("720p50".into(), String::new())
+        );
     }
 }

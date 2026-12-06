@@ -172,6 +172,33 @@ fn pipe() -> Result<(OwnedFd, OwnedFd), String> {
 }
 
 /// Lance ffmpeg avec `args` : stdout en tube si `stdout`, un tube de sortie en fd 3 si `fd3`.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Lance depuis un fil qui ne s'arrête jamais : `PR_SET_PDEATHSIG` tue l'enfant quand meurt le fil
+/// qui l'a lancé (pas seulement Air), et tokio arrête ses fils bloquants après 10 s sans travail.
+fn from_spawner<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    static TX: std::sync::OnceLock<Mutex<std::sync::mpsc::Sender<Job>>> =
+        std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("spawner".into())
+            .spawn(move || {
+                for job in rx {
+                    job();
+                }
+            })
+            .expect("spawner thread");
+        Mutex::new(tx)
+    });
+    let (back, out) = std::sync::mpsc::sync_channel(1);
+    let job: Job = Box::new(move || {
+        let _ = back.send(f());
+    });
+    tx.lock().unwrap().send(job).expect("spawner alive");
+    out.recv().expect("spawner answer")
+}
+
 pub fn spawn(args: &[String], stdout: bool, fd3: bool) -> Result<Proc, String> {
     let mut cmd = Command::new(ffmpeg());
     cmd.args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error"]);
@@ -207,8 +234,7 @@ pub fn spawn(args: &[String], stdout: bool, fd3: bool) -> Result<Proc, String> {
             Ok(())
         });
     }
-    let mut child = cmd
-        .spawn()
+    let mut child = from_spawner(move || cmd.spawn())
         .map_err(|e| format!("cannot start ffmpeg ({}): {e}", ffmpeg().display()))?;
     drop(theirs);
     let errors = Arc::new(Mutex::new(Vec::new()));

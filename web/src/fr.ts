@@ -127,4 +127,10 @@ export const fr: Record<string, string> = {
   Format: 'Format',
   Sound: 'Son',
   '{n} channels': '{n} canaux',
+  Lanes: 'Voies',
+  'All days': 'Tous les jours',
+  Imported: 'Importé',
+  Profile: 'Profil',
+  Profiles: 'Profils',
+  Size: 'Taille',
 };

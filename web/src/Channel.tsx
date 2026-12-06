@@ -1,16 +1,17 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Headphones, Link2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2 } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
-import { friendly, report } from './errors';
+import { report } from './errors';
 import { ChannelSettings } from './Setup';
+import { sendClip } from './send';
 import { levels, onFrame } from './live';
 import { AddDialog, MODE_LABEL, Schedule } from './Dialogs';
 import { Editor } from './Editor';
 import { Ticker } from './clock';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source } from './types';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec } from './types';
 
 interface Props {
   ch: Channel;
@@ -24,6 +25,8 @@ interface Props {
   onSelect: () => void;
   solo: boolean;
   onSolo: () => void;
+  /** Les profils vidéo du Core. */
+  profiles?: Spec[];
 }
 
 async function run(p: Promise<unknown>) {
@@ -118,7 +121,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -274,37 +277,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   useEffect(() => setName(ch.name), [ch.name]);
   const recClip = rec.active ? clips.find((c) => c.id === rec.clip) : undefined;
   const [plan, setPlan] = useState(false);
-  // Envoyer un clip vers un serveur de stockage du Core, et dire quand c'est fini.
-  const send = async (at: { clientX: number; clientY: number }, c: Clip) => {
-    let servers: { id: string; name: string }[] = [];
-    try {
-      servers = (await api<{ servers: { id: string; name: string }[] }>('GET', '/api/sends')).servers;
-    } catch (e) {
-      return toast(friendly(e), 'error');
-    }
-    const go = async (sv: { id: string; name: string }) => {
-      try {
-        const { jobs } = await api<{ jobs: string[] }>('POST', `/api/clips/${c.id}/send`, { server: sv.id });
-        toast(t('Sending {name}…', { name: c.name }));
-        for (let k = 0; k < 7200; k++) {
-          await new Promise((res) => setTimeout(res, 2000));
-          const st = await Promise.all(jobs.map((j) => api<{ state: string; error: string | null }>('GET', `/api/sends/${encodeURIComponent(j)}`)));
-          const bad = st.find((x) => x.state === 'error');
-          if (bad) throw new Error(bad.error || t('The send failed'));
-          if (st.every((x) => x.state === 'done')) return toast(t('{name} sent to {server}', { name: c.name, server: sv.name }));
-        }
-      } catch (e) {
-        toast(friendly(e), 'error');
-      }
-    };
-    const entries: MenuEntry[] = servers.map((sv) => ({ label: sv.name || sv.id, onClick: () => void go(sv) }));
-    if (!entries.length) entries.push({ note: t('No storage server') });
-    openContextMenu(at, entries);
-  };
   const clipActions = (at: { clientX: number; clientY: number }, c: Clip) => {
     openContextMenu(at, [
       { note: c.name },
-      { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void send(at, c)) },
+      { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void sendClip(at, c)) },
       {
         label: t('Rename'),
         onClick: async () => {
@@ -375,10 +351,17 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
         <div className="air-rbody">
           {screen}
           <div className="air-rinfo">
-            <div className="air-tc">
-              <span className="small">{recClip?.format || format}</span>
-              <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />
-            </div>
+            {(ch.specs?.length ? ch.specs : [{ codec: '', name: recClip?.format || format, spec: '' }]).map((p, k) => (
+              <Fragment key={p.codec || k}>
+                <div className="air-tc prof">
+                  <span className="air-prof">
+                    <b>{p.name}</b>
+                  </span>
+                  {k === 0 && <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />}
+                </div>
+                {p.spec && <div className="air-spec">{p.spec}</div>}
+              </Fragment>
+            ))}
             <input
               className="air-name"
               aria-label={t('Clip name')}
@@ -405,7 +388,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           </button>
         </div>
         {plan && <Schedule id={ch.id} list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
-        {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+        {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       </section>
     );
 

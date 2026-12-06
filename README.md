@@ -11,10 +11,19 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
 - **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
-  plusieurs codecs à la fois : copie (le relais tel quel, `.ts`), H.264 50 Mb/s (`.ts`),
-  ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier est le
-  clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre** (suivi en
-  direct pour un `.ts`, jusqu'où il est écrit pour les autres).
+  plusieurs **profils vidéo du Core** à la fois (*Production › Profils* : codec, taille, cadence,
+  débit, conteneur ; codec `profile:<id>`, extension et options ffmpeg données par le Core, un MOV
+  ou un MP4 en fragments), ou les codecs d'Air : copie (le relais tel quel, `.ts`), H.264 50 Mb/s
+  (`.ts`), ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier
+  est le clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre**
+  (suivi en direct pour un `.ts`, jusqu'où il est écrit pour les autres). Le recorder montre une
+  ligne par profil : son nom (« Antenne HD »), puis « XDCAM HD422 · 1080i50 · 4:2:2 · 50 Mb/s · MXF
+  OP1a ». Un profil retiré du Core n'est plus enregistré (la copie si plus rien).
+- **Rail** à gauche : les **voies**, ou les **clips** (le choix est gardé dans le navigateur). Les
+  clips en grille, du plus récent : recherche, recorder, jour ; vignette, durée, REC pendant
+  l'enregistrement, nom, recorder · source · heure, profil. À côté, le clip choisi : sa copie légère
+  à lire, durée, date, recorder, profils, taille, **Envoyer vers…** et supprimer (droit *gérer les
+  clips*).
 - **Tous les fichiers, tels quels** : un player lit ce que lit le ffmpeg du serveur (ProRes, DNxHR,
   XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
@@ -105,7 +114,9 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
   enregistre), le format des players (1080i50 par défaut) et leurs canaux de son ; puis l'image de
   chaque voie, son type, sa sortie ou sa source, et ce qui lui est permis (les sorties d'un player,
-  les codecs d'un recorder). Sur un poste, Air montre les voies des régies du poste.
+  les profils et codecs d'un recorder). Sur un poste, Air montre les voies des régies du poste.
+  Air y déclare les profils de ses recorders (champ `profile`) : *Production › Profils* les dit
+  « Utilisé par » Air.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
   (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,
   et chaque voie).
