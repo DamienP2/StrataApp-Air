@@ -16,12 +16,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 
 .air-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .air-letter { font-size: 30px; font-weight: 300; line-height: 1; }
-.air-state { font-size: var(--fs-12); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.air-state.live { color: var(--live); }
-.air-state.play { color: var(--t-green); }
-.air-state.warn { color: var(--warn); }
-.air-state.ready { color: var(--accent-2); }
-.air-state.off { color: var(--text-3); }
 .air-head .grow { flex: 1; }
 
 .air-seg { display: flex; background: var(--panel-2); border-radius: 6px; padding: 2px; flex: none; }
@@ -55,7 +49,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-bar .zone { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); border-radius: 4px; }
 .air-bar .done { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 4px; }
 .air-bar .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; }
-.air-bar .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--warn); }
 
 .air-btns { display: flex; gap: 4px; }
 .air-btn { flex: 1; height: 32px; border: 0; border-radius: 6px; background: var(--op-3); color: var(--text); display: grid; place-items: center; cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; }
@@ -137,23 +130,13 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 /* Vignettes. */
 .air-th { width: 48px; height: 27px; flex: none; border-radius: 3px; overflow: hidden; background: #05060a; }
 .air-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
-/* Programmation. */
-.air-sched { min-width: min(720px, 86vw); }
-.air-sched-row { display: grid; grid-template-columns: 1fr 1fr 1.2fr auto auto; gap: 8px; align-items: center; }
-.air-form .air-check { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
-.air-form .air-check input { width: auto; }
-.air-split { max-width: 220px; }
 
-/* Modifier un élément : l'image, la tête de lecture, IN / OUT, les marques. */
+/* Modifier un élément : l'image, les pistes image et son, IN / OUT. */
 .air-ed { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: min(860px, 80vw); }
 .air-ed-view { position: relative; aspect-ratio: 16 / 9; max-height: 58vh; outline: none; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; cursor: pointer; }
 .air-ed-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .air-ed-wait { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-12); }
 .air-ed-vu { position: absolute; right: 6px; top: 6px; bottom: 6px; }
-.air-ed-scrub { position: relative; height: 26px; background: var(--panel-3); border-radius: 4px; cursor: pointer; touch-action: none; }
-.air-ed-range { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 28%, transparent); }
-.air-ed-head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
-.air-ed-mark { position: absolute; top: 0; width: 9px; height: 9px; margin-left: -4.5px; background: var(--t-yellow); clip-path: polygon(0 0, 100% 0, 50% 100%); cursor: pointer; }
 .air-ed-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .air-ed-tc { font-size: 20px; font-variant-numeric: tabular-nums; min-width: 132px; }
 .air-ed-ctrls { display: flex; gap: 2px; }
@@ -184,17 +167,99 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-checks input:focus-visible + i { outline: 2px solid var(--accent-2); }
 /* La page Canaux (réglages du Core) : un tableau, une voie par rangée */
 .air-chpage { display: flex; flex-direction: column; padding: 4px 2px 16px; }
-.air-chline { display: grid; grid-template-columns: 160px 110px 64px 128px 260px minmax(0, 1fr); column-gap: 20px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
+.air-chline { display: grid; grid-template-columns: 160px 230px 128px 260px minmax(0, 1fr); column-gap: 20px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0; }
 .air-chline.head { border-top: 0; padding: 6px 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
 .air-chcap { aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #05060a; }
 .air-chcap .air-screen { width: 100%; height: 100%; }
-.air-chtc { position: absolute; left: 6px; top: 5px; font-family: var(--mono); font-size: 10.5px; color: #fff; background: rgba(0, 0, 0, .55); padding: 1px 5px; border-radius: 4px; }
-.air-chrow { display: flex; align-items: center; gap: 10px; }
-.air-chname { font-size: 26px; font-weight: 300; line-height: 1; width: 22px; }
 .air-chline > .st-seg, .air-chline > [role="group"] { justify-self: start; }
 .air-chline .st-dd-btn { width: 100%; }
-.air-chline.off > :not(.air-chrow):not(.st-switch) { opacity: .35; pointer-events: none; }
 .air-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .air-pill { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
 .air-pill.on { background: var(--panel-3); color: var(--text); }
 .air-pill:disabled { cursor: default; opacity: .6; }
+
+/* En-tête d'une voie : lettre, PLAYER / RECORDER, statut. */
+.air-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.air-kind { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; letter-spacing: .09em; color: var(--text-2); background: var(--panel-2); padding: 3px 7px; border-radius: 5px; white-space: nowrap; }
+.air-kind i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); }
+.air-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; padding: 4px 9px; border-radius: 999px; background: var(--panel-3); color: var(--text-3); white-space: nowrap; }
+.air-pill i { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: air-blink 1s steps(2) infinite; }
+.air-pill.onair, .air-pill.rec { background: var(--live-btn); color: #fff; }
+.air-pill.playing { background: color-mix(in srgb, var(--t-green) 16%, transparent); color: var(--t-green); }
+.air-pill.paused { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.air-pill.cued { background: color-mix(in srgb, var(--accent-2) 18%, transparent); color: var(--accent-2); }
+.air-pill.ready { background: var(--panel-3); color: var(--text); }
+.air-pill.idle { background: var(--panel-2); color: var(--text-3); }
+@keyframes air-blink { 50% { opacity: .25; } }
+.air-chid { gap: 8px; }
+.air-chid .grow { display: none; }
+
+/* L'écoute : la voie écoutée, le volume du casque, CLEAR SOLO. */
+.air-solo { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--text-2); font-size: 12px; flex: none; }
+.air-solo b { color: var(--text); font-weight: 700; min-width: 8px; }
+.air-solo .air-ico { opacity: 1; background: none; color: var(--text-2); margin-left: -6px; }
+.air-solo .air-ico.on { background: var(--panel-3); color: var(--text); }
+.air-dim { width: 90px; accent-color: var(--text-2); height: 4px; }
+.air-clear-solo { border: 0; border-radius: 999px; background: var(--panel-3); color: var(--text); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; padding: 4px 10px; cursor: pointer; }
+.air-clear-solo:disabled { color: var(--text-3); cursor: default; }
+
+/* Playlist : choisi (un clic), ajouter et vider. */
+.air-row.pick { background: var(--panel-2); }
+.air-row.cur.pick { background: var(--panel-3); }
+.air-addrow { display: flex; gap: 6px; margin-top: 4px; }
+.air-addrow .air-add { margin-top: 0; }
+.air-addrow .air-clear { flex: 0 0 40px; }
+.air-add:disabled { opacity: .4; cursor: default; }
+
+/* Recorders : en pile, une carte chacun. */
+.air-recs { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.air-recs.wide { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; }
+.cols .air-ch.rec { flex: none; }
+.air-rbody { display: flex; gap: 10px; align-items: stretch; }
+.air-rbody .air-video { flex: 0 0 132px; }
+.air-rinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+.air-rinfo .air-tc { flex-direction: column; align-items: flex-start; gap: 2px; }
+.air-ch.rec .air-screen .air-vu { display: none; }
+.air-ch.rec .air-tools { right: 4px; }
+
+/* Pistes de la fenêtre de montage. */
+.air-tl { position: relative; display: flex; flex-direction: column; gap: 4px; user-select: none; outline: none; }
+.air-trk { display: flex; align-items: center; gap: 8px; }
+.air-lab { flex: 0 0 46px; display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--text-2); }
+.air-ruler { position: relative; flex: 1; height: 16px; font-size: 10px; color: var(--text-3); font-family: var(--mono); }
+.air-ruler span { position: absolute; top: 0; border-left: 1px solid var(--line); padding-left: 3px; height: 14px; line-height: 14px; white-space: nowrap; }
+.air-ruler span.end { transform: translateX(-100%); border-left: 0; border-right: 1px solid var(--line); padding: 0 3px 0 0; }
+.air-lane { position: relative; flex: 1; height: 34px; background: var(--panel-2); border-radius: 5px; overflow: hidden; cursor: pointer; touch-action: none; }
+.air-lane.v { height: 26px; }
+.air-strip { position: absolute; inset: 3px 0; background: repeating-linear-gradient(90deg, var(--line-2) 0 46px, var(--panel-3) 46px 48px); border-radius: 3px; }
+.air-wave { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--text-3); }
+.air-off { position: absolute; top: 0; bottom: 0; background: rgba(8, 9, 14, .72); pointer-events: none; }
+.air-h { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--text); border-radius: 2px; cursor: ew-resize; }
+.air-h::after { content: ""; position: absolute; inset: 0 -5px; }
+.air-tl-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); pointer-events: none; }
+.air-tl-head::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
+.air-ed-pt svg { margin-right: -2px; }
+.air-unlinked { color: var(--text); }
+.air-ed-foot .air-solo { margin-left: auto; }
+
+/* Programmation d'un recorder. */
+.air-sch { display: flex; flex-direction: column; gap: 8px; min-width: min(860px, 86vw); }
+.air-srow { display: grid; grid-template-columns: 40px 150px minmax(0, 1fr) 96px 96px 180px 32px; gap: 10px; align-items: center; }
+.air-srow.head { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.air-srow.off > :not(.st-switch):not(button) { opacity: .45; }
+.air-in { height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; min-width: 0; width: 100%; }
+.air-in.mono { font-family: var(--mono); }
+.air-days { display: flex; gap: 4px; }
+.air-days button { width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--panel-2); color: var(--text-3); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.air-days button.on { background: var(--line-2); color: var(--text); }
+.air-splitrow { display: flex; align-items: center; gap: 10px; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+.air-splitrow .air-in { width: 64px; }
+
+/* Page Canaux : nombre de voies, format, son. */
+.air-chtop { display: flex; align-items: flex-end; gap: 28px; padding: 4px 0 14px; }
+.air-f { display: flex; flex-direction: column; gap: 6px; min-width: 140px; }
+.air-f .st-field-label { margin: 0; }
+.air-step { display: flex; align-items: center; height: 32px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); width: max-content; }
+.air-step button { width: 32px; height: 30px; border: 0; background: none; color: var(--text-2); display: grid; place-items: center; cursor: pointer; }
+.air-step button:disabled { opacity: .35; cursor: default; }
+.air-step b { min-width: 34px; text-align: center; font-size: 15px; font-weight: 600; }

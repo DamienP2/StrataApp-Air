@@ -1,14 +1,14 @@
 // Le réglage des voies : la fenêtre d'une voie (type, sortie ou source, codecs, parmi ce qui lui
-// est permis) et la page « Canaux » des réglages du Core (l'image de chaque voie et ce qui lui est
-// permis : ses sorties, ses codecs).
-import { useState } from 'react';
-import { Check } from 'lucide-react';
-import { Dropdown, Modal, Segmented, Switch, t, type DropOption } from '@strata/ui';
+// est permis) et la page « Canaux » des réglages du Core (le nombre de voies, le format et le son des
+// players, puis l'image de chaque voie et ce qui lui est permis : ses sorties, ses codecs).
+import { useEffect, useState } from 'react';
+import { Check, Minus, Plus } from 'lucide-react';
+import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
 import { usePoll } from './poll';
-import { Screen } from './Channel';
-import { tc, type AirState, type Channel, type Dest, type Kind, type Source } from './types';
+import { Ident } from './Channel';
+import { type AirState, type Channel, type Dest, type Kind, type Source } from './types';
 
 /** Les codecs d'enregistrement. */
 export const CODECS: [string, string][] = [
@@ -136,9 +136,60 @@ export function ChannelSettings({ ch, dests, sources, canSetup, canRecord, busy,
   );
 }
 
-/** La page « Canaux » (dans les réglages du Core) : l'image de chaque voie et ce qui lui est permis. */
+/** Une capture de la voie toutes les 2 s (pas de direct dans les réglages), l'ancienne gardée
+ * jusqu'à l'arrivée de la suivante. */
+function Snap({ id, on, caption }: { id: string; on: boolean; caption: string }) {
+  const [img, setImg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!on) return setImg(null);
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      const url = `/api/channels/${id}/preview.jpg?n=${Date.now()}`;
+      const im = new Image();
+      const next = (ok: boolean) => {
+        if (gone) return;
+        setImg(ok ? url : null);
+        timer = setTimeout(() => (document.hidden ? next(ok) : load()), 2000);
+      };
+      im.onload = () => next(true);
+      im.onerror = () => next(false);
+      im.src = url;
+    };
+    load();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [id, on]);
+  return (
+    <div className="air-screen">
+      {img && <img src={img} alt="" />}
+      <span className="cap">{caption}</span>
+    </div>
+  );
+}
+
+interface Setup {
+  count: number;
+  max: number;
+  format: string;
+  formats: string[];
+  audioChannels: number;
+  audioOptions: number[];
+}
+
+/** La page « Canaux » (dans les réglages du Core) : le nombre de voies, leur format, et chaque voie. */
 export function ChannelsPage() {
-  const st = usePoll<AirState>('/api/state', 500);
+  const [setup, setSetup] = useState<Setup | null>(null);
+  useEffect(() => {
+    api<Setup>('GET', '/api/setup').then(setSetup).catch(report);
+  }, []);
+  const change = (p: Partial<Pick<Setup, 'count' | 'format' | 'audioChannels'>>) =>
+    api<Setup>('PUT', '/api/setup', p)
+      .then(setSetup)
+      .catch(report);
+  const st = usePoll<AirState>('/api/state', 2000);
   const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
   const put = (ch: Channel, patch: object) => api('PUT', `/api/channels/${ch.id}`, patch).catch(report);
@@ -148,13 +199,35 @@ export function ChannelsPage() {
     // Tout permis : rien à retenir.
     return next.length === all.length && all.every((x) => next.includes(x)) ? [] : next;
   };
-  const fps = st?.fps ?? 25;
   return (
     <div className="air-chpage">
+      {setup && (
+        <div className="air-chtop">
+          <div className="air-f">
+            <span className="st-field-label">{t('Channels')}</span>
+            <div className="air-step">
+              <button type="button" aria-label="−" disabled={setup.count <= 1} onClick={() => void change({ count: setup.count - 1 })}>
+                <Minus size={14} />
+              </button>
+              <b>{setup.count}</b>
+              <button type="button" aria-label="+" disabled={setup.count >= setup.max} onClick={() => void change({ count: setup.count + 1 })}>
+                <Plus size={14} />
+              </button>
+            </div>
+          </div>
+          <div className="air-f">
+            <span className="st-field-label">{t('Format')}</span>
+            <Dropdown value={setup.format} options={setup.formats.map((f) => ({ value: f, label: f }))} onChange={(v) => void change({ format: v })} />
+          </div>
+          <div className="air-f">
+            <span className="st-field-label">{t('Sound')}</span>
+            <Dropdown value={String(setup.audioChannels)} options={setup.audioOptions.map((n) => ({ value: String(n), label: t('{n} channels', { n }) }))} onChange={(v) => void change({ audioChannels: Number(v) })} />
+          </div>
+        </div>
+      )}
       <div className="air-chline head">
         <span />
         <span />
-        <span>{t('Active')}</span>
         <span>{t('Type')}</span>
         <span>
           {t('Output')} / {t('Source')}
@@ -165,25 +238,18 @@ export function ChannelsPage() {
         const player = ch.kind === 'player';
         const p = ch.play;
         const playing = player ? !!p && ['playing', 'paused', 'held'].includes(p.state) : ch.rec.active;
-        const live = player ? p?.state === 'playing' && !!ch.output && !!p.output : ch.rec.active;
-        const state = live ? [player ? t('on air') : t('rec'), 'live'] : playing ? [t('playing'), 'play'] : (player ? p?.state === 'cued' : !!ch.source) ? [t('ready'), 'ready'] : [t('idle'), 'off'];
         const src = sources.find((s) => s.key === ch.source);
         const caption = player ? (p?.item != null ? (ch.playlist.find((i) => i.id === p.item)?.name ?? '') : '') : (src?.label ?? '');
         const allDests = dests.map((d) => d.id);
         const allCodecs = CODECS.map((c) => c[0]);
         return (
-          <section key={ch.id} className={`air-chline${ch.active === false ? ' off' : ''}`}>
+          <section key={ch.id} className="air-chline">
             <div className="air-chcap">
-              <Screen id={ch.id}>
-                {playing && <span className="air-chtc">{player ? tc(Math.max(0, (p?.outMs ?? 0) - (p?.posMs ?? 0)), fps) : tc(ch.rec.elapsedMs, fps)}</span>}
-                <span className="cap">{caption}</span>
-              </Screen>
+              <Snap id={ch.id} on={player || !!ch.source} caption={caption} />
             </div>
-            <div className="air-chrow">
-              <span className="air-chname">{ch.id}</span>
-              {ch.active !== false && <span className={`air-state ${state[1]}`}>{state[0]}</span>}
+            <div className="air-head air-chid">
+              <Ident ch={ch} />
             </div>
-            <Switch checked={ch.active !== false} disabled={playing} title={playing ? t('Stop the channel first') : undefined} onChange={(on) => void put(ch, { active: on })} />
             <Segmented<Kind>
               value={ch.kind}
               onChange={(v) => v !== ch.kind && void put(ch, { kind: v })}

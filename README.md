@@ -1,14 +1,16 @@
 # Strata Air
 
-Les players et les recorders de production d'un serveur Strata : six voies, A à F, chacune
-**player** ou **recorder**, côte à côte ; la roue de chaque voie règle son type, sa sortie ou sa
-source, ses codecs (parmi ce que le Core lui permet).
+Les players et les recorders de production d'un serveur Strata : de 1 à 8 voies (A à H), chacune
+**player** ou **recorder** ; les players côte à côte, les recorders empilés dans la dernière
+colonne. Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
+PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type, sa sortie ou
+sa source, ses codecs (parmi ce que le Core lui permet).
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
   choisie parmi celles données à Air et rangées par régie. Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
-- **Recorder** : une source du Core enregistrée, avec un nom de clip et des marques, dans un ou
+- **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
   plusieurs codecs à la fois : copie (le relais tel quel, `.ts`), H.264 50 Mb/s (`.ts`),
   ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier est le
   clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre** (suivi en
@@ -17,39 +19,46 @@ source, ses codecs (parmi ce que le Core lui permet).
   XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
   pas n'entre pas dans la playlist (un avertissement le dit).
-- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie écoutée
-  seule dans le navigateur (WebSocket `/api/live`).
-- **Playlist** : clic droit sur un élément pour le modifier (nom, IN, OUT, fin), le remplacer ou le
-  supprimer ; « + » ajoute un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent
-  au MOS du Core, LiveCut…), ou un fichier importé.
+- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie écoutée seule dans le
+  navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Une seule
+  écoute à la fois : la fenêtre de montage la prend, et la rend en se fermant.
+- **Playlist** : un clic choisit un élément (sans toucher au player), un double clic le charge ;
+  `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ajoute
+  un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent au MOS du Core,
+  LiveCut…), ou un fichier importé ; la corbeille vide la playlist (les vidéos d'un conducteur
+  restent).
+- **Montage d'un élément** : pistes image (V) et son (A1, A2, avec leur forme d'onde), IN / OUT de
+  l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
+  hors de ses points, à l'antenne comme à l'écoute) ; nom et fin de l'élément.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
   du conducteur ; elles prennent la tête de sa playlist, les clips mis à la main restent après.
   Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
   Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
 - **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.
 - **Gang** : les players en gang partent ensemble, à la même image (lecture, pause, stop, suivant,
-  précédent).
-- **Programmation** d'un recorder : des enregistrements à heure fixe (une fois ou chaque jour) et un
-  nouveau clip toutes les N minutes (sans perte : le suivant démarre avant l'arrêt du précédent).
-- **Envoyer vers…** (clic droit sur un clip enregistré) : tous ses fichiers vers un serveur de
+  précédent) ; les recorders en gang enregistrent et s'arrêtent ensemble.
+- **Programmation** d'un recorder : des enregistrements à heure fixe (une fois à une date, ou
+  certains jours de la semaine), chacun activable, et un nouveau clip toutes les N minutes (sans
+  perte : le suivant démarre avant l'arrêt du précédent).
+- **Envoyer vers…** (clic droit sur un recorder, puis un de ses clips) : tous ses fichiers vers un serveur de
   stockage du Core. Les clips d'Air sont aussi des objets MOS (`air:<clip>`) : la rédaction les
   met dans ses conducteurs, le MAM les montre.
 - Vignettes des clips ; compteurs à l'image près (temps écoulé, restant, enregistrement), le
   restant en rouge dans les 10 dernières secondes.
-- **Droits par voie** : *Voie A* … *Voie F* (qui pilote quelle voie), en plus des droits généraux.
+- **Droits par voie** : *Voie A* … *Voie H* (qui pilote quelle voie), en plus des droits généraux.
 - La place qui reste sur le disque des clips, en temps d'enregistrement, en haut.
 
 ## Clavier
 
-`1`…`6` (ou un clic) choisit la voie. Player : `Espace` lecture / pause, `←` `↑` précédent,
+`1`…`8` (ou un clic) choisit la voie. Player : `Espace` lecture / pause, `←` `↑` précédent,
 `→` `↓` suivant, `J` −1 s, `K` pause, `L` lecture, `,` `.` une image, `I` `O` points d'entrée et de
-sortie. Recorder : `R` enregistrer, `Maj+R` arrêter, `M` marque. Toutes : `S` écoute seule,
-`W` vue large, `Échap` retour.
+sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` arrêter. Toutes : `S`
+écoute seule. Montage : `I` `O` image, `Maj+I` `Maj+O` son.
 
 ## Postes de travail
 
 L'antenne (lecture, pause, stop, suivant, précédent, chargement, recherche, IN / OUT en lecture,
-gang, REC, arrêt, marque) ne part que d'un poste de travail déclaré dans Core › Régies, et
+gang, REC, arrêt) ne part que d'un poste de travail déclaré dans Core › Régies, et
 seulement sur les voies de ses régies : celles qui listent la voie et, pour un player, celle de sa
 sortie. Le Core le dit par `X-Strata-Station`, `X-Strata-Station-Name` et
 `X-Strata-Station-Rooms`. Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
@@ -63,15 +72,16 @@ Une API HTTP simple sous `/control/` (servie par le Core sans session), gardée 
 `Authorization: Bearer <clé>` ou en `?key=<clé>`.
 
 ```
-GET       https://air.<serveur>/control/state                  l'état des six voies (JSON)
+GET       https://air.<serveur>/control/state                  l'état des voies (JSON)
 GET|POST  https://air.<serveur>/control/<voie>/<commande>
 ```
 
 Sans DNS : `http://<adresse du serveur>:18105/control/…`.
 
 Commandes : `play`, `pause`, `stop`, `next`, `prev`, `load?index=2` (ou `cue`, à partir de 0),
-`seek?ms=12000`, `in`, `out`, `clearIn`, `clearOut` ; recorder : `rec`, `recStop`, `mark`.
-Une voie en gang entraîne les autres pour `play`, `pause`, `stop`, `next`, `prev`.
+`seek?ms=12000`, `in`, `out`, `clearIn`, `clearOut` ; recorder : `rec`, `recStop`.
+Une voie en gang entraîne les autres pour `play`, `pause`, `stop`, `next`, `prev`, et les
+recorders en gang pour `rec`, `recStop`.
 
 Exemple (Companion, action « HTTP GET ») :
 `http://10.0.0.5:18105/control/A/play?key=0123…`
@@ -84,10 +94,10 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 ## Réglages (dans le Core)
 
-- *Réglages › Air › Canaux* : l'image de chaque voie, active ou non (une voie coupée disparaît des
-  players, du MOS et des programmations), son type, sa sortie ou sa source, et ce qui lui est permis
-  (les sorties d'un player, les codecs d'un recorder).
-- *Réglages › Air* : le format des players (1080i50 par défaut) et leurs canaux de son.
+- *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
+  enregistre), le format des players (1080i50 par défaut) et leurs canaux de son ; puis l'image de
+  chaque voie, son type, sa sortie ou sa source, et ce qui lui est permis (les sorties d'un player,
+  les codecs d'un recorder). Sur un poste, Air montre les voies des régies du poste.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
   (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,
   et chaque voie).
@@ -111,7 +121,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - Identifiant `air`, port 8105, release `air-<version>-linux-x86_64.tar.gz`.
 - ffmpeg et ffprobe du système (ou `STRATA_FFMPEG`, `STRATA_FFPROBE`).
-- Voies MOS (`/strata/mos/channels`, type `playout`) : A à F ; objets MOS
+- Voies MOS (`/strata/mos/channels`, type `playout`) : les voies utilisées, avec leur type ; la fin d'un élément vient
+  de ses métadonnées `urn:strata:air` (`<end>CUE</end>`, CUE par défaut) ; objets MOS
   (`/strata/mos/objects`) : les clips d'Air.
 
 ## Développer

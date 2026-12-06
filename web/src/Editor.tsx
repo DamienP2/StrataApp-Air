@@ -1,11 +1,13 @@
 // Modifier un élément de playlist : le clip à l'image près (copie légère du serveur), avec son son et
-// son vumètre, la tête de lecture, IN / OUT, les marques du clip, le nom et le mode de fin.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronFirst, ChevronLast, Pause, Play, StepBack, StepForward, Volume2, VolumeX } from 'lucide-react';
+// son vumètre ; les pistes image et son (A1, A2) avec leurs IN / OUT, le son liable à l'image ou coupé
+// à part ; l'écoute (une seule à la fois avec celle des voies), le nom et le mode de fin.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AudioLines, ChevronFirst, ChevronLast, Film, Headphones, Link2, Pause, Play, StepBack, StepForward, Unlink2 } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { MODE_LABEL } from './Dialogs';
+import { onPhones, phones, setPhones, setSolo, solo } from './live';
 import { MODES, tc, type Clip, type Item, type Mode } from './types';
 
 interface Proxy {
@@ -63,11 +65,25 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const [inMs, setIn] = useState<number | null>(item.inMs);
   const [outMs, setOut] = useState<number | null>(item.outMs);
   const [mode, setMode] = useState<Mode>(item.mode);
-  const [marks, setMarks] = useState<number[]>(clip?.markers ?? []);
+  // Le son : lié à l'image, ou ses propres points (null : ceux de l'image).
+  const [linked, setLinked] = useState(item.audioInMs == null && item.audioOutMs == null);
+  const [aIn, setAIn] = useState<number | null>(item.audioInMs ?? null);
+  const [aOut, setAOut] = useState<number | null>(item.audioOutMs ?? null);
+  const [peaks, setPeaks] = useState<number[][] | null>(null);
+  // L'écoute : prise aux voies à l'ouverture, rendue à la fermeture.
+  const [listen, setListen] = useState(true);
+  const [vol, setVol] = useState(phones());
+  useEffect(() => onPhones(setVol), []);
+  useEffect(() => {
+    const prev = solo();
+    if (prev) setSolo(null);
+    return () => {
+      if (prev && solo() === null) setSolo(prev);
+    };
+  }, []);
   const [px, setPx] = useState<Proxy | null>(null);
   const [pos, setPos] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const view = useRef<HTMLDivElement>(null);
   // Les touches pour la lecture dès l'ouverture (pas dans le champ du nom).
@@ -78,9 +94,34 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const durMs = item.durMs || clip?.durMs || 0;
   const frame = 1000 / fps;
   const meter = useMeter(video, !!px?.ready);
+  // Les points du son en vigueur.
+  const audA = linked ? (inMs ?? 0) : (aIn ?? inMs ?? 0);
+  const audB = linked ? (outMs ?? durMs) : (aOut ?? outMs ?? durMs);
+  // Le son entendu : écouté, au volume du casque, et seulement entre ses points.
+  const hear = useRef({ listen, vol, audA, audB });
+  hear.current = { listen, vol, audA, audB };
+  const gainAt = useCallback(
+    (ms: number) => {
+      const g = meter.gain.current;
+      if (!g) return;
+      const h = hear.current;
+      g.gain.value = h.listen && ms >= h.audA - 1 && ms < h.audB ? h.vol : 0;
+    },
+    [meter.gain],
+  );
+  useEffect(() => gainAt(pos), [gainAt, pos, listen, vol, audA, audB, meter.read]);
+
+  // Les crêtes du son pour les pistes.
   useEffect(() => {
-    if (meter.gain.current) meter.gain.current.gain.value = muted ? 0 : 1;
-  }, [muted, meter.gain, meter.read]);
+    if (!px?.ready) return;
+    let gone = false;
+    api<{ peaks: number[][] }>('GET', `/api/clips/${item.clip}/wave`)
+      .then((r) => !gone && setPeaks(r.peaks))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [px?.ready, item.clip]);
 
   // La copie légère : demandée, puis suivie jusqu'à ce qu'elle soit prête.
   useEffect(() => {
@@ -119,6 +160,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
         return;
       }
       setPos(ms);
+      gainAt(ms);
     };
     const tick = () => {
       if (v.requestVideoFrameCallback)
@@ -143,7 +185,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       v.removeEventListener('play', onPlay);
       v.removeEventListener('pause', onPause);
     };
-  }, [px?.ready, frame]);
+  }, [px?.ready, frame, gainAt]);
 
   const seek = useCallback(
     (ms: number) => {
@@ -176,7 +218,24 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     if (inMs != null && pos <= inMs) return toast(t('The out point must be after the in point'), 'error');
     setOut(pos < durMs - frame ? pos + frame : null);
   }, [pos, inMs, durMs, frame]);
-  const mark = useCallback(() => setMarks((m) => (m.some((x) => Math.abs(x - pos) < frame) ? m : [...m, Math.round(pos)].sort((a, b) => a - b))), [pos, frame]);
+  // Le son à part : il part des points de l'image.
+  const unlink = useCallback(() => {
+    setAIn(aIn ?? inMs);
+    setAOut(aOut ?? outMs);
+    setLinked(false);
+  }, [aIn, aOut, inMs, outMs]);
+  const setAInAt = useCallback(() => {
+    if (pos >= audB) return toast(t('The out point must be after the in point'), 'error');
+    if (linked) setAOut(outMs);
+    setLinked(false);
+    setAIn(pos > 0 ? pos : null);
+  }, [pos, audB, linked, outMs]);
+  const setAOutAt = useCallback(() => {
+    if (pos <= audA) return toast(t('The out point must be after the in point'), 'error');
+    if (linked) setAIn(inMs);
+    setLinked(false);
+    setAOut(pos < durMs - frame ? pos + frame : null);
+  }, [pos, audA, linked, inMs, durMs, frame]);
 
   // Le clavier de la fenêtre (les raccourcis des voies sont coupés tant qu'elle est ouverte).
   useEffect(() => {
@@ -195,9 +254,8 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
         '.': () => seek(pos + frame),
         Home: () => seek(inMs ?? 0),
         End: () => seek(outMs != null ? outMs - frame : durMs),
-        i: setInAt,
-        o: setOutAt,
-        m: mark,
+        i: e.shiftKey ? setAInAt : setInAt,
+        o: e.shiftKey ? setAOutAt : setOutAt,
       };
       const f = act[k];
       if (!f) return;
@@ -207,25 +265,63 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     };
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
-  }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, mark]);
+  }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt]);
 
-  const drag = useRef(false);
-  const scrubTo = (e: React.PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    seek(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * durMs);
+  // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points.
+  const snap = (ms: number) => Math.round((Math.min(durMs, Math.max(0, ms)) * fps) / 1000) * (1000 / fps);
+  const msAt = (e: React.PointerEvent, lane: Element) => {
+    const r = lane.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * durMs;
   };
-  const pct = (ms: number) => `${durMs ? Math.min(100, (ms / durMs) * 100) : 0}%`;
-  const sameMarks = useMemo(() => JSON.stringify(marks) === JSON.stringify(clip?.markers ?? []), [marks, clip?.markers]);
-
-  const save = async () => {
-    if (!sameMarks && clip) {
-      try {
-        await api('PUT', `/api/clips/${clip.id}`, { markers: marks });
-      } catch (e) {
-        return toast(friendly(e), 'error');
-      }
+  const grab = (e: React.PointerEvent<HTMLElement>, set: (ms: number) => void) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const lane = e.currentTarget.closest('.air-lane');
+    if (!lane) return;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => set(msAt(ev as unknown as React.PointerEvent, lane));
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+  };
+  const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
+    seek(msAt(e, e.currentTarget));
+    grab(e, seek);
+  };
+  const vA = inMs ?? 0;
+  const vB = outMs ?? durMs;
+  const setV = (which: 'in' | 'out') => (ms: number) => {
+    const m = snap(ms);
+    if (which === 'in') setIn(m < vB - frame ? (m > 0 ? m : null) : vB - frame);
+    else setOut(m > vA + frame ? (m < durMs - frame / 2 ? m : null) : vA + frame);
+  };
+  const setA = (which: 'in' | 'out') => (ms: number) => {
+    const m = snap(ms);
+    if (linked) {
+      setAIn(inMs);
+      setAOut(outMs);
+      setLinked(false);
     }
-    onSave({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, mode });
+    if (which === 'in') setAIn(m < audB - frame ? (m > 0 ? m : null) : audB - frame);
+    else setAOut(m > audA + frame ? (m < durMs - frame / 2 ? m : null) : audA + frame);
+  };
+  const pct = (ms: number) => `${durMs ? Math.min(100, Math.max(0, (ms / durMs) * 100)) : 0}%`;
+  const lane = (kind: 'v' | 'a', a: number, b: number, set: (w: 'in' | 'out') => (ms: number) => void, wave?: number[]) => (
+    <div className={`air-lane ${kind}`} onPointerDown={scrub}>
+      {kind === 'v' ? <span className="air-strip" /> : wave && <Wave peaks={wave} />}
+      <span className="air-off" style={{ left: 0, width: pct(a) }} />
+      <span className="air-off" style={{ left: pct(b), right: 0 }} />
+      <span className="air-h" style={{ left: pct(a) }} onPointerDown={(e) => grab(e, set('in'))} />
+      <span className="air-h" style={{ left: pct(b) }} onPointerDown={(e) => grab(e, set('out'))} />
+    </div>
+  );
+
+  const save = () => {
+    onSave({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, audioInMs: linked ? null : aIn, audioOutMs: linked ? null : aOut, mode });
     onClose();
   };
   const usedMs = (outMs ?? durMs) - (inMs ?? 0);
@@ -235,7 +331,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       title={t('Edit')}
       wide
       onClose={onClose}
-      onSubmit={() => void save()}
+      onSubmit={save}
       footer={
         <>
           <button type="button" className="st-btn" onClick={onClose}>
@@ -253,42 +349,26 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
           {px && !px.ready && <span className="air-ed-wait">{px.error ? px.error : px.recording ? t('Recording') : `${Math.round(px.progress * 100)} %`}</span>}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>
-        <div
-          className="air-ed-scrub"
-          role="slider"
-          tabIndex={0}
-          aria-label={t('Playhead')}
-          aria-valuemin={0}
-          aria-valuemax={durMs}
-          aria-valuenow={pos}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = true;
-            scrubTo(e);
-          }}
-          onPointerMove={(e) => drag.current && scrubTo(e)}
-          onPointerUp={() => {
-            drag.current = false;
-          }}
-        >
-          <span className="air-ed-range" style={{ left: pct(inMs ?? 0), right: `calc(100% - ${pct(outMs ?? durMs)})` }} />
-          {marks.map((m) => (
-            <span
-              key={m}
-              className="air-ed-mark"
-              style={{ left: pct(m) }}
-              title={tc(m, fps)}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                seek(m);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMarks((l) => l.filter((x) => x !== m));
-              }}
-            />
+        <div className="air-tl" role="slider" tabIndex={0} aria-label={t('Playhead')} aria-valuemin={0} aria-valuemax={durMs} aria-valuenow={pos}>
+          <div className="air-trk">
+            <span className="air-lab" />
+            <Ruler durMs={durMs} />
+          </div>
+          <div className="air-trk">
+            <span className="air-lab">
+              <Film size={12} />V
+            </span>
+            {lane('v', vA, vB, setV)}
+          </div>
+          {[0, 1].map((k) => (
+            <div key={k} className="air-trk">
+              <span className="air-lab">
+                <AudioLines size={12} />A{k + 1}
+              </span>
+              {lane('a', audA, audB, setA, peaks?.[k])}
+            </div>
           ))}
-          <span className="air-ed-head" style={{ left: pct(pos) }} />
+          <span className="air-tl-head" style={{ left: `calc(54px + (100% - 54px) * ${durMs ? Math.min(1, pos / durMs) : 0})` }} />
         </div>
         <div className="air-ed-bar">
           <b className="air-ed-tc mono">{tc(pos, fps)}</b>
@@ -310,23 +390,27 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
             </button>
           </div>
           <button type="button" className={`air-ed-pt${inMs != null ? ' on' : ''}`} title="I" onClick={setInAt} onContextMenu={(e) => (e.preventDefault(), setIn(null))}>
+            <Film size={12} />
             IN <span className="mono">{inMs != null ? tc(inMs, fps) : '--:--:--:--'}</span>
           </button>
           <button type="button" className={`air-ed-pt${outMs != null ? ' on' : ''}`} title="O" onClick={setOutAt} onContextMenu={(e) => (e.preventDefault(), setOut(null))}>
+            <Film size={12} />
             OUT <span className="mono">{outMs != null ? tc(outMs, fps) : '--:--:--:--'}</span>
+          </button>
+          <button type="button" className={`st-icon-btn ghost${linked ? '' : ' air-unlinked'}`} title={linked ? t('Unlink the sound') : t('Link the sound to the picture')} onClick={() => (linked ? unlink() : setLinked(true))}>
+            {linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
+          </button>
+          <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧I" onClick={setAInAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAIn(null))}>
+            <AudioLines size={12} />
+            IN <span className="mono">{tc(audA, fps)}</span>
+          </button>
+          <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧O" onClick={setAOutAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAOut(null))}>
+            <AudioLines size={12} />
+            OUT <span className="mono">{tc(audB, fps)}</span>
           </button>
           <span className="air-ed-dur mono" title={t('Duration')}>
             {tc(Math.max(0, usedMs), fps)}
           </span>
-          {clip && (
-            <button type="button" className="st-btn small" title="M" onClick={mark}>
-              {t('Mark')}
-            </button>
-          )}
-          <div className="st-spacer" />
-          <button type="button" className="st-icon-btn ghost" title={muted ? t('Sound on') : t('Mute')} onClick={() => setMuted(!muted)}>
-            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-          </button>
         </div>
         <div className="air-ed-foot">
           <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -337,8 +421,49 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
               </button>
             ))}
           </span>
+          <div className="air-solo">
+            <button type="button" className={`air-ico${listen ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={() => setListen(!listen)}>
+              <Headphones size={14} />
+            </button>
+            <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label={t('Headphones')} title={`${Math.round(vol * 100)} %`} onChange={(e) => setPhones(Number(e.target.value))} />
+            <button type="button" className="air-clear-solo" disabled={!listen} onClick={() => setListen(false)}>
+              CLEAR SOLO
+            </button>
+          </div>
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Les crêtes d'un canal de son (0 à 255). */
+function Wave({ peaks }: { peaks: number[] }) {
+  let d = '';
+  peaks.forEach((v, i) => {
+    const h = Math.max(0.6, (v / 255) * 15);
+    d += `M${i} ${16 - h}h0.7v${h * 2}h-0.7z`;
+  });
+  return (
+    <svg className="air-wave" viewBox={`0 0 ${peaks.length} 32`} preserveAspectRatio="none" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** La règle des temps au-dessus des pistes. */
+function Ruler({ durMs }: { durMs: number }) {
+  const sec = durMs / 1000;
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => sec / x <= 10) ?? 7200;
+  const ticks: number[] = [];
+  for (let x = 0; x <= sec + 1e-6 && durMs > 0; x += step) ticks.push(x);
+  const fmt = (x: number) => (x >= 3600 ? `${Math.floor(x / 3600)}:` : '') + `${String(Math.floor(x / 60) % 60).padStart(2, '0')}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  return (
+    <div className="air-ruler">
+      {ticks.map((x) => (
+        <span key={x} className={x / sec > 0.93 && x > 0 ? 'end' : undefined} style={{ left: `${(x / sec) * 100}%` }}>
+          {fmt(x)}
+        </span>
+      ))}
+    </div>
   );
 }

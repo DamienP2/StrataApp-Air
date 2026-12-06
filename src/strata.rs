@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{blocking, media, state, user::User, ApiResult, App, Room};
+use crate::{blocking, state, user::User, ApiResult, App, Room};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -32,7 +32,6 @@ async fn mos_channels(State(s): State<Arc<App>>) -> Json<Value> {
     let l: Vec<Value> = s
         .channels()
         .iter()
-        .filter(|c| !c.off)
         .map(|c| {
             json!({ "id": c.id, "name": format!("Air {}", c.id),
                 "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
@@ -80,16 +79,8 @@ pub fn kind_label(kind: &str) -> String {
 fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
     let w = |en: &'static str, f: &'static str| if fr { f } else { en };
     let c = s.settings();
-    let formats: Vec<Value> = media::FORMATS
-        .iter()
-        .map(|f| json!({ "value": f, "label": f }))
-        .collect();
-    let channels: Vec<Value> = [2, 4, 8, 16]
-        .iter()
-        .map(|n| json!({ "value": n.to_string(), "label": n.to_string() }))
-        .collect();
     // Les voies d'abord (même id que leur canal MOS), puis les sorties.
-    let voies = s.channels().into_iter().filter(|c| !c.off).map(|c| {
+    let voies = s.channels().into_iter().map(|c| {
         json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
             "kind": if c.kind == state::Kind::Player { "player" } else { "recorder" } })
     });
@@ -110,19 +101,6 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
             // L'image et les réglages de chaque voie : la page d'Air, montrée dans l'onglet du Core.
             "page": "/canaux?embed=1",
             "cards": [],
-        },
-        {
-            "id": "players",
-            "name": "Players",
-            "icon": "monitor-play",
-            "cards": [{
-                "title": "Players",
-                "icon": "monitor-play",
-                "fields": [
-                    { "key": "format", "type": "select", "label": w("Format", "Format"), "value": c.format, "options": formats },
-                    { "key": "audioChannels", "type": "select", "label": w("Audio channels", "Canaux de son"), "value": c.audio_channels.to_string(), "options": channels },
-                ],
-            }],
         },
         {
             "id": "control",

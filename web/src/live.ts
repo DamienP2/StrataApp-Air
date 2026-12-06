@@ -65,6 +65,46 @@ let wr = 0;
 let fill = 0;
 let started = false;
 let ctx: AudioContext | null = null;
+let gain: GainNode | null = null;
+let volume = (() => {
+  try {
+    const v = Number(localStorage.getItem('air.phones'));
+    return Number.isFinite(v) && localStorage.getItem('air.phones') != null ? Math.min(1, Math.max(0, v)) : 0.8;
+  } catch {
+    return 0.8;
+  }
+})();
+const volSubs = new Set<(v: number) => void>();
+
+/** Le volume du casque (0 à 1), pour l'écoute des voies et la fenêtre de montage. */
+export function phones(): number {
+  return volume;
+}
+export function setPhones(v: number) {
+  volume = Math.min(1, Math.max(0, v));
+  if (gain) gain.gain.value = volume;
+  try {
+    localStorage.setItem('air.phones', String(volume));
+  } catch {
+    /* sans stockage */
+  }
+  volSubs.forEach((cb) => cb(volume));
+}
+export function onPhones(cb: (v: number) => void): () => void {
+  volSubs.add(cb);
+  return () => volSubs.delete(cb);
+}
+
+// Une seule écoute à la fois : la fenêtre de montage prend la main sur la voie écoutée.
+let soloNow: string | null = null;
+const soloSubs = new Set<(id: string | null) => void>();
+export function solo(): string | null {
+  return soloNow;
+}
+export function onSolo(cb: (id: string | null) => void): () => void {
+  soloSubs.add(cb);
+  return () => soloSubs.delete(cb);
+}
 
 function push(s: Int16Array) {
   for (let i = 0; i < s.length; i++) {
@@ -82,6 +122,8 @@ function push(s: Int16Array) {
 
 /** Écoute la voie `id` seule (null : plus rien). Appelé d'un clic (le son du navigateur l'exige). */
 export function setSolo(id: string | null) {
+  soloNow = id;
+  soloSubs.forEach((cb) => cb(id));
   want = { ...want, solo: id };
   send();
   rd = wr = fill = 0;
@@ -89,6 +131,7 @@ export function setSolo(id: string | null) {
   if (!id) {
     void ctx?.close();
     ctx = null;
+    gain = null;
     return;
   }
   if (ctx) return;
@@ -115,6 +158,8 @@ export function setSolo(id: string | null) {
       }
     }
   };
-  node.connect(ctx.destination);
+  gain = ctx.createGain();
+  gain.gain.value = volume;
+  node.connect(gain).connect(ctx.destination);
   void ctx.resume();
 }

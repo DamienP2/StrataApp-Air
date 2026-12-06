@@ -1,6 +1,6 @@
 id = "air"
 name = "Strata Air"
-version = "0.4.1"
+version = "0.5.0"
 icon = "recplay"
 port = 8105
 access = "/strata/access"
@@ -95,4 +95,16 @@ default = true
 id = "air.ch.f"
 group = "Air"
 name = "Voie F"
+default = true
+
+[[rights]]
+id = "air.ch.g"
+group = "Air"
+name = "Voie G"
+default = true
+
+[[rights]]
+id = "air.ch.h"
+group = "Air"
+name = "Voie H"
 default = true

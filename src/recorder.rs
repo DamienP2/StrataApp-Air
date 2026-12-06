@@ -31,8 +31,6 @@ pub struct RecStatus {
     pub error: Option<String>,
 }
 
-const DAY: u64 = 86_400_000;
-
 #[derive(Default)]
 pub struct Recorders {
     map: Mutex<HashMap<String, Recording>>,
@@ -230,8 +228,8 @@ impl Recorders {
         if self.active(ch) {
             return Err("already recording".into());
         }
-        if app.channel(ch).is_some_and(|c| c.off) {
-            return Err("this channel is off".into());
+        if app.channel(ch).is_none() {
+            return Err("no such channel".into());
         }
         let (rec, clip) = self.spawn(app, ch, name)?;
         self.errors.lock().unwrap().remove(ch);
@@ -374,29 +372,18 @@ impl Recorders {
         finish(app, &r.clip)
     }
 
-    /// Une marque à l'instant (ms depuis le début du clip).
-    pub fn mark(&self, app: &App, ch: &str) -> Result<u64, String> {
-        let (clip, at) = {
-            let m = self.map.lock().unwrap();
-            let r = m.get(ch).ok_or("not recording")?;
-            (r.clip.clone(), r.started.elapsed().as_millis() as u64)
-        };
-        app.clips.update(&clip, true, |c| c.markers.push(at));
-        Ok(at)
-    }
-
     /// Les enregistrements programmés et le découpage, chaque seconde.
     pub fn plan(&self, app: &Arc<App>) {
         let now = now_ms();
         for c in app.channels() {
-            if c.off {
-                continue;
-            }
             if c.kind != Kind::Recorder {
                 continue;
             }
             let by = self.planned.lock().unwrap().get(&c.id).copied();
-            let cur = c.schedule.iter().find(|x| x.start <= now && now < x.end);
+            let cur = c
+                .schedule
+                .iter()
+                .find(|x| !x.off && x.on_day() && x.start <= now && now < x.end);
             match (by, cur) {
                 // L'heure de fin (ou la programmation retirée) : arrêté.
                 (Some(id), cur) if cur.is_none_or(|x| x.id != id) => {
@@ -419,19 +406,7 @@ impl Recorders {
             // Les programmations passées : retirées, ou le lendemain pour une quotidienne.
             if c.schedule.iter().any(|x| x.end <= now) {
                 let _ = app.update_channel(&c.id, |ch| {
-                    ch.schedule.retain_mut(|x| {
-                        if x.end > now {
-                            return true;
-                        }
-                        if !x.daily {
-                            return false;
-                        }
-                        while x.end <= now {
-                            x.start += DAY;
-                            x.end += DAY;
-                        }
-                        true
-                    });
+                    ch.schedule.retain_mut(|x| x.roll(now));
                     Ok(())
                 });
             }

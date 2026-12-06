@@ -62,6 +62,8 @@ pub struct Settings {
     pub format: String,
     /// Les canaux de son des players.
     pub audio_channels: u32,
+    /// Le nombre de voies (1 à 8, A d'abord).
+    pub count: u32,
     /// Les sorties par régie.
     pub rooms: Vec<Room>,
     /// La clé du contrôle externe (`/control/`).
@@ -73,6 +75,7 @@ impl Default for Settings {
         Settings {
             format: "1080i50".into(),
             audio_channels: 8,
+            count: state::DEFAULT_COUNT,
             rooms: Vec::new(),
             api_key: String::new(),
         }
@@ -105,6 +108,7 @@ impl Settings {
         if ![2, 4, 8, 16].contains(&self.audio_channels) {
             self.audio_channels = 8;
         }
+        self.count = self.count.clamp(1, state::IDS.len() as u32);
         self.rooms.retain(|r| !r.name.trim().is_empty());
         for r in &mut self.rooms {
             r.name = r.name.trim().to_string();
@@ -198,17 +202,36 @@ impl App {
         format!("{}/{ch}", self.app_id)
     }
 
-    pub fn channels(&self) -> Vec<state::Channel> {
-        self.chans.lock().unwrap().clone()
+    /// Le nombre de voies utilisées.
+    pub fn count(&self) -> usize {
+        self.settings.read().unwrap().count as usize
     }
 
+    /// Les voies utilisées (les premières, selon le nombre réglé dans le Core).
+    pub fn channels(&self) -> Vec<state::Channel> {
+        let n = self.count();
+        self.chans.lock().unwrap().iter().take(n).cloned().collect()
+    }
+
+    /// Une voie utilisée.
     pub fn channel(&self, id: &str) -> Option<state::Channel> {
+        let n = self.count();
         self.chans
             .lock()
             .unwrap()
             .iter()
+            .take(n)
             .find(|c| c.id == id)
             .cloned()
+    }
+
+    /// Une voie lit ou enregistre-t-elle ?
+    pub fn busy(&self, id: &str) -> bool {
+        self.recs.active(id)
+            || self
+                .players()
+                .get(id)
+                .is_some_and(|p| matches!(p.status().state, "playing" | "paused" | "held"))
     }
 
     /// Change une voie (gardée, son player prévenu, les destinations revues).
@@ -218,8 +241,13 @@ impl App {
         f: impl FnOnce(&mut state::Channel) -> Result<(), String>,
     ) -> Result<state::Channel, String> {
         let out = {
+            let n = self.count();
             let mut l = self.chans.lock().unwrap();
-            let c = l.iter_mut().find(|c| c.id == id).ok_or("no such channel")?;
+            let c = l
+                .iter_mut()
+                .take(n)
+                .find(|c| c.id == id)
+                .ok_or("no such channel")?;
             let mut next = c.clone();
             f(&mut next)?;
             *c = next.clone();
@@ -244,7 +272,7 @@ impl App {
         self.players.get_or_init(HashMap::new)
     }
 
-    /// Peut-il piloter cette voie (`air.ch.a` … `air.ch.f`).
+    /// Peut-il piloter cette voie (`air.ch.a` … `air.ch.h`).
     pub fn can_channel(&self, u: &User, ch: &str) -> bool {
         self.can(u, &format!("air.ch.{}", ch.to_ascii_lowercase()))
     }
@@ -333,7 +361,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "record": can("air.record"),
         "setup": can("air.setup"),
         "clips": can("air.clips"),
-        "channels": state::IDS.iter().filter(|c| s.can_channel(&me, c)).collect::<Vec<_>>(),
+        "channels": state::IDS.iter().take(s.count()).filter(|c| s.can_channel(&me, c)).collect::<Vec<_>>(),
     });
     let s2 = s.clone();
     let tz = blocking(move || {

@@ -159,6 +159,71 @@ impl Proxies {
         Ok(ProxyStatus::default())
     }
 
+    /// Les crêtes du son de la copie légère, `BUCKETS` par canal (gauche puis droite, 0 à 255),
+    /// gardées à côté d'elle.
+    pub fn wave(app: &App, id: &str) -> Result<Vec<Vec<u8>>, String> {
+        use std::io::Read;
+        const BUCKETS: usize = 800;
+        let src = Self::path(app, id);
+        if !src.exists() {
+            return Err("no preview".into());
+        }
+        let cache = Self::dir(app).join(format!("{}.peaks", clips::file_stem(id)));
+        if let Ok(b) = std::fs::read(&cache) {
+            if b.len() == BUCKETS * 2 {
+                return Ok(vec![b[..BUCKETS].to_vec(), b[BUCKETS..].to_vec()]);
+            }
+        }
+        let args: Vec<String> = [
+            "-i",
+            &src.to_string_lossy(),
+            "-vn",
+            "-ac",
+            "2",
+            "-ar",
+            "4000",
+            "-f",
+            "s16le",
+            "-",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut proc = media::spawn(&args, true, false)?;
+        let mut raw = Vec::new();
+        proc.child
+            .stdout
+            .take()
+            .ok_or("no ffmpeg output")?
+            .read_to_end(&mut raw)
+            .map_err(|e| e.to_string())?;
+        let frames = raw.len() / 4;
+        let mut peak = vec![vec![0u16; BUCKETS]; 2];
+        for (i, f) in raw.as_chunks::<4>().0.iter().enumerate() {
+            let b = (i * BUCKETS).checked_div(frames).unwrap_or(0);
+            for (c, o) in peak.iter_mut().enumerate() {
+                let v = i16::from_le_bytes([f[c * 2], f[c * 2 + 1]]).unsigned_abs();
+                if v > o[b] {
+                    o[b] = v;
+                }
+            }
+        }
+        // En dB (−60 à 0) : un son faible se voit aussi.
+        let out: Vec<Vec<u8>> = peak
+            .iter()
+            .map(|l| {
+                l.iter()
+                    .map(|&v| {
+                        let db = 20.0 * (f64::from(v.max(1)) / 32768.0).log10();
+                        (((db + 60.0) / 60.0).clamp(0.0, 1.0) * 255.0) as u8
+                    })
+                    .collect()
+            })
+            .collect();
+        let _ = std::fs::write(&cache, out.concat());
+        Ok(out)
+    }
+
     /// Le clip supprimé : sa copie aussi.
     pub fn forget(&self, app: &App, id: &str) {
         if let Some(mut j) = self.jobs.lock().unwrap().remove(id) {
@@ -169,5 +234,7 @@ impl Proxies {
         }
         self.errors.lock().unwrap().remove(id);
         let _ = std::fs::remove_file(Self::path(app, id));
+        let _ =
+            std::fs::remove_file(Self::dir(app).join(format!("{}.peaks", clips::file_stem(id))));
     }
 }

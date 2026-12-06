@@ -27,6 +27,7 @@ use crate::{
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/state", get(state))
+        .route("/api/setup", get(get_setup).put(put_setup))
         .route("/api/channels/{id}", put(set_channel))
         .route("/api/channels/{id}/cmd", post(command))
         .route("/api/channels/{id}/playlist", put(set_playlist))
@@ -42,6 +43,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/clips/{id}/file", get(clip_file))
         .route("/api/clips/{id}/proxy", get(proxy_status))
         .route("/api/clips/{id}/proxy.mp4", get(proxy_file))
+        .route("/api/clips/{id}/wave", get(proxy_wave))
         .route("/api/clips/{id}/send", post(send_clip))
         .route("/api/sends", get(sends))
         .route("/api/sends/{job}", get(send_status))
@@ -149,7 +151,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .map(|c| {
                 let play = s.players().get(&c.id).map(|p| p.status());
                 json!({
-                    "id": c.id, "kind": c.kind, "active": !c.off, "output": c.output, "source": c.source, "name": c.name,
+                    "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
                     "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
@@ -172,6 +174,69 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     Ok(Json(v))
 }
 
+/// Le réglage des voies (la page Canaux, dans le Core) : leur nombre, le format et le son des players.
+fn setup_view(s: &App) -> Value {
+    let c = s.settings();
+    json!({
+        "count": c.count, "max": crate::state::IDS.len(),
+        "format": c.format, "formats": media::FORMATS,
+        "audioChannels": c.audio_channels, "audioOptions": [2, 4, 8, 16],
+    })
+}
+
+async fn get_setup(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.access")?;
+    Ok(Json(setup_view(&s)))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct SetupPatch {
+    count: Option<u32>,
+    format: Option<String>,
+    audio_channels: Option<u32>,
+}
+
+async fn put_setup(
+    State(s): State<Arc<App>>,
+    me: User,
+    Json(p): Json<SetupPatch>,
+) -> ApiResult<Json<Value>> {
+    if !me.admin {
+        return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
+    }
+    let mut c = s.settings();
+    if let Some(n) = p.count {
+        let n = n.clamp(1, crate::state::IDS.len() as u32);
+        // Une voie retirée ne doit rien lire ni enregistrer.
+        if let Some(id) = crate::state::IDS
+            .iter()
+            .skip(n as usize)
+            .take(c.count.saturating_sub(n) as usize)
+            .find(|id| s.busy(id))
+        {
+            return Err(bad(
+                StatusCode::CONFLICT,
+                format!("stop channel {id} first"),
+            ));
+        }
+        c.count = n;
+    }
+    if let Some(f) = p.format {
+        c.format = f;
+    }
+    if let Some(a) = p.audio_channels {
+        c.audio_channels = a;
+    }
+    s.set_settings(c)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    tracing::info!("channels set up by {}", me.name);
+    s.dests.poke();
+    let s2 = s.clone();
+    let _ = blocking(move || s2.mos.sync(&s2)).await;
+    Ok(Json(setup_view(&s)))
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct ChannelPatch {
@@ -180,7 +245,6 @@ struct ChannelPatch {
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
-    active: Option<bool>,
     allowed_outputs: Option<Vec<String>>,
     allowed_codecs: Option<Vec<String>>,
     gang: Option<bool>,
@@ -214,9 +278,7 @@ async fn set_channel(
         need(&s, &me, "air.play")?;
     }
     // Ce qui est permis à une voie : l'administrateur, dans les réglages du Core.
-    if (p.active.is_some() || p.allowed_outputs.is_some() || p.allowed_codecs.is_some())
-        && !me.admin
-    {
+    if (p.allowed_outputs.is_some() || p.allowed_codecs.is_some()) && !me.admin {
         return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
     }
     if let Some(cur) = s.channel(&id) {
@@ -237,9 +299,7 @@ async fn set_channel(
             }
         }
     }
-    if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some() || p.active == Some(false))
-        && !idle(&s, &id)
-    {
+    if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
     }
     if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
@@ -270,9 +330,6 @@ async fn set_channel(
             }
             if let Some(g) = p.gang {
                 c.gang = g;
-            }
-            if let Some(a) = p.active {
-                c.off = !a;
             }
             if let Some(l) = p.allowed_outputs {
                 c.allowed_outputs = l.into_iter().filter(|x| !x.is_empty()).take(64).collect();
@@ -309,6 +366,11 @@ async fn set_channel(
                 let mut next = crate::clips::now_ms();
                 for x in l.iter_mut() {
                     x.name = x.name.trim().chars().take(120).collect();
+                    x.days.retain(|d| *d < 7);
+                    x.days.sort_unstable();
+                    x.days.dedup();
+                    x.weekday %= 7;
+                    x.move_to_its_day();
                     if x.id == 0 {
                         next += 1;
                         x.id = next;
@@ -325,7 +387,7 @@ async fn set_channel(
             Ok(())
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    if p.kind.is_some() || p.active.is_some() {
+    if p.kind.is_some() {
         let s2 = s.clone();
         let _ = blocking(move || s2.mos.sync(&s2)).await;
     }
@@ -343,7 +405,7 @@ pub struct CmdBody {
 
 /// Le droit qu'une commande demande.
 pub fn right_of(cmd: &str) -> &'static str {
-    if matches!(cmd, "rec" | "recStop" | "mark") {
+    if matches!(cmd, "rec" | "recStop") {
         "air.record"
     } else {
         "air.play"
@@ -357,24 +419,47 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
     let ch = s
         .channel(id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
-    if ch.off {
-        return Err(bad(StatusCode::CONFLICT, "this channel is off"));
-    }
-    match b.cmd.as_str() {
-        "rec" => {
-            return s
-                .recs
-                .start(s, id, None)
-                .map(|c| json!(c))
-                .map_err(|e| bad(StatusCode::CONFLICT, e))
+    // Les voies du même groupe que celle-ci (du même type), parmi celles qu'il pilote.
+    let ganged = |kind: Kind| -> Vec<String> {
+        if !ch.gang {
+            return vec![id.to_string()];
         }
-        "recStop" => return Ok(json!(s.recs.stop(s, id))),
-        "mark" => {
-            return s
-                .recs
-                .mark(s, id)
-                .map(|at| json!({ "at": at }))
-                .map_err(|e| bad(StatusCode::CONFLICT, e))
+        s.channels()
+            .into_iter()
+            .filter(|x| x.kind == kind && x.gang)
+            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id) && s.on_air(u, &x.id)))
+            .map(|x| x.id)
+            .collect()
+    };
+    match b.cmd.as_str() {
+        // Un recorder du groupe lance (ou arrête) les autres.
+        "rec" => {
+            if ch.kind != Kind::Recorder {
+                return Err(bad(StatusCode::CONFLICT, "this channel is a player"));
+            }
+            let mut first = None;
+            for i in ganged(Kind::Recorder) {
+                if i != id && s.recs.active(&i) {
+                    continue;
+                }
+                match s.recs.start(s, &i, None) {
+                    Ok(c) if i == id => first = Some(c),
+                    Ok(_) => {}
+                    Err(e) if i == id => return Err(bad(StatusCode::CONFLICT, e)),
+                    Err(e) => tracing::warn!("recorder {i}: {e}"),
+                }
+            }
+            return Ok(json!(first));
+        }
+        "recStop" => {
+            let mut first = None;
+            for i in ganged(Kind::Recorder) {
+                let c = s.recs.stop(s, &i);
+                if i == id {
+                    first = c;
+                }
+            }
+            return Ok(json!(first));
         }
         _ => {}
     }
@@ -385,17 +470,7 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         .players()
         .get(id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
-    let ganged = || -> Vec<String> {
-        if !ch.gang {
-            return vec![id.to_string()];
-        }
-        s.channels()
-            .into_iter()
-            .filter(|x| x.kind == Kind::Player && x.gang)
-            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id) && s.on_air(u, &x.id)))
-            .map(|x| x.id)
-            .collect()
-    };
+    let ganged = || ganged(Kind::Player);
     let send_all = |ids: Vec<String>, f: &dyn Fn() -> Cmd| {
         for i in ids {
             if let Some(p) = s.players().get(&i) {
@@ -522,6 +597,11 @@ async fn set_playlist(
         if let (Some(a), Some(b)) = (i.in_ms, i.out_ms) {
             if b <= a {
                 i.out_ms = None;
+            }
+        }
+        if let (Some(a), Some(b)) = (i.audio_in_ms, i.audio_out_ms) {
+            if b <= a {
+                i.audio_out_ms = None;
             }
         }
     }
@@ -930,6 +1010,18 @@ async fn proxy_status(
         .await?
         .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(Json(r))
+}
+
+/// Les crêtes du son de la copie légère (les pistes de la fenêtre de montage).
+async fn proxy_wave(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+) -> ApiResult<Json<Value>> {
+    let w = blocking(move || crate::proxy::Proxies::wave(&s, &id))
+        .await?
+        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    Ok(Json(json!({ "peaks": w })))
 }
 
 async fn proxy_file(

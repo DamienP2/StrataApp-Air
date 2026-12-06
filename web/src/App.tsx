@@ -1,6 +1,7 @@
-// La coquille d'Air : barre du haut (disque restant, heure du serveur) et les six voies en colonnes.
+// La coquille d'Air : barre du haut (écoute, disque restant, heure du serveur), les players en colonnes et
+// les recorders empilés.
 import { useEffect, useRef, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { Headphones, Moon, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -8,15 +9,30 @@ import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
 import { ChannelsPage } from './Setup';
-import { setSolo } from './live';
+import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
 import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
 function visible(all: Channel[], st?: Station): Channel[] {
-  const chans = all.filter((c) => c.active !== false);
-  if (!st || st.any) return chans;
-  const mine = chans.filter((c) => c.rooms.some((r) => st.rooms.includes(r)));
-  return mine.length ? mine : chans;
+  if (!st || st.any) return all;
+  const mine = all.filter((c) => c.rooms.some((r) => st.rooms.includes(r)));
+  return mine.length ? mine : all;
+}
+
+/** L'écoute : la voie écoutée, le volume du casque, CLEAR SOLO. */
+export function SoloBar({ id, className = '' }: { id?: string | null; className?: string }) {
+  const [vol, setVol] = useState(phones());
+  useEffect(() => onPhones(setVol), []);
+  return (
+    <div className={`air-solo ${className}`}>
+      <Headphones size={14} />
+      {id !== undefined && <b>{id ?? '–'}</b>}
+      <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label={t('Headphones')} title={`${Math.round(vol * 100)} %`} onChange={(e) => setPhones(Number(e.target.value))} />
+      <button type="button" className="air-clear-solo" disabled={id === null} onClick={() => setSolo(null)}>
+        CLEAR SOLO
+      </button>
+    </div>
+  );
 }
 
 function themeNow(): 'light' | 'dark' {
@@ -54,13 +70,10 @@ function Main({ me }: { me: Me }) {
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
   const [sel, setSel] = useState<string | null>(null);
   const [theme, setThemeState] = useState(themeNow());
-  const [solo, setSoloId] = useState<string | null>(null);
-  const toggleSolo = (id: string, cur = solo) => {
-    const next = cur === id ? null : id;
-    setSolo(next);
-    setSoloId(next);
-  };
-  // Le clavier : il commande la voie choisie (1 à 6, ou un clic).
+  const [solo, setSoloId] = useState<string | null>(soloNow());
+  useEffect(() => onSolo(setSoloId), []);
+  const toggleSolo = (id: string, cur = solo) => setSolo(cur === id ? null : id);
+  // Le clavier : il commande la voie choisie (1 à 8, ou un clic).
   const live = useRef({ st, sel, solo, station: me.user.station });
   live.current = { st, sel, solo, station: me.user.station };
   useEffect(() => {
@@ -70,7 +83,7 @@ function Main({ me }: { me: Me }) {
       if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
       const { st: s, sel: id, solo: so, station } = live.current;
       const chans = visible(s?.channels ?? [], station);
-      if (/^[1-6]$/.test(e.key)) {
+      if (/^[1-8]$/.test(e.key)) {
         e.preventDefault();
         return setSel(chans[Number(e.key) - 1]?.id ?? null);
       }
@@ -98,7 +111,6 @@ function Main({ me }: { me: Me }) {
           }
         : {
             r: () => go(e.shiftKey ? 'recStop' : 'rec'),
-            m: () => go('mark'),
           };
       // Hors d'un poste de sa régie : rien pour l'antenne.
       if (!c.air) for (const x of Object.keys(act)) delete act[x];
@@ -124,6 +136,25 @@ function Main({ me }: { me: Me }) {
     setThemeState(next);
   };
   const secs = st?.disk.seconds;
+  const chans = visible(st?.channels ?? [], me.user.station);
+  const players = chans.filter((c) => c.kind === 'player');
+  const recs = chans.filter((c) => c.kind !== 'player');
+  const panel = (c: Channel) => (
+    <ChannelPanel
+      key={c.id}
+      ch={c}
+      fps={st?.fps ?? 25}
+      format={st?.format ?? ''}
+      me={me}
+      dests={dests}
+      sources={sources}
+      clips={clips}
+      selected={sel === c.id}
+      onSelect={() => setSel(c.id)}
+      solo={solo === c.id}
+      onSolo={() => toggleSolo(c.id)}
+    />
+  );
   return (
     <div className="air">
       <TopBar
@@ -131,6 +162,7 @@ function Main({ me }: { me: Me }) {
         end={
           <>
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
+            <SoloBar id={solo} />
             {secs != null && <span className={`air-disk${secs < 1800 ? ' warn' : ''}`}>{t('Disk · {time} left', { time: left(secs) })}</span>}
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
@@ -141,23 +173,9 @@ function Main({ me }: { me: Me }) {
         }
       />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
-      <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, visible(st?.channels ?? [], me.user.station).length)}, minmax(0, 1fr))` }}>
-        {visible(st?.channels ?? [], me.user.station).map((c) => (
-            <ChannelPanel
-              key={c.id}
-              ch={c}
-              fps={st?.fps ?? 25}
-              format={st?.format ?? ''}
-              me={me}
-              dests={dests}
-              sources={sources}
-              clips={clips}
-              selected={sel === c.id}
-              onSelect={() => setSel(c.id)}
-              solo={solo === c.id}
-              onSolo={() => toggleSolo(c.id)}
-            />
-          ))}
+      <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, players.length + (recs.length ? 1 : 0))}, minmax(0, 1fr))` }}>
+        {players.map(panel)}
+        {recs.length > 0 && <div className={`air-recs${players.length ? '' : ' wide'}`}>{recs.map(panel)}</div>}
       </main>
     </div>
   );

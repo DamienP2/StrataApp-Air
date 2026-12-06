@@ -38,8 +38,38 @@ fn item_id(ro: &str, story: &str, item: &str) -> u64 {
     h & ((1 << 53) - 1)
 }
 
-/// Les éléments d'un conducteur pour la voie `ch` : (référence, points d'entrée et de durée en ms).
-pub fn items_for(ro: &Value, ch: &str) -> Vec<(MosRef, Option<u64>, Option<u64>)> {
+/// Le schéma des métadonnées d'un élément pour Air (`<end>CUE</end>` : sa fin).
+pub const SCHEMA: &str = "urn:strata:air";
+
+/// La fin choisie dans la rédaction (`mosExternalMetadata` d'Air), sinon aucune.
+fn end_of(it: &Value) -> Option<Mode> {
+    let p = it["metadata"]
+        .as_array()?
+        .iter()
+        .find(|m| m["schema"].as_str() == Some(SCHEMA))?["payload"]
+        .as_str()?;
+    let a = p.find("<end>")? + 5;
+    let z = a + p[a..].find("</end>")?;
+    match p[a..z].trim().to_ascii_lowercase().as_str() {
+        "next" => Some(Mode::Next),
+        "loop" => Some(Mode::Loop),
+        "cue" => Some(Mode::Cue),
+        "stop" => Some(Mode::Stop),
+        "hold" => Some(Mode::Hold),
+        _ => None,
+    }
+}
+
+/// Un élément d'un conducteur pour une voie.
+pub struct RoItem {
+    pub r: MosRef,
+    pub in_ms: Option<u64>,
+    pub out_ms: Option<u64>,
+    pub mode: Option<Mode>,
+}
+
+/// Les éléments d'un conducteur pour la voie `ch` (points d'entrée et de sortie en ms).
+pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
     let ro_id = ro["id"].as_str().unwrap_or("");
     // La régie du conducteur dit les voies d'Air qu'elle lui donne.
     let given: Option<Vec<String>> = ro["channels"]["air"].as_array().map(|l| {
@@ -72,17 +102,18 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<(MosRef, Option<u64>, Option<u64>)
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .or(st["slug"].as_str());
-            out.push((
-                MosRef {
+            out.push(RoItem {
+                r: MosRef {
                     ro: ro_id.to_string(),
                     story: st["id"].as_str().unwrap_or("").to_string(),
                     item: it["id"].as_str().unwrap_or("").to_string(),
                     obj: obj.to_string(),
                     slug: slug.unwrap_or("").to_string(),
                 },
-                start.filter(|s| *s > 0),
-                dur.map(|d| start.unwrap_or(0) + d),
-            ));
+                in_ms: start.filter(|s| *s > 0),
+                out_ms: dur.map(|d| start.unwrap_or(0) + d),
+                mode: end_of(it),
+            });
         }
     }
     out
@@ -101,12 +132,18 @@ impl Mos {
     pub fn sync(&self, app: &Arc<App>) {
         let ros = self.ros.lock().unwrap().clone();
         for c in app.channels() {
-            if c.kind != Kind::Player || c.off {
+            if c.kind != Kind::Player {
                 continue;
             }
             let old: HashMap<u64, &Item> = c.playlist.iter().map(|i| (i.id, i)).collect();
             let mut list = Vec::new();
-            for (r, in_ms, out_ms) in ros.iter().flat_map(|ro| items_for(ro, &c.id)) {
+            for RoItem {
+                r,
+                in_ms,
+                out_ms,
+                mode,
+            } in ros.iter().flat_map(|ro| items_for(ro, &c.id))
+            {
                 let id = item_id(&r.ro, &r.story, &r.item);
                 let clip = Self::clip_of(app, &r.obj);
                 if clip.is_none() {
@@ -116,9 +153,12 @@ impl Mos {
                 list.push(Item {
                     id,
                     clip: clip.map(|c| c.id).unwrap_or_default(),
-                    mode: prev.map(|p| p.mode).unwrap_or(Mode::Stop),
+                    // La fin choisie dans la rédaction (CUE par défaut), sinon celle d'Air.
+                    mode: mode.or(prev.map(|p| p.mode)).unwrap_or(Mode::Cue),
                     in_ms: in_ms.or(prev.and_then(|p| p.in_ms)),
                     out_ms: out_ms.or(prev.and_then(|p| p.out_ms)),
+                    audio_in_ms: prev.and_then(|p| p.audio_in_ms),
+                    audio_out_ms: prev.and_then(|p| p.audio_out_ms),
                     label: r.slug.clone(),
                     mos: Some(r),
                 });
@@ -278,17 +318,20 @@ mod tests {
     fn rundown_items() {
         let ro = json!({"id": "RO1", "channels": {"air": ["A"]}, "stories": [
             {"id": "S1", "slug": "Ouverture", "items": [
-                {"id": "1", "objId": "livecut:c1", "channel": "A", "edStart": 50, "edDur": 250, "timeBase": 25},
+                {"id": "1", "objId": "livecut:c1", "channel": "A", "edStart": 50, "edDur": 250, "timeBase": 25,
+                 "metadata": [{"schema": "urn:strata:air", "payload": "<end>LOOP</end>"}]},
                 {"id": "2", "objId": "graphics:x", "channel": "CG1"},
                 {"id": "3", "objId": "air:c9", "channel": "b", "slug": "ITW"}]}]});
         let a = items_for(&ro, "A");
         assert_eq!(a.len(), 1);
-        assert_eq!(a[0].0.slug, "Ouverture");
-        assert_eq!((a[0].1, a[0].2), (Some(2000), Some(12000)));
+        assert_eq!(a[0].r.slug, "Ouverture");
+        assert_eq!((a[0].in_ms, a[0].out_ms), (Some(2000), Some(12000)));
+        assert_eq!(a[0].mode, Some(Mode::Loop));
         // B n'est pas donnée par la régie.
         assert!(items_for(&ro, "B").is_empty());
         let free = json!({"id": "RO2", "stories": [{"id": "S", "items": [{"id": "3", "objId": "air:c9", "channel": "b", "slug": "ITW"}]}]});
-        assert_eq!(items_for(&free, "B")[0].0.slug, "ITW");
+        let b = items_for(&free, "B");
+        assert_eq!((b[0].r.slug.as_str(), b[0].mode), ("ITW", None));
         assert_eq!(item_id("a", "b", "c"), item_id("a", "b", "c"));
         assert_ne!(item_id("a", "b", "c"), item_id("a", "b", "d"));
         assert!(item_id("x", "y", "z") < (1 << 53));

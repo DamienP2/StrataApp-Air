@@ -261,6 +261,12 @@ impl Loaded {
             .out_ms
             .or((!self.clip.recording && self.clip.dur_ms > 0).then_some(self.clip.dur_ms))
     }
+
+    /// Le son passe-t-il à cet instant du clip ?
+    fn audio_on(&self, at: u64) -> bool {
+        self.item.audio_in_ms.is_none_or(|a| at >= a)
+            && self.item.audio_out_ms.is_none_or(|z| at < z)
+    }
 }
 
 struct Out {
@@ -647,6 +653,11 @@ impl Engine {
                             if let Some(d) = &c.dec {
                                 d.pcm(samples, &mut self.pcm);
                                 audio = true;
+                                // Le son coupé hors de ses points (s'il en a).
+                                let at = c.start_ms + self.fmt.ms_of(c.frames - 1);
+                                if !c.audio_on(at) {
+                                    self.pcm.iter_mut().for_each(|x| *x = 0.0);
+                                }
                             }
                         }
                     }

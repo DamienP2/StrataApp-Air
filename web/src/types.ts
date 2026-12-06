@@ -25,6 +25,9 @@ export interface Item {
   mode: Mode;
   inMs: number | null;
   outMs: number | null;
+  /** Le son coupé autrement que l'image (null : comme elle). */
+  audioInMs?: number | null;
+  audioOutMs?: number | null;
   label: string;
   name: string;
   clipName: string;
@@ -56,7 +59,6 @@ export interface Rec {
 export interface Channel {
   id: string;
   kind: Kind;
-  active: boolean;
   output: string;
   source: string;
   name: string;
@@ -91,7 +93,6 @@ export interface Clip {
   created: number;
   channel: string;
   source: string;
-  markers: number[];
   format: string;
   codecs: string[];
 }
@@ -102,6 +103,11 @@ export interface Sched {
   end: number;
   name: string;
   daily: boolean;
+  /** Les jours (0 lundi … 6 dimanche) quand `daily`. */
+  days?: number[];
+  /** Le jour de `start`, à l'heure du navigateur. */
+  weekday?: number;
+  off?: boolean;
 }
 
 export interface Dest {
