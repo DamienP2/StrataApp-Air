@@ -32,3 +32,43 @@ export function ServerClock({ name }: { name: string }) {
   }, []);
   return <Clock name={name} now={() => Date.now() + offset.current} tz={tz} title={t('Server time')} />;
 }
+
+/**
+ * Un temps qui avance à l'image près entre deux lectures du serveur (requestAnimationFrame) :
+ * `ms` à la dernière lecture, compté vers le haut (`dir` 1) ou vers le bas (-1) tant que `run`.
+ * Chaque lecture recale ; un petit retard du réseau ne fait pas reculer l'affichage.
+ */
+export function Ticker({ ms, run, dir = 1, fmt, cls, className }: { ms: number; run: boolean; dir?: 1 | -1; fmt: (ms: number) => string; cls?: (ms: number) => string; className?: string }) {
+  const el = useRef<HTMLSpanElement>(null);
+  const base = useRef({ ms, at: performance.now(), shown: ms });
+  const opts = useRef({ run, dir, fmt, cls, className });
+  opts.current = { run, dir, fmt, cls, className };
+  useEffect(() => {
+    const b = base.current;
+    b.ms = ms;
+    b.at = performance.now();
+  }, [ms, run]);
+  useEffect(() => {
+    let id = 0;
+    const draw = () => {
+      const o = opts.current;
+      const b = base.current;
+      let v = o.run ? b.ms + (performance.now() - b.at) * o.dir : b.ms;
+      // Pas de retour en arrière pour un écart de réseau (moins de 300 ms).
+      if (o.run && (v - b.shown) * o.dir < 0 && Math.abs(v - b.shown) < 300) v = b.shown;
+      v = Math.max(0, v);
+      b.shown = v;
+      const e = el.current;
+      if (e) {
+        const txt = o.fmt(v);
+        if (e.textContent !== txt) e.textContent = txt;
+        const c = [o.className, o.cls?.(v)].filter(Boolean).join(' ');
+        if (e.className !== c) e.className = c;
+      }
+      id = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return <span ref={el} className={className} />;
+}

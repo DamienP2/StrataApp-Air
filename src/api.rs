@@ -38,6 +38,12 @@ pub fn routes() -> Router<Arc<App>> {
                 .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/clips/{id}", put(rename_clip).delete(delete_clip))
+        .route("/api/clips/{id}/thumb.jpg", get(clip_thumb))
+        .route("/api/clips/{id}/file", get(clip_file))
+        .route("/api/clips/{id}/send", post(send_clip))
+        .route("/api/sends", get(sends))
+        .route("/api/sends/{job}", get(send_status))
+        .route("/api/rundowns", get(rundowns))
         .route("/api/live", get(crate::live::ws))
         .route("/api/mam", get(mam_list))
         .route("/api/mam/thumb.jpg", get(mam_thumb))
@@ -58,6 +64,18 @@ fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
     }
 }
 
+/// Le droit de piloter cette voie.
+fn need_ch(s: &App, me: &User, id: &str) -> ApiResult<()> {
+    if s.can_channel(me, id) {
+        Ok(())
+    } else {
+        Err(bad(
+            StatusCode::FORBIDDEN,
+            "you are not allowed to use this channel",
+        ))
+    }
+}
+
 /// Une playlist avec ce que l'interface montre de chaque clip.
 fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
     list.iter()
@@ -72,6 +90,7 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
                 "durMs": c.map(|c| c.dur_ms).unwrap_or(0),
                 "recording": c.is_some_and(|c| c.recording),
                 "missing": c.is_none(),
+                "mos": i.mos.is_some(),
             })
         })
         .collect()
@@ -113,9 +132,11 @@ async fn state(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
                 let play = s.players().get(&c.id).map(|p| p.status());
                 json!({
                     "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
+                    "codecs": c.codecs,
                     "playlist": items(&c.playlist, &all),
                     "play": play,
                     "rec": s.recs.status(&c.id),
+                    "rundown": c.rundown, "gang": c.gang, "split": c.split, "schedule": c.schedule,
                 })
             })
             .collect();
@@ -139,6 +160,10 @@ struct ChannelPatch {
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
+    rundown: Option<String>,
+    gang: Option<bool>,
+    split: Option<u32>,
+    schedule: Option<Vec<crate::state::Sched>>,
 }
 
 /// La voie ne lit ni n'enregistre rien.
@@ -156,11 +181,15 @@ async fn set_channel(
     me: User,
     Json(p): Json<ChannelPatch>,
 ) -> ApiResult<Json<Value>> {
+    need_ch(&s, &me, &id)?;
     if p.kind.is_some() || p.output.is_some() || p.source.is_some() {
         need(&s, &me, "air.setup")?;
     }
-    if p.name.is_some() || p.codecs.is_some() {
+    if p.name.is_some() || p.codecs.is_some() || p.split.is_some() || p.schedule.is_some() {
         need(&s, &me, "air.record")?;
+    }
+    if p.rundown.is_some() || p.gang.is_some() {
+        need(&s, &me, "air.play")?;
     }
     if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
@@ -191,6 +220,32 @@ async fn set_channel(
             if let Some(n) = p.name {
                 c.name = n.trim().chars().take(120).collect();
             }
+            if let Some(r) = p.rundown {
+                c.rundown_by = (!r.is_empty()).then(|| me.clone());
+                if r.is_empty() && !c.rundown.is_empty() {
+                    c.playlist.clear();
+                }
+                c.rundown = r;
+            }
+            if let Some(g) = p.gang {
+                c.gang = g;
+            }
+            if let Some(n) = p.split {
+                c.split = n.min(24 * 60);
+            }
+            if let Some(mut l) = p.schedule {
+                l.retain(|x| x.end > x.start);
+                l.truncate(50);
+                let mut next = crate::clips::now_ms();
+                for x in l.iter_mut() {
+                    x.name = x.name.trim().chars().take(120).collect();
+                    if x.id == 0 {
+                        next += 1;
+                        x.id = next;
+                    }
+                }
+                c.schedule = l;
+            }
             if let Some(l) = p.codecs {
                 c.codecs = crate::recorder::codecs_of(&l)
                     .into_iter()
@@ -200,57 +255,93 @@ async fn set_channel(
             Ok(())
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    if !c.rundown.is_empty() {
+        let s2 = s.clone();
+        let _ = blocking(move || s2.mos.sync(&s2)).await;
+    }
     Ok(Json(json!(c)))
 }
 
 #[derive(Deserialize)]
-struct CmdBody {
-    cmd: String,
+pub struct CmdBody {
+    pub cmd: String,
     #[serde(default)]
-    index: Option<usize>,
+    pub index: Option<usize>,
     #[serde(default)]
-    ms: Option<u64>,
+    pub ms: Option<u64>,
 }
 
-async fn command(
-    State(s): State<Arc<App>>,
-    UrlPath(id): UrlPath<String>,
-    me: User,
-    Json(b): Json<CmdBody>,
-) -> ApiResult<Json<Value>> {
+/// Le droit qu'une commande demande.
+pub fn right_of(cmd: &str) -> &'static str {
+    if matches!(cmd, "rec" | "recStop" | "mark") {
+        "air.record"
+    } else {
+        "air.play"
+    }
+}
+
+/// Une commande sur une voie (l'interface, le contrôle externe). Bloquant (un enregistrement qui
+/// part ou s'arrête). Un player du groupe entraîne les autres pour lire, arrêter, passer.
+/// Une commande sur une voie (`me` : qui la donne, le groupe se limite à ses voies ; aucun : la clé du contrôle externe).
+pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiResult<Value> {
     let ch = s
-        .channel(&id)
+        .channel(id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
     match b.cmd.as_str() {
-        "rec" | "recStop" | "mark" => {
-            need(&s, &me, "air.record")?;
-            let cmd = b.cmd.clone();
-            let r = blocking(move || match cmd.as_str() {
-                "rec" => s.recs.start(&s, &id).map(|c| json!(c)),
-                "recStop" => Ok(json!(s.recs.stop(&s, &id))),
-                _ => s.recs.mark(&s, &id).map(|at| json!({ "at": at })),
-            })
-            .await?
-            .map_err(|e| bad(StatusCode::CONFLICT, e))?;
-            return Ok(Json(r));
+        "rec" => {
+            return s
+                .recs
+                .start(s, id, None)
+                .map(|c| json!(c))
+                .map_err(|e| bad(StatusCode::CONFLICT, e))
         }
-        _ => need(&s, &me, "air.play")?,
+        "recStop" => return Ok(json!(s.recs.stop(s, id))),
+        "mark" => {
+            return s
+                .recs
+                .mark(s, id)
+                .map(|at| json!({ "at": at }))
+                .map_err(|e| bad(StatusCode::CONFLICT, e))
+        }
+        _ => {}
     }
     if ch.kind != Kind::Player {
         return Err(bad(StatusCode::CONFLICT, "this channel is a recorder"));
     }
     let p = s
         .players()
-        .get(&id)
+        .get(id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
-    let cmd = match b.cmd.as_str() {
-        "play" => Cmd::Play,
-        "pause" => Cmd::Pause,
-        "stop" => Cmd::Stop,
-        "next" => Cmd::Next,
-        "prev" => Cmd::Prev,
-        "load" => Cmd::Load(b.index.unwrap_or(0)),
-        "seek" => Cmd::Seek(b.ms.unwrap_or(0)),
+    let ganged = || -> Vec<String> {
+        if !ch.gang {
+            return vec![id.to_string()];
+        }
+        s.channels()
+            .into_iter()
+            .filter(|x| x.kind == Kind::Player && x.gang)
+            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id)))
+            .map(|x| x.id)
+            .collect()
+    };
+    let send_all = |ids: Vec<String>, f: &dyn Fn() -> Cmd| {
+        for i in ids {
+            if let Some(p) = s.players().get(&i) {
+                p.send(f());
+            }
+        }
+    };
+    match b.cmd.as_str() {
+        "play" => {
+            // Le groupe part au même instant (une image plus tard pour tous).
+            let at = std::time::Instant::now() + std::time::Duration::from_millis(80);
+            send_all(ganged(), &|| Cmd::PlayAt(at));
+        }
+        "pause" => send_all(ganged(), &|| Cmd::Pause),
+        "stop" => send_all(ganged(), &|| Cmd::Stop),
+        "next" => send_all(ganged(), &|| Cmd::Next),
+        "prev" => send_all(ganged(), &|| Cmd::Prev),
+        "load" | "cue" => p.send(Cmd::Load(b.index.unwrap_or(0))),
+        "seek" => p.send(Cmd::Seek(b.ms.unwrap_or(0))),
         "in" | "out" | "clearIn" | "clearOut" => {
             // Le point d'entrée ou de sortie de l'élément en cours, à l'instant lu.
             let st = p.status();
@@ -259,7 +350,7 @@ async fn command(
                 .ok_or_else(|| bad(StatusCode::CONFLICT, "nothing is loaded"))?;
             let at = b.ms.unwrap_or(st.pos_ms);
             let what = b.cmd.clone();
-            s.update_channel(&id, |c| {
+            s.update_channel(id, |c| {
                 let i = c
                     .playlist
                     .iter_mut()
@@ -284,12 +375,22 @@ async fn command(
                 Ok(())
             })
             .map_err(|e| bad(StatusCode::CONFLICT, e))?;
-            return Ok(Json(json!({ "ok": true })));
         }
         _ => return Err(bad(StatusCode::BAD_REQUEST, "unknown command")),
-    };
-    p.send(cmd);
-    Ok(Json(json!({ "ok": true })))
+    }
+    Ok(json!({ "ok": true }))
+}
+
+async fn command(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+    Json(b): Json<CmdBody>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, right_of(&b.cmd))?;
+    need_ch(&s, &me, &id)?;
+    let v = blocking(move || run_cmd(&s, &id, &b, Some(&me))).await??;
+    Ok(Json(v))
 }
 
 #[derive(Deserialize)]
@@ -304,6 +405,7 @@ async fn set_playlist(
     Json(b): Json<PlaylistBody>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.play")?;
+    need_ch(&s, &me, &id)?;
     let mut items = b.items;
     items.truncate(500);
     let mut next = items
@@ -611,6 +713,7 @@ async fn mam_import(
             size,
             format: p.format,
             audio: p.audio,
+            mos: o.id.clone(),
             ..Clip::default()
         };
         s.clips.add(clip.clone());
@@ -620,4 +723,151 @@ async fn mam_import(
     .await?
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(json!(clip)))
+}
+
+/// L'image d'un clip (gardée ; refaite pour un clip qui s'enregistre).
+async fn clip_thumb(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+) -> Response {
+    let r = blocking(move || -> Result<Vec<u8>, String> {
+        let c = s.clips.get(&id).ok_or("no such clip")?;
+        let dir = s.data_dir.join("thumbs");
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join(format!("{}.jpg", clips::file_stem(&c.id)));
+        if !c.recording {
+            if let Ok(b) = std::fs::read(&out) {
+                return Ok(b);
+            }
+        }
+        let at = (c.dur_ms / 2).min(1000) as f64 / 1000.0;
+        let args: Vec<String> = [
+            "-ss".into(),
+            format!("{at:.2}"),
+            "-i".into(),
+            s.clips.path(&c).to_string_lossy().into_owned(),
+            "-frames:v".into(),
+            "1".into(),
+            "-vf".into(),
+            "scale=160:-2".into(),
+            "-f".into(),
+            "mjpeg".into(),
+            "-y".into(),
+            out.to_string_lossy().into_owned(),
+        ]
+        .to_vec();
+        let mut p = media::spawn(&args, false, false)?;
+        let _ = p.child.wait();
+        std::fs::read(&out).map_err(|_| "no picture".to_string())
+    })
+    .await;
+    match r {
+        Ok(Ok(jpg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "private, max-age=60"),
+            ],
+            jpg,
+        )
+            .into_response(),
+        Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Le fichier d'un clip (avec ses plages : il se lit dans une page, la rédaction le montre).
+async fn clip_file(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+    req: axum::extract::Request,
+) -> Response {
+    use tower::ServiceExt;
+    let Some(c) = s.clips.get(&id) else {
+        return (StatusCode::NOT_FOUND, "no such clip").into_response();
+    };
+    match tower_http::services::ServeFile::new(s.clips.path(&c))
+        .oneshot(req)
+        .await
+    {
+        Ok(r) => r.into_response(),
+        Err(e) => match e {},
+    }
+}
+
+/// Les serveurs de stockage où Air peut envoyer ses clips (Réglages › Air › Stockage du Core).
+async fn sends(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
+    let v = blocking(move || s.core.runtime().map(|r| r["sends"].clone()))
+        .await?
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(
+        json!({ "servers": if v.is_array() { v } else { json!([]) } }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct SendBody {
+    server: String,
+}
+
+/// Un clip (tous ses fichiers) confié au Core pour un serveur de stockage.
+async fn send_clip(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+    Json(b): Json<SendBody>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.clips")?;
+    let v = blocking(move || -> Result<Value, String> {
+        let c = s.clips.get(&id).ok_or("no such clip")?;
+        if c.recording {
+            return Err("this clip is being recorded".into());
+        }
+        let mut jobs = Vec::new();
+        for f in std::iter::once(&c.file).chain(&c.alts) {
+            let body = json!({ "server": b.server, "file": s.clips.dir.join(f).to_string_lossy(),
+                "dir": "", "name": f });
+            let r = s.core.send(
+                "POST",
+                &format!("/api/apps/{}/sends", s.app_id),
+                Some(&body),
+            )?;
+            if let Some(j) = r["id"].as_str() {
+                jobs.push(j.to_string());
+            } else {
+                return Err(r["error"]
+                    .as_str()
+                    .unwrap_or("the Core refused")
+                    .to_string());
+            }
+        }
+        tracing::info!("clip {} sent to {} by {}", c.file, b.server, me.name);
+        Ok(json!({ "jobs": jobs }))
+    })
+    .await?
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(v))
+}
+
+async fn send_status(
+    State(s): State<Arc<App>>,
+    UrlPath(job): UrlPath<String>,
+    _me: User,
+) -> ApiResult<Json<Value>> {
+    let v = blocking(move || {
+        s.core.send_get(&format!(
+            "/api/apps/{}/sends/{}",
+            s.app_id,
+            crate::core::segment(&job)
+        ))
+    })
+    .await?
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(v))
+}
+
+/// Les conducteurs que les players peuvent suivre.
+async fn rundowns(State(s): State<Arc<App>>, _me: User) -> Json<Value> {
+    Json(json!({ "rundowns": s.mos.list() }))
 }

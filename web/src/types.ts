@@ -5,7 +5,7 @@ export const MODES: Mode[] = ['next', 'loop', 'cue', 'stop', 'hold'];
 
 export interface Me {
   user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string };
-  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean };
+  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean; channels?: string[] };
   version: string;
   server: string;
   cockpit?: string | null;
@@ -23,6 +23,7 @@ export interface Item {
   durMs: number;
   recording: boolean;
   missing: boolean;
+  mos: boolean;
 }
 
 export interface Play {
@@ -51,6 +52,10 @@ export interface Channel {
   source: string;
   name: string;
   codecs: string[];
+  rundown: string;
+  gang: boolean;
+  split: number;
+  schedule: Sched[];
   playlist: Item[];
   play: Play | null;
   rec: Rec;
@@ -75,6 +80,20 @@ export interface Clip {
   markers: number[];
   format: string;
   codecs: string[];
+}
+
+export interface Sched {
+  id: number;
+  start: number;
+  end: number;
+  name: string;
+  daily: boolean;
+}
+
+export interface Rundown {
+  id: string;
+  slug: string;
+  room: string;
 }
 
 export interface Dest {

@@ -40,6 +40,34 @@ pub struct Item {
     pub out_ms: Option<u64>,
     /// Son nom dans la playlist (vide : celui du clip).
     pub label: String,
+    /// Venu d'un conducteur (MOS) : où il est.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mos: Option<MosRef>,
+}
+
+/// Un élément de conducteur.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MosRef {
+    pub ro: String,
+    pub story: String,
+    pub item: String,
+    pub obj: String,
+    pub slug: String,
+}
+
+/// Un enregistrement programmé.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sched {
+    pub id: u64,
+    /// Début et fin (ms depuis 1970).
+    pub start: u64,
+    pub end: u64,
+    /// Le nom des clips (vide : celui de la voie).
+    pub name: String,
+    /// Chaque jour à la même heure.
+    pub daily: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -55,6 +83,17 @@ pub struct Channel {
     pub name: String,
     /// Recorder : les codecs enregistrés (le premier est le clip lu ; vide : copie).
     pub codecs: Vec<String>,
+    /// Recorder : les enregistrements programmés.
+    pub schedule: Vec<Sched>,
+    /// Recorder : un nouveau clip toutes les `split` minutes (0 : jamais).
+    pub split: u32,
+    /// Player : le conducteur qui remplit la playlist (vide : la playlist à la main).
+    pub rundown: String,
+    /// Qui l'a choisi : les vidéos du MAM sont lues en son nom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rundown_by: Option<crate::user::User>,
+    /// Player : lancé avec les autres players du groupe.
+    pub gang: bool,
     pub playlist: Vec<Item>,
 }
 

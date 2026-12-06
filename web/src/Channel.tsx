@@ -1,13 +1,14 @@
 // Une voie : grosse lettre et statut, Player / Rec, la sortie (player) ou la source (recorder),
 // l'image, les commandes, la playlist ou les clips enregistrés.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, Headphones, Maximize2, Minimize2, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, Headphones, Link2, Maximize2, Minimize2, Plus, SkipBack, SkipForward, Square, Play, Pause } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { levels, onFrame } from './live';
-import { EditItem, MODE_LABEL, MamPicker } from './Dialogs';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Source } from './types';
+import { EditItem, MODE_LABEL, MamPicker, Schedule } from './Dialogs';
+import { Ticker } from './clock';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Rundown, type Sched, type Source } from './types';
 
 interface Props {
   ch: Channel;
@@ -17,7 +18,10 @@ interface Props {
   dests: Dest[];
   sources: Source[];
   clips: Clip[];
+  rundowns: Rundown[];
   wide: boolean;
+  selected: boolean;
+  onSelect: () => void;
   onWide: () => void;
   solo: boolean;
   onSolo: () => void;
@@ -78,6 +82,13 @@ function Screen({ id, children }: { id: string; children?: ReactNode }) {
   );
 }
 
+/** La vignette d'un clip. */
+function Thumb({ clip }: { clip: string }) {
+  const [bad, setBad] = useState(false);
+  useEffect(() => setBad(false), [clip]);
+  return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
+}
+
 function Picker({ label, value, disabled, onOpen }: { label: string; value: string; disabled?: boolean; onOpen: (e: React.MouseEvent) => void }) {
   return (
     <button type="button" className="air-pick" disabled={disabled} onClick={onOpen}>
@@ -88,13 +99,15 @@ function Picker({ label, value, disabled, onOpen }: { label: string; value: stri
   );
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide, onWide, solo, onSolo }: Props) {
-  const r = me.rights;
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundowns, wide, onWide, solo, onSolo, selected, onSelect }: Props) {
+  // Les droits de la personne, et ceux sur cette voie.
+  const mineCh = me.rights.channels?.includes(ch.id) ?? true;
+  const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
   const player = ch.kind === 'player';
   const play = ch.play;
   const rec = ch.rec;
   const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
-  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
+  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs' | 'rundown' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
   const savePlaylist = (items: Partial<Item>[]) =>
     run(api('PUT', `/api/channels/${ch.id}/playlist`, { items: items.map((i) => ({ id: i.id ?? 0, clip: i.clip, mode: i.mode ?? 'next', inMs: i.inMs ?? null, outMs: i.outMs ?? null, label: i.label ?? '' })) }));
@@ -140,6 +153,16 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
     if (ch.output) entries.push('sep', { label: t('No output'), onClick: () => void set({ output: '' }) });
     openContextMenu(e, entries);
   };
+  // Conducteur (player) : il remplit la playlist.
+  const ro = rundowns.find((x) => x.id === ch.rundown);
+  const roMenu = (e: React.MouseEvent) => {
+    const entries: MenuEntry[] = rundowns.map((x) => ({ label: x.slug || x.id, side: x.room || undefined, disabled: x.id === ch.rundown, onClick: () => void set({ rundown: x.id }) }));
+    if (!rundowns.length) entries.push({ note: t('No rundown') });
+    if (ch.rundown) entries.push('sep', { label: t('No rundown'), onClick: () => void set({ rundown: '' }) });
+    openContextMenu(e, entries);
+  };
+  const byRo = !!ch.rundown;
+
   // Source (recorder) : rangées par type.
   const src = sources.find((s) => s.key === ch.source);
   const srcMenu = (e: React.MouseEvent) => {
@@ -166,6 +189,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
   const outMs = play?.outMs ?? (cur ? length : 0);
   const pct = (ms: number) => (length > 0 ? Math.min(100, Math.max(0, (ms / length) * 100)) : 0);
   const loaded = !!play?.item;
+  const running = play?.state === 'playing' && !play.starved;
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!loaded || !r.play || length <= 0) return;
     const b = e.currentTarget.getBoundingClientRect();
@@ -228,8 +252,8 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
       { label: t('Edit…'), onClick: () => setEdit(items[i]) },
-      { label: t('Replace…'), onClick: () => setTimeout(() => clipMenu(at, i)) },
-      { label: t('Delete'), danger: true, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
+      { label: t('Replace…'), disabled: byRo, onClick: () => setTimeout(() => clipMenu(at, i)) },
+      { label: t('Delete'), danger: true, disabled: byRo, onClick: () => void savePlaylist(items.filter((_, k) => k !== i)) },
     ]);
   };
 
@@ -238,11 +262,41 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
   const [name, setName] = useState(ch.name);
   useEffect(() => setName(ch.name), [ch.name]);
   const recClip = rec.active ? clips.find((c) => c.id === rec.clip) : undefined;
+  const [plan, setPlan] = useState(false);
+  // Envoyer un clip vers un serveur de stockage du Core, et dire quand c'est fini.
+  const send = async (at: { clientX: number; clientY: number }, c: Clip) => {
+    let servers: { id: string; name: string }[] = [];
+    try {
+      servers = (await api<{ servers: { id: string; name: string }[] }>('GET', '/api/sends')).servers;
+    } catch (e) {
+      return toast(friendly(e), 'error');
+    }
+    const go = async (sv: { id: string; name: string }) => {
+      try {
+        const { jobs } = await api<{ jobs: string[] }>('POST', `/api/clips/${c.id}/send`, { server: sv.id });
+        toast(t('Sending {name}…', { name: c.name }));
+        for (let k = 0; k < 7200; k++) {
+          await new Promise((res) => setTimeout(res, 2000));
+          const st = await Promise.all(jobs.map((j) => api<{ state: string; error: string | null }>('GET', `/api/sends/${encodeURIComponent(j)}`)));
+          const bad = st.find((x) => x.state === 'error');
+          if (bad) throw new Error(bad.error || t('The send failed'));
+          if (st.every((x) => x.state === 'done')) return toast(t('{name} sent to {server}', { name: c.name, server: sv.name }));
+        }
+      } catch (e) {
+        toast(friendly(e), 'error');
+      }
+    };
+    const entries: MenuEntry[] = servers.map((sv) => ({ label: sv.name || sv.id, onClick: () => void go(sv) }));
+    if (!entries.length) entries.push({ note: t('No storage server') });
+    openContextMenu(at, entries);
+  };
   const recMenu = (e: React.MouseEvent, c: Clip) => {
     e.preventDefault();
     if (!r.clips) return;
+    const at = { clientX: e.clientX, clientY: e.clientY };
     openContextMenu(e, [
       { note: c.name },
+      { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void send(at, c)) },
       {
         label: t('Rename'),
         onClick: async () => {
@@ -281,7 +335,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
   const error = player ? play?.error : rec.error;
 
   return (
-    <section className={`air-ch${wide ? ' big' : ''}`}>
+    <section className={`air-ch${wide ? ' big' : ''}${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}`} onMouseDown={onSelect}>
       <div className="air-side">
         <div className="air-head">
           <span className="air-letter">{ch.id}</span>
@@ -299,7 +353,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
           </span>
         </div>
         {player ? (
-          <Picker label={t('Output')} value={dest ? (dest.room ? `${dest.room} · ${dest.name}` : dest.name) : ch.output ? ch.output : '—'} disabled={!r.setup} onOpen={outMenu} />
+          <>
+            <Picker label={t('Output')} value={dest ? (dest.room ? `${dest.room} · ${dest.name}` : dest.name) : ch.output ? ch.output : '—'} disabled={!r.setup} onOpen={outMenu} />
+            <Picker label={t('Rundown')} value={ro ? ro.slug || ro.id : ch.rundown || '—'} disabled={!r.play} onOpen={roMenu} />
+          </>
         ) : (
           <>
             <Picker label={t('Source')} value={src?.label ?? (ch.source || '—')} disabled={!r.setup || rec.active} onOpen={srcMenu} />
@@ -325,8 +382,8 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
       {player ? (
         <div className="air-ctrl">
           <div className="air-tc">
-            <span className="mono-small">{tc(Math.max(0, pos - inMs), fps)}</span>
-            <span className="big">-{tc(Math.max(0, outMs - pos), fps)}</span>
+            <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} fmt={(v) => tc(v, fps)} />
+            <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} dir={-1} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
           </div>
           <div className="air-bar" onClick={seek} title={loaded ? t('Click to go there') : undefined}>
             {loaded && (
@@ -355,6 +412,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
             </button>
             <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!r.play || !items.length} onClick={() => void cmd('next')}>
               <SkipForward size={14} />
+            </button>
+            <button type="button" className={`air-btn sq${ch.gang ? ' on' : ''}`} aria-label="Gang" title="Gang" disabled={!r.play} onClick={() => void set({ gang: !ch.gang })}>
+              <Link2 size={14} />
             </button>
           </div>
           <div className="air-io">
@@ -390,7 +450,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
         <div className="air-ctrl">
           <div className="air-tc">
             <span className="small">{recClip?.format || format}</span>
-            <span className={`big${rec.active ? ' rec' : ''}`}>{tc(rec.active ? rec.elapsedMs : 0, fps)}</span>
+            <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />
           </div>
           <input
             className="air-name"
@@ -413,6 +473,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
             <button type="button" className="air-btn" disabled={!r.record || !rec.active} onClick={() => void cmd('mark')}>
               {t('Mark')}
             </button>
+            <button type="button" className={`air-btn sq${ch.schedule?.length || ch.split ? ' on' : ''}`} aria-label={t('Schedule')} title={t('Schedule')} disabled={!r.record} onClick={() => setPlan(true)}>
+              <CalendarClock size={14} />
+            </button>
           </div>
         </div>
       )}
@@ -424,7 +487,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
               <div
                 key={it.id}
                 className={`air-row${i === curIdx ? ' cur' : ''}${it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
-                draggable={r.play}
+                draggable={r.play && !byRo}
                 onClick={() => r.play && void cmd('load', { index: i })}
                 onDoubleClick={async () => {
                   if (!r.play) return;
@@ -454,6 +517,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
                 }}
               >
                 <span className="n">{i + 1}</span>
+                <Thumb clip={it.missing ? '' : it.clip} />
                 <span className="nm">
                   {it.recording && <i className="air-recdot" />}
                   {it.name || t('Missing clip')}
@@ -473,7 +537,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
                 </button>
               </div>
             ))}
-            {r.play && (
+            {r.play && !byRo && (
               <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={addMenu}>
                 <Plus size={15} />
               </button>
@@ -496,8 +560,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
             return (
               <div key={c.id} className={`air-row${now ? ' cur' : ''}`} onContextMenu={(e) => recMenu(e, c)} title={c.source}>
                 <span className="n">{i + 1}</span>
+                <Thumb clip={c.id} />
                 <span className="nm">{c.name}</span>
-                <span className="d">{dur(now ? rec.elapsedMs : c.durMs)}</span>
+                {now ? <Ticker className="d" ms={rec.elapsedMs} run fmt={dur} /> : <span className="d">{dur(c.durMs)}</span>}
                 <span className={`air-tag${now ? ' live' : ''}`}>{now ? t('RECORDING') : t('READY')}</span>
               </div>
             );
@@ -505,6 +570,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, wide,
         )}
       </div>
       {edit && <EditItem item={edit} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
+      {plan && <Schedule list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
       {mam && <MamPicker onClose={() => setMam(false)} onPick={(c) => put(c.id)} />}
     </section>
   );

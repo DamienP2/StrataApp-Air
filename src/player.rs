@@ -19,6 +19,8 @@ use crate::{
 
 pub enum Cmd {
     Play,
+    /// Lire à cet instant (un groupe de players part ensemble).
+    PlayAt(Instant),
     Pause,
     Stop,
     Next,
@@ -274,6 +276,7 @@ struct Engine {
     error: Option<String>,
     starved: bool,
     active: bool,
+    play_at: Option<Instant>,
 }
 
 impl Engine {
@@ -308,6 +311,7 @@ impl Engine {
             error: None,
             starved: false,
             active: false,
+            play_at: None,
         }
     }
 
@@ -445,6 +449,7 @@ impl Engine {
         let playing = self.state == "playing";
         match c {
             Cmd::Reload => self.reload(),
+            Cmd::PlayAt(at) => self.play_at = Some(at),
             Cmd::Play => match self.state {
                 "playing" => {}
                 "held" => {
@@ -601,6 +606,10 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        if self.play_at.is_some_and(|t| Instant::now() >= t) {
+            self.play_at = None;
+            self.handle(Cmd::Play);
+        }
         self.open_out();
         let mut audio = false;
         let k = self.frame_n;

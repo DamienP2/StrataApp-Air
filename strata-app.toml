@@ -1,6 +1,6 @@
 id = "air"
 name = "Strata Air"
-version = "0.2.0"
+version = "0.3.0"
 icon = "recplay"
 port = 8105
 access = "/strata/access"
@@ -18,6 +18,13 @@ name = "Sorties"
 [mos]
 kind = "playout"
 channels = "/strata/mos/channels"
+objects = "/strata/mos/objects"
+
+[sends]
+name = "Envois de clips"
+
+[relay]
+public = ["/control/"]
 
 [[storage]]
 id = "clips"
@@ -53,3 +60,39 @@ name = "Gérer les clips"
 
 [scopes]
 app_sources = true
+
+[[rights]]
+id = "air.ch.a"
+group = "Air"
+name = "Voie A"
+default = true
+
+[[rights]]
+id = "air.ch.b"
+group = "Air"
+name = "Voie B"
+default = true
+
+[[rights]]
+id = "air.ch.c"
+group = "Air"
+name = "Voie C"
+default = true
+
+[[rights]]
+id = "air.ch.d"
+group = "Air"
+name = "Voie D"
+default = true
+
+[[rights]]
+id = "air.ch.e"
+group = "Air"
+name = "Voie E"
+default = true
+
+[[rights]]
+id = "air.ch.f"
+group = "Air"
+name = "Voie F"
+default = true

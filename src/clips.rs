@@ -29,6 +29,8 @@ pub struct Clip {
     /// Les marques posées pendant l'enregistrement (ms depuis le début).
     pub markers: Vec<u64>,
     pub size: u64,
+    /// L'objet MOS d'où il vient (importé pour un conducteur).
+    pub mos: String,
     /// « 1080i50 · h264 ».
     pub format: String,
     pub audio: bool,

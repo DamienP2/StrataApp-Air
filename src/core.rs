@@ -66,7 +66,7 @@ const APP_HEADER: &str = "X-Strata-App";
 /// L'identifiant de l'appli (`STRATA_APP_ID`, donné par le Core).
 fn app_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| std::env::var("STRATA_APP_ID").unwrap_or_default())
+    ID.get_or_init(|| std::env::var("STRATA_APP_ID").unwrap_or_else(|_| "air".into()))
 }
 
 #[derive(Default)]
@@ -115,6 +115,24 @@ impl Core {
 
     pub fn send_get(&self, path: &str) -> Result<Value, String> {
         self.get(path)
+    }
+
+    /// Une attente longue (`secs` au plus).
+    pub fn long_get(&self, path: &str, secs: u64) -> Result<Value, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(secs)))
+            .build()
+            .into();
+        let mut res = agent
+            .get(&format!("{}{path}", self.base))
+            .header(APP_HEADER, app_id())
+            .call()
+            .map_err(|e| format!("Core {path}: {e}"))?;
+        res.body_mut()
+            .with_config()
+            .limit(64 << 20)
+            .read_json::<Value>()
+            .map_err(|e| format!("Core {path}: {e}"))
     }
 
     /// Une réponse brute (une image).

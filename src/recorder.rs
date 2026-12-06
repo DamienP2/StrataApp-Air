@@ -3,7 +3,7 @@
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -31,10 +31,14 @@ pub struct RecStatus {
     pub error: Option<String>,
 }
 
+const DAY: u64 = 86_400_000;
+
 #[derive(Default)]
 pub struct Recorders {
     map: Mutex<HashMap<String, Recording>>,
     errors: Mutex<HashMap<String, String>>,
+    /// Les voies qui enregistrent pour une programmation (son id).
+    planned: Mutex<HashMap<String, u64>>,
 }
 
 /// Les codecs d'enregistrement : id, extension du fichier.
@@ -221,16 +225,53 @@ impl Recorders {
         }
     }
 
-    pub fn start(&self, app: &App, ch: &str) -> Result<Clip, String> {
+    /// Enregistre la source de la voie (`name` : le nom du clip, sinon celui de la voie).
+    pub fn start(&self, app: &App, ch: &str, name: Option<&str>) -> Result<Clip, String> {
+        if self.active(ch) {
+            return Err("already recording".into());
+        }
+        let (rec, clip) = self.spawn(app, ch, name)?;
+        self.errors.lock().unwrap().remove(ch);
+        self.map.lock().unwrap().insert(ch.to_string(), rec);
+        Ok(clip)
+    }
+
+    /// Un nouveau clip qui prend la suite du courant sans trou (le découpage) : le nouveau ffmpeg
+    /// part, puis l'ancien s'arrête.
+    fn split(&self, app: &Arc<App>, ch: &str) {
+        let name = self
+            .map
+            .lock()
+            .unwrap()
+            .get(ch)
+            .and_then(|r| app.clips.get(&r.clip))
+            .map(|c| c.name.clone());
+        let base = name
+            .as_deref()
+            .map(|n| n.rsplit_once(" · ").map_or(n, |x| x.0).to_string());
+        let next = base.map(|b| format!("{b} · {}", stamp()));
+        match self.spawn(app, ch, next.as_deref()) {
+            Ok((rec, _)) => {
+                let old = self.map.lock().unwrap().insert(ch.to_string(), rec);
+                if let Some(mut old) = old {
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        old.proc.stop(Duration::from_secs(3));
+                        finish(&app, &old.clip);
+                    });
+                }
+            }
+            Err(e) => tracing::warn!("recorder {ch}: cannot split: {e}"),
+        }
+    }
+
+    fn spawn(&self, app: &App, ch: &str, name: Option<&str>) -> Result<(Recording, Clip), String> {
         let cfg = app.channel(ch).ok_or("no such channel")?;
         if cfg.kind != Kind::Recorder {
             return Err("this channel is a player".into());
         }
         if cfg.source.is_empty() {
             return Err("choose a source first".into());
-        }
-        if self.active(ch) {
-            return Err("already recording".into());
         }
         if let Some(why) = app.core.guard() {
             return Err(why);
@@ -247,7 +288,11 @@ impl Recorders {
             .clone()
             .ok_or("this source cannot be recorded (no relay)")?;
         let relay = crate::live::with_timeout(&relay);
-        let name = match cfg.name.trim() {
+        let name = match name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(cfg.name.trim())
+        {
             "" => format!("{ch}_{}", stamp()),
             n => n.to_string(),
         };
@@ -305,9 +350,8 @@ impl Recorders {
             ..Clip::default()
         };
         app.clips.add(clip.clone());
-        self.errors.lock().unwrap().remove(ch);
-        self.map.lock().unwrap().insert(
-            ch.to_string(),
+        tracing::info!("recorder {ch}: {} recording {}", src.label, clip.file);
+        Ok((
             Recording {
                 proc,
                 clip: clip.id.clone(),
@@ -315,9 +359,8 @@ impl Recorders {
                 started: Instant::now(),
                 kept: Instant::now(),
             },
-        );
-        tracing::info!("recorder {ch}: {} recording {}", src.label, clip.file);
-        Ok(clip)
+            clip,
+        ))
     }
 
     /// Arrête l'enregistrement (ffmpeg ferme le fichier) ; bloquant, jusqu'à 3 s.
@@ -337,6 +380,64 @@ impl Recorders {
         };
         app.clips.update(&clip, true, |c| c.markers.push(at));
         Ok(at)
+    }
+
+    /// Les enregistrements programmés et le découpage, chaque seconde.
+    pub fn plan(&self, app: &Arc<App>) {
+        let now = now_ms();
+        for c in app.channels() {
+            if c.kind != Kind::Recorder {
+                continue;
+            }
+            let by = self.planned.lock().unwrap().get(&c.id).copied();
+            let cur = c.schedule.iter().find(|x| x.start <= now && now < x.end);
+            match (by, cur) {
+                // L'heure de fin (ou la programmation retirée) : arrêté.
+                (Some(id), cur) if cur.is_none_or(|x| x.id != id) => {
+                    self.planned.lock().unwrap().remove(&c.id);
+                    self.stop(app, &c.id);
+                }
+                (None, Some(x)) if !self.active(&c.id) => {
+                    let name = (!x.name.is_empty()).then_some(x.name.as_str());
+                    match self.start(app, &c.id, name) {
+                        Ok(_) => {
+                            self.planned.lock().unwrap().insert(c.id.clone(), x.id);
+                        }
+                        Err(e) => {
+                            tracing::warn!("recorder {}: scheduled recording: {e}", c.id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            // Les programmations passées : retirées, ou le lendemain pour une quotidienne.
+            if c.schedule.iter().any(|x| x.end <= now) {
+                let _ = app.update_channel(&c.id, |ch| {
+                    ch.schedule.retain_mut(|x| {
+                        if x.end > now {
+                            return true;
+                        }
+                        if !x.daily {
+                            return false;
+                        }
+                        while x.end <= now {
+                            x.start += DAY;
+                            x.end += DAY;
+                        }
+                        true
+                    });
+                    Ok(())
+                });
+            }
+            if c.split > 0 {
+                let long = self.map.lock().unwrap().get(&c.id).is_some_and(|r| {
+                    r.started.elapsed() >= Duration::from_secs(c.split as u64 * 60)
+                });
+                if long {
+                    self.split(app, &c.id);
+                }
+            }
+        }
     }
 
     /// Chaque seconde : la durée et la taille des clips qui s'enregistrent, les ffmpeg qui

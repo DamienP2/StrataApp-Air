@@ -143,3 +143,20 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-mam-row .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-13, 13px); }
 .air-mam-row .nm small { color: var(--text-3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .air-mam-row .d { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+
+/* La voie choisie (clavier), une voie sans droit. */
+.air-ch.sel { border-color: var(--text-3); }
+.air-ch.locked { opacity: .6; }
+/* Fin d'élément proche. */
+.air-tc .big.end { color: var(--t-red); }
+.air-btn.sq { flex: none; width: 32px; }
+.air-btn.sq.on { background: var(--accent); color: var(--on-accent); }
+/* Vignettes. */
+.air-th { width: 32px; height: 18px; flex: none; border-radius: 3px; overflow: hidden; background: #05060a; }
+.air-th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Programmation. */
+.air-sched { min-width: min(720px, 86vw); }
+.air-sched-row { display: grid; grid-template-columns: 1fr 1fr 1.2fr auto auto; gap: 8px; align-items: center; }
+.air-form .air-check { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
+.air-form .air-check input { width: auto; }
+.air-split { max-width: 220px; }

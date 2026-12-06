@@ -1,7 +1,7 @@
 [package]
 name = "strata-air"
 description = "Strata Air : les players et les recorders de production des serveurs Strata."
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "UNLICENSED"
 rust-version = "1.88"
@@ -21,6 +21,9 @@ mime_guess = "2"
 ureq = { version = "3", default-features = false, features = ["json"] }
 libc = "0.2"
 jpeg-encoder = "0.6"
+# Les fichiers des clips servis avec leurs plages (lecture dans une page).
+tower-http = { version = "0.6", features = ["fs"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 # Les objets MOS du Core (le MAM).
 roxmltree = "0.20"
 

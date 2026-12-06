@@ -2,10 +2,10 @@
 //! n'a ni page de connexion ni comptes. Sans ces en-têtes (Air lancé à part, en développement
 //! avec `STRATA_AIR_DEV=1`), un administrateur local.
 use axum::{extract::FromRequestParts, http::request::Parts, http::StatusCode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct User {
     pub id: String,
     /// Le nom d'utilisateur.

@@ -18,6 +18,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
         .route("/strata/mos/channels", get(mos_channels))
+        .route("/strata/mos/objects", get(mos_objects))
 }
 
 async fn changed(State(s): State<Arc<App>>) -> StatusCode {
@@ -37,6 +38,31 @@ async fn mos_channels(State(s): State<Arc<App>>) -> Json<Value> {
         })
         .collect();
     Json(json!({ "channels": l }))
+}
+
+/// Les clips d'Air, que la rédaction peut mettre dans ses conducteurs (`air:<clip>`).
+async fn mos_objects(State(s): State<Arc<App>>) -> Json<Value> {
+    let l: Vec<Value> = s
+        .clips
+        .list()
+        .iter()
+        .filter(|c| c.mos.is_empty())
+        .map(|c| {
+            json!({
+                "objID": format!("air:{}", c.id),
+                "objSlug": c.name,
+                "objGroup": if c.channel.is_empty() { "Air".to_string() } else { format!("Air {}", c.channel) },
+                "objType": "VIDEO",
+                "objTB": 1000,
+                "objDur": c.dur_ms,
+                "description": c.source,
+                "proxy": format!("/api/clips/{}/file", c.id),
+                "thumb": format!("/api/clips/{}/thumb.jpg", c.id),
+                "ready": !c.recording,
+            })
+        })
+        .collect();
+    Json(json!({ "objects": l }))
 }
 
 /// Le nom d'un type de destination.
@@ -67,7 +93,7 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
             let id = d["id"].as_str()?;
             Some(
                 json!({ "value": id, "label": d["name"].as_str().unwrap_or(id),
-                "group": kind_label(d["kind"].as_str().unwrap_or("")) }),
+                "group": kind_label(d["kind"].as_str().unwrap_or("")), "kind": "output" }),
             )
         })
         .collect();
@@ -82,6 +108,19 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
                 "fields": [
                     { "key": "format", "type": "select", "label": w("Format", "Format"), "value": c.format, "options": formats },
                     { "key": "audioChannels", "type": "select", "label": w("Audio channels", "Canaux de son"), "value": c.audio_channels.to_string(), "options": channels },
+                ],
+            }],
+        },
+        {
+            "id": "control",
+            "name": w("Control", "Contrôle"),
+            "icon": "key-round",
+            "cards": [{
+                "title": w("External control", "Contrôle externe"),
+                "icon": "key-round",
+                "fields": [
+                    { "key": "apiKey", "type": "text", "label": w("Key", "Clé"), "value": c.api_key,
+                      "hint": w("Empty: a new key", "Vide : une nouvelle clé") },
                 ],
             }],
         },
@@ -151,6 +190,7 @@ async fn put_settings(
                     .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
                     .unwrap_or(8) as u32
             }
+            "apiKey" => c.api_key = v.as_str().unwrap_or("").to_string(),
             "rooms" => {
                 c.rooms = serde_json::from_value::<Vec<Room>>(v.clone()).map_err(|e| {
                     (

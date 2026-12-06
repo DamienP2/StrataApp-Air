@@ -1,13 +1,15 @@
 // La coquille d'Air : barre du haut (disque restant, colonnes / rangées, heure du serveur) et les
 // six voies, en colonnes ou en rangées au choix de chacun.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
-import { TopBar, UserMenu, setLang, setTheme, t, useLang, type ThemePref } from '@strata/ui';
+import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
+import { api } from './api';
+import { friendly } from './errors';
 import { usePoll } from './poll';
 import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
 import { setBig, setSolo } from './live';
-import type { AirState, Clip, Dest, Me, Source } from './types';
+import type { AirState, Clip, Dest, Me, Rundown, Source } from './types';
 
 type Layout = 'cols' | 'rows';
 
@@ -43,6 +45,8 @@ function Main({ me }: { me: Me }) {
   const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
+  const rundowns = usePoll<{ rundowns: Rundown[] }>('/api/rundowns', 5000)?.rundowns ?? [];
+  const [sel, setSel] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(savedLayout);
   const [theme, setThemeState] = useState(themeNow());
   const [wide, setWide] = useState<string | null>(null);
@@ -54,11 +58,61 @@ function Main({ me }: { me: Me }) {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [wide]);
-  const toggleSolo = (id: string) => {
-    const next = solo === id ? null : id;
+  const toggleSolo = (id: string, cur = solo) => {
+    const next = cur === id ? null : id;
     setSolo(next);
     setSoloId(next);
   };
+  // Le clavier : il commande la voie choisie (1 à 6, ou un clic).
+  const live = useRef({ st, sel, wide, solo });
+  live.current = { st, sel, wide, solo };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const tg = e.target as HTMLElement | null;
+      if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
+      const { st: s, sel: id, wide: w, solo: so } = live.current;
+      const chans = s?.channels ?? [];
+      if (/^[1-6]$/.test(e.key)) {
+        e.preventDefault();
+        return setSel(chans[Number(e.key) - 1]?.id ?? null);
+      }
+      const c = chans.find((x) => x.id === id);
+      if (!c) return;
+      const go = (cmd: string, extra?: object) => api('POST', `/api/channels/${c.id}/cmd`, { cmd, ...extra }).catch((er) => toast(friendly(er), 'error'));
+      const p = c.play;
+      const frame = 1000 / (s?.fps || 25);
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const player = c.kind === 'player';
+      const act: Record<string, () => unknown> = player
+        ? {
+            ' ': () => go(p?.state === 'playing' ? 'pause' : 'play'),
+            ArrowRight: () => go('next'),
+            ArrowDown: () => go('next'),
+            ArrowLeft: () => go('prev'),
+            ArrowUp: () => go('prev'),
+            j: () => go('seek', { ms: Math.max(0, (p?.posMs ?? 0) - 1000) }),
+            k: () => go('pause'),
+            l: () => go('play'),
+            ',': () => go('pause').then(() => go('seek', { ms: Math.max(0, Math.round((p?.posMs ?? 0) - frame)) })),
+            '.': () => go('pause').then(() => go('seek', { ms: Math.round((p?.posMs ?? 0) + frame) })),
+            i: () => go('in'),
+            o: () => go('out'),
+          }
+        : {
+            r: () => go(e.shiftKey ? 'recStop' : 'rec'),
+            m: () => go('mark'),
+          };
+      act.s = () => toggleSolo(c.id, so);
+      act.w = () => setWide(w === c.id ? null : c.id);
+      const f = act[k];
+      if (!f) return;
+      e.preventDefault();
+      void f();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
   useEffect(() => {
     setLang((me.user.lang || 'fr') as 'fr' | 'en');
     if (me.user.theme) {
@@ -117,6 +171,9 @@ function Main({ me }: { me: Me }) {
               dests={dests}
               sources={sources}
               clips={clips}
+              rundowns={rundowns}
+              selected={sel === c.id}
+              onSelect={() => setSel(c.id)}
               wide={wide === c.id}
               onWide={() => setWide(wide === c.id ? null : c.id)}
               solo={solo === c.id}

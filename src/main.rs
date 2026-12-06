@@ -5,11 +5,13 @@
 //! connecté.
 mod api;
 mod clips;
+mod control;
 mod core;
 mod dests;
 mod live;
 mod mam;
 mod media;
+mod mos;
 mod player;
 mod recorder;
 mod state;
@@ -61,6 +63,8 @@ pub struct Settings {
     pub audio_channels: u32,
     /// Les sorties par régie.
     pub rooms: Vec<Room>,
+    /// La clé du contrôle externe (`/control/`).
+    pub api_key: String,
 }
 
 impl Default for Settings {
@@ -69,6 +73,7 @@ impl Default for Settings {
             format: "1080i50".into(),
             audio_channels: 8,
             rooms: Vec::new(),
+            api_key: String::new(),
         }
     }
 }
@@ -83,7 +88,12 @@ impl Settings {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let key = s.api_key.clone();
         s.clamp();
+        if s.api_key != key {
+            // Une clé de contrôle neuve : gardée.
+            let _ = s.save(dir);
+        }
         s
     }
 
@@ -97,6 +107,10 @@ impl Settings {
         self.rooms.retain(|r| !r.name.trim().is_empty());
         for r in &mut self.rooms {
             r.name = r.name.trim().to_string();
+        }
+        self.api_key = self.api_key.trim().to_string();
+        if self.api_key.len() < 16 {
+            self.api_key = control::new_key();
         }
     }
 
@@ -127,6 +141,7 @@ pub struct App {
     pub dests: dests::Dests,
     pub live: live::Live,
     pub mam: mam::Mam,
+    pub mos: mos::Mos,
     mxl: Mutex<Option<Arc<Mxl>>>,
     /// Le domaine MXL déjà essayé sans succès.
     failed: Mutex<Option<String>>,
@@ -227,6 +242,11 @@ impl App {
         self.players.get_or_init(HashMap::new)
     }
 
+    /// Peut-il piloter cette voie (`air.ch.a` … `air.ch.f`).
+    pub fn can_channel(&self, u: &User, ch: &str) -> bool {
+        self.can(u, &format!("air.ch.{}", ch.to_ascii_lowercase()))
+    }
+
     /// Ce que l'utilisateur peut faire : un administrateur tout, sinon les droits donnés par le
     /// Core.
     pub fn can(&self, u: &User, right: &str) -> bool {
@@ -282,6 +302,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "record": can("air.record"),
         "setup": can("air.setup"),
         "clips": can("air.clips"),
+        "channels": state::IDS.iter().filter(|c| s.can_channel(&me, c)).collect::<Vec<_>>(),
     });
     let s2 = s.clone();
     let tz = blocking(move || {
@@ -355,6 +376,7 @@ async fn main() {
         dests: dests::Dests::default(),
         live: live::Live::default(),
         mam: mam::Mam::default(),
+        mos: mos::Mos::default(),
         mxl: Mutex::new(None),
         failed: Mutex::new(None),
     });
@@ -372,6 +394,10 @@ async fn main() {
         let a = app.clone();
         std::thread::spawn(move || dests::Dests::run(a));
         let a = app.clone();
+        std::thread::spawn(move || mos::Mos::run(a));
+        let a = app.clone();
+        std::thread::spawn(move || mos::Mos::watch_air(a));
+        let a = app.clone();
         std::thread::spawn(move || live::run_players(a));
         let a = app.clone();
         std::thread::spawn(move || live::run_monitors(a));
@@ -379,6 +405,7 @@ async fn main() {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             a.recs.watch(&a);
+            a.recs.plan(&a);
         });
     }
     let router = Router::new()
@@ -386,6 +413,7 @@ async fn main() {
         .route("/api/me", get(me))
         .merge(strata::routes())
         .merge(api::routes())
+        .merge(control::routes())
         .fallback(web)
         .with_state(app.clone());
     let listener = match tokio::net::TcpListener::bind(&bind).await {

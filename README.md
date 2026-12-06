@@ -17,7 +17,52 @@ Les players et les recorders de production d'un serveur Strata : six voies, A à
 - **Playlist** : clic droit sur un élément pour le modifier (nom, IN, OUT, fin), le remplacer ou le
   supprimer ; « + » ajoute un clip d'Air, une vidéo du **MAM** (les vidéos que les plugins donnent
   au MOS du Core, LiveCut…), ou un fichier importé.
+- **Conducteur** : un player suit un conducteur de la rédaction (MOS) ; sa playlist est faite des
+  éléments vidéo envoyés à sa voie (si la régie du conducteur donne cette voie). Les vidéos d'un
+  autre plugin sont importées du MAM au nom de celui qui a choisi le conducteur. Air dit à la
+  rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
+- **Gang** : les players en gang partent ensemble, à la même image (lecture, pause, stop, suivant,
+  précédent).
+- **Programmation** d'un recorder : des enregistrements à heure fixe (une fois ou chaque jour) et un
+  nouveau clip toutes les N minutes (sans perte : le suivant démarre avant l'arrêt du précédent).
+- **Envoyer vers…** (clic droit sur un clip enregistré) : tous ses fichiers vers un serveur de
+  stockage du Core. Les clips d'Air sont aussi des objets MOS (`air:<clip>`) : la rédaction les
+  met dans ses conducteurs, le MAM les montre.
+- Vignettes des clips ; compteurs à l'image près (temps écoulé, restant, enregistrement), le
+  restant en rouge dans les 10 dernières secondes.
+- **Droits par voie** : *Voie A* … *Voie F* (qui pilote quelle voie), en plus des droits généraux.
 - La place qui reste sur le disque des clips, en temps d'enregistrement, en haut.
+
+## Clavier
+
+`1`…`6` (ou un clic) choisit la voie. Player : `Espace` lecture / pause, `←` `↑` précédent,
+`→` `↓` suivant, `J` −1 s, `K` pause, `L` lecture, `,` `.` une image, `I` `O` points d'entrée et de
+sortie. Recorder : `R` enregistrer, `Maj+R` arrêter, `M` marque. Toutes : `S` écoute seule,
+`W` vue large, `Échap` retour.
+
+## Contrôle externe (Companion, Stream Deck, automates)
+
+Une API HTTP simple sous `/control/` (servie par le Core sans session), gardée par la clé de
+*Réglages › Air › Contrôle* (vide : une nouvelle clé). La clé passe en
+`Authorization: Bearer <clé>` ou en `?key=<clé>`.
+
+```
+GET       https://air.<serveur>/control/state                  l'état des six voies (JSON)
+GET|POST  https://air.<serveur>/control/<voie>/<commande>
+```
+
+Sans DNS : `http://<adresse du serveur>:18105/control/…`.
+
+Commandes : `play`, `pause`, `stop`, `next`, `prev`, `load?index=2` (ou `cue`, à partir de 0),
+`seek?ms=12000`, `in`, `out`, `clearIn`, `clearOut` ; recorder : `rec`, `recStop`, `mark`.
+Une voie en gang entraîne les autres pour `play`, `pause`, `stop`, `next`, `prev`.
+
+Exemple (Companion, action « HTTP GET ») :
+`http://10.0.0.5:18105/control/A/play?key=0123…`
+
+`state` répond, pour chaque voie : `id`, `kind`, `state` (`idle`, `cued`, `playing`, `paused`,
+`held`, `stopped`), `item` (index), `clip` (nom), `posMs`, `leftMs`, `items`, `rec`
+(`active`, `elapsedMs`…), `gang`.
 
 Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
@@ -25,8 +70,11 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - *Réglages › Air* : le format des players (1080i50 par défaut) et leurs canaux de son.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
-  (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips).
-- *Réglages › Air › Stockage* : le disque des clips et sa limite.
+  (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,
+  et chaque voie).
+- *Réglages › Air › Contrôle* : la clé du contrôle externe.
+- *Réglages › Air › Stockage* : le disque des clips et sa limite ; les serveurs où envoyer les
+  clips.
 - *Production › Régies* : les sorties d'Air de chaque régie (le choix de la sortie d'un player les
   range ainsi).
 
@@ -44,7 +92,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - Identifiant `air`, port 8105, release `air-<version>-linux-x86_64.tar.gz`.
 - ffmpeg et ffprobe du système (ou `STRATA_FFMPEG`, `STRATA_FFPROBE`).
-- Voies MOS (`/strata/mos/channels`, type `playout`) : A à F.
+- Voies MOS (`/strata/mos/channels`, type `playout`) : A à F ; objets MOS
+  (`/strata/mos/objects`) : les clips d'Air.
 
 ## Développer
 
