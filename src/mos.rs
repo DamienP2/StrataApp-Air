@@ -1,6 +1,6 @@
 //! Les conducteurs (MOS) : un conducteur envoie ses éléments vidéo à la voie choisie dans la
 //! rédaction (`channel` = « A »…, parmi celles que sa régie lui donne) ; ils prennent la tête de
-//! la playlist du player, ses clips à la main restent après. Les conducteurs viennent du Core
+//! la playlist du player, par ordre alphabétique, ses clips à la main restent après. Les conducteurs viennent du Core
 //! (`/api/mos/running-orders`, en attente longue) ; un objet d'Air (`air:<clip>`) est lu tel quel,
 //! un objet d'un autre plugin est importé du MAM au nom d'Air. Air dit l'état de chaque élément à la rédaction :
 //! `READY` / `NOT READY` (clip là ou non), `PLAY` / `STOP` (à l'antenne ou non).
@@ -58,6 +58,15 @@ fn end_of(it: &Value) -> Option<Mode> {
         "hold" => Some(Mode::Hold),
         _ => None,
     }
+}
+
+/// L'élément qu'un player lit (ou tient en pause) : il ne quitte pas la playlist.
+fn on_air(app: &App, ch: &str) -> Option<u64> {
+    app.players()
+        .get(ch)
+        .map(|p| p.status())
+        .filter(|s| matches!(s.state, "playing" | "paused" | "held"))
+        .and_then(|s| s.item)
 }
 
 /// Un élément d'un conducteur pour une voie.
@@ -163,6 +172,17 @@ impl Mos {
                     mos: Some(r),
                 });
             }
+            // Retiré du conducteur : il quitte la playlist, sauf s'il est à l'antenne (il part
+            // quand il a fini) ; remplacé, il garde sa place (même id).
+            if let Some(live) = on_air(app, &c.id) {
+                if !list.iter().any(|i| i.id == live) {
+                    if let Some(i) = c.playlist.iter().find(|i| i.id == live && i.mos.is_some()) {
+                        list.push(i.clone());
+                    }
+                }
+            }
+            // Par ordre alphabétique.
+            list.sort_by_cached_key(|i| i.label.to_lowercase());
             // Les clips mis à la main restent, après ceux des conducteurs.
             list.extend(c.playlist.iter().filter(|i| i.mos.is_none()).cloned());
             if list != c.playlist {
@@ -300,6 +320,8 @@ impl Mos {
                 }
                 if let Some((r, ch)) = on.remove(&c.id) {
                     app.mos.say(&app, &r, &ch, "STOP", true);
+                    // Fini : s'il a été retiré du conducteur pendant qu'il passait, il part.
+                    app.mos.sync(&app);
                 }
                 if let Some(r) = now {
                     app.mos.say(&app, &r, &c.id, "PLAY", true);

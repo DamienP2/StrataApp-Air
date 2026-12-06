@@ -31,7 +31,9 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
   hors de ses points, à l'antenne comme à l'écoute) ; nom et fin de l'élément.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
-  du conducteur ; elles prennent la tête de sa playlist, les clips mis à la main restent après.
+  du conducteur (sans choix : le premier de la régie) ; elles prennent la tête de sa playlist, par
+  ordre alphabétique, les clips mis à la main restent après. Remplacée dans le conducteur, une
+  vidéo l'est dans la playlist ; retirée, elle en sort (à l'antenne : quand elle a fini).
   Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
   Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
 - **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.
