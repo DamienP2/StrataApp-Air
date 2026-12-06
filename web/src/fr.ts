@@ -109,4 +109,10 @@ export const fr: Record<string, string> = {
   'This media is not ready yet': 'Ce média n’est pas encore prêt',
   'This media has no file to read': 'Ce média n’a pas de fichier à lire',
   'The plugin of this media is not found': 'Le plugin de ce média est introuvable',
+  'Playhead': 'Tête de lecture',
+  'Play / pause': 'Lecture / pause',
+  'Sound on': 'Son',
+  'Mute': 'Couper le son',
+  'Recording': 'Enregistrement en cours',
+  'Duration': 'Durée',
 };

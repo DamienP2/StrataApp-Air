@@ -40,6 +40,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/clips/{id}", put(rename_clip).delete(delete_clip))
         .route("/api/clips/{id}/thumb.jpg", get(clip_thumb))
         .route("/api/clips/{id}/file", get(clip_file))
+        .route("/api/clips/{id}/proxy", get(proxy_status))
+        .route("/api/clips/{id}/proxy.mp4", get(proxy_file))
         .route("/api/clips/{id}/send", post(send_clip))
         .route("/api/sends", get(sends))
         .route("/api/sends/{job}", get(send_status))
@@ -533,7 +535,11 @@ async fn upload(
 
 #[derive(Deserialize)]
 struct Rename {
-    name: String,
+    #[serde(default)]
+    name: Option<String>,
+    /// Les marques du clip (ms depuis son début).
+    #[serde(default)]
+    markers: Option<Vec<u64>>,
 }
 
 async fn rename_clip(
@@ -543,13 +549,26 @@ async fn rename_clip(
     Json(b): Json<Rename>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
-    let name: String = b.name.trim().chars().take(120).collect();
-    if name.is_empty() {
+    let name: Option<String> = b.name.map(|n| n.trim().chars().take(120).collect());
+    if name.as_deref() == Some("") {
         return Err(bad(StatusCode::BAD_REQUEST, "a name is needed"));
     }
+    let markers = b.markers.map(|mut m| {
+        m.sort_unstable();
+        m.dedup();
+        m.truncate(500);
+        m
+    });
     let c = s
         .clips
-        .update(&id, true, |c| c.name = name)
+        .update(&id, true, |c| {
+            if let Some(n) = name {
+                c.name = n;
+            }
+            if let Some(m) = markers {
+                c.markers = m;
+            }
+        })
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such clip"))?;
     Ok(Json(json!(c)))
 }
@@ -578,6 +597,7 @@ async fn delete_clip(
         }
     }
     s.clips.remove(&id);
+    s.proxies.forget(&s, &id);
     s.reload_players();
     tracing::info!("clip {} deleted by {}", c.file, me.name);
     Ok(Json(json!({ "ok": true })))
@@ -791,6 +811,35 @@ async fn clip_file(
         .oneshot(req)
         .await
     {
+        Ok(r) => r.into_response(),
+        Err(e) => match e {},
+    }
+}
+
+/// La copie légère d'un clip pour la fenêtre de montage : où elle en est (commencée au besoin).
+async fn proxy_status(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+) -> ApiResult<Json<crate::proxy::ProxyStatus>> {
+    let r = blocking(move || s.proxies.status(&s, &id))
+        .await?
+        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    Ok(Json(r))
+}
+
+async fn proxy_file(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+    req: axum::extract::Request,
+) -> Response {
+    use tower::ServiceExt;
+    let p = crate::proxy::Proxies::path(&s, &id);
+    if s.clips.get(&id).is_none() || !p.exists() {
+        return (StatusCode::NOT_FOUND, "no preview").into_response();
+    }
+    match tower_http::services::ServeFile::new(p).oneshot(req).await {
         Ok(r) => r.into_response(),
         Err(e) => match e {},
     }

@@ -6,7 +6,8 @@ import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type Me
 import { api } from './api';
 import { friendly } from './errors';
 import { levels, onFrame } from './live';
-import { EditItem, MODE_LABEL, MamPicker, Schedule } from './Dialogs';
+import { MODE_LABEL, MamPicker, Schedule } from './Dialogs';
+import { Editor } from './Editor';
 import { Ticker } from './clock';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Rundown, type Sched, type Source } from './types';
 
@@ -569,7 +570,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, rundo
           })
         )}
       </div>
-      {edit && <EditItem item={edit} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
+      {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
       {plan && <Schedule list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
       {mam && <MamPicker onClose={() => setMam(false)} onPick={(c) => put(c.id)} />}
     </section>

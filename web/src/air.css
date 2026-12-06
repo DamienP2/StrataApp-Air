@@ -160,3 +160,26 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-form .air-check { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
 .air-form .air-check input { width: auto; }
 .air-split { max-width: 220px; }
+
+/* Modifier un élément : l'image, la tête de lecture, IN / OUT, les marques. */
+.air-ed { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: min(860px, 80vw); }
+.air-ed-view { position: relative; aspect-ratio: 16 / 9; max-height: 58vh; outline: none; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; cursor: pointer; }
+.air-ed-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.air-ed-wait { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-12); }
+.air-ed-vu { position: absolute; right: 6px; top: 6px; bottom: 6px; }
+.air-ed-scrub { position: relative; height: 26px; background: var(--panel-3); border-radius: 4px; cursor: pointer; touch-action: none; }
+.air-ed-range { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.air-ed-head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); pointer-events: none; }
+.air-ed-mark { position: absolute; top: 0; width: 9px; height: 9px; margin-left: -4.5px; background: var(--t-yellow); clip-path: polygon(0 0, 100% 0, 50% 100%); cursor: pointer; }
+.air-ed-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.air-ed-tc { font-size: 20px; font-variant-numeric: tabular-nums; min-width: 132px; }
+.air-ed-ctrls { display: flex; gap: 2px; }
+.air-ed-pt { display: inline-flex; gap: 6px; align-items: center; background: var(--panel-2); color: var(--text-3); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; font-size: var(--fs-12); font-weight: 600; cursor: pointer; }
+.air-ed-pt.on { color: var(--text); }
+.air-ed-pt .mono { font-weight: 400; }
+.air-ed-dur { color: var(--text-3); font-size: var(--fs-12); }
+.air-ed-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.air-ed-foot input { flex: 1; min-width: 180px; }
+.air-ed-modes { display: flex; gap: 4px; }
+.air-ed-modes .air-tag { padding: 5px 8px; opacity: .45; }
+.air-ed-modes .air-tag.sel { opacity: 1; outline: 1px solid var(--line-2); }

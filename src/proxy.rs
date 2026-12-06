@@ -1,0 +1,173 @@
+//! Les copies légères des clips pour le navigateur (H.264 360p et AAC stéréo en MP4), faites à la
+//! première demande de la fenêtre de montage d'un clip et gardées dans `data/proxies`.
+use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+
+use serde::Serialize;
+
+use crate::{clips, media, App};
+
+struct Job {
+    proc: media::Proc,
+    progress: PathBuf,
+    part: PathBuf,
+    dur_ms: u64,
+}
+
+#[derive(Default)]
+pub struct Proxies {
+    jobs: Mutex<HashMap<String, Job>>,
+    errors: Mutex<HashMap<String, String>>,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyStatus {
+    pub ready: bool,
+    /// 0 à 1 pendant la fabrication.
+    pub progress: f64,
+    pub error: Option<String>,
+    pub recording: bool,
+}
+
+impl Proxies {
+    fn dir(app: &App) -> PathBuf {
+        app.data_dir.join("proxies")
+    }
+
+    pub fn path(app: &App, id: &str) -> PathBuf {
+        Self::dir(app).join(format!("{}.mp4", clips::file_stem(id)))
+    }
+
+    /// Où en est la copie du clip ; la commence si elle manque.
+    pub fn status(&self, app: &App, id: &str) -> Result<ProxyStatus, String> {
+        let c = app.clips.get(id).ok_or("no such clip")?;
+        if c.recording {
+            return Ok(ProxyStatus {
+                recording: true,
+                ..Default::default()
+            });
+        }
+        let out = Self::path(app, id);
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(j) = jobs.get_mut(id) {
+            match j.proc.child.try_wait() {
+                Ok(None) => {
+                    let done = std::fs::read_to_string(&j.progress)
+                        .ok()
+                        .and_then(|s| {
+                            s.lines()
+                                .rev()
+                                .find_map(|l| l.strip_prefix("out_time_us="))
+                                .and_then(|v| v.trim().parse::<u64>().ok())
+                        })
+                        .unwrap_or(0);
+                    let progress = if j.dur_ms > 0 {
+                        (done as f64 / 1000.0 / j.dur_ms as f64).clamp(0.0, 0.99)
+                    } else {
+                        0.0
+                    };
+                    return Ok(ProxyStatus {
+                        progress,
+                        ..Default::default()
+                    });
+                }
+                Ok(Some(st)) => {
+                    let j = jobs.remove(id).unwrap();
+                    let _ = std::fs::remove_file(&j.progress);
+                    if st.success() && std::fs::rename(&j.part, &out).is_ok() {
+                        self.errors.lock().unwrap().remove(id);
+                    } else {
+                        let why = j
+                            .proc
+                            .last_error()
+                            .unwrap_or_else(|| "the preview could not be made".into());
+                        let _ = std::fs::remove_file(&j.part);
+                        tracing::warn!("proxy {id}: {why}");
+                        self.errors.lock().unwrap().insert(id.to_string(), why);
+                    }
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if out.exists() {
+            return Ok(ProxyStatus {
+                ready: true,
+                progress: 1.0,
+                ..Default::default()
+            });
+        }
+        if let Some(e) = self.errors.lock().unwrap().get(id) {
+            return Ok(ProxyStatus {
+                error: Some(e.clone()),
+                ..Default::default()
+            });
+        }
+        let dir = Self::dir(app);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stem = clips::file_stem(id);
+        let part = dir.join(format!("{stem}.part.mp4"));
+        let progress = dir.join(format!("{stem}.progress"));
+        let gop = app.format().fps().to_string();
+        let args: Vec<String> = [
+            "-i",
+            &app.clips.path(&c).to_string_lossy(),
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-vf",
+            "yadif=deint=interlaced,scale=-2:360",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "26",
+            "-g",
+            &gop,
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            "-progress",
+            &progress.to_string_lossy(),
+            "-f",
+            "mp4",
+            "-y",
+            &part.to_string_lossy(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let proc = media::spawn(&args, false, false)?;
+        tracing::info!("proxy {id}: making");
+        jobs.insert(
+            id.to_string(),
+            Job {
+                proc,
+                progress,
+                part,
+                dur_ms: c.dur_ms,
+            },
+        );
+        Ok(ProxyStatus::default())
+    }
+
+    /// Le clip supprimé : sa copie aussi.
+    pub fn forget(&self, app: &App, id: &str) {
+        if let Some(mut j) = self.jobs.lock().unwrap().remove(id) {
+            let _ = j.proc.child.kill();
+            let _ = j.proc.child.wait();
+            let _ = std::fs::remove_file(&j.part);
+            let _ = std::fs::remove_file(&j.progress);
+        }
+        self.errors.lock().unwrap().remove(id);
+        let _ = std::fs::remove_file(Self::path(app, id));
+    }
+}

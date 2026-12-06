@@ -1,65 +1,12 @@
 // Les fenêtres d'Air : modifier un élément de playlist, choisir une vidéo du MAM, programmer un recorder.
 import { useEffect, useState } from 'react';
-import { Dropdown, Modal, t, toast } from '@strata/ui';
+import { Modal, t, toast } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { Plus, X } from 'lucide-react';
-import { MODES, dur, parseTc, tc, type Clip, type Item, type Mode, type Sched } from './types';
+import { dur, type Clip, type Mode, type Sched } from './types';
 
 export const MODE_LABEL: Record<Mode, string> = { next: 'NEXT', loop: 'LOOP', cue: 'CUE', stop: 'STOP', hold: 'HOLD' };
-
-export function EditItem({ item, fps, onSave, onClose }: { item: Item; fps: number; onSave: (i: Item) => void; onClose: () => void }) {
-  const [label, setLabel] = useState(item.label || item.clipName);
-  const [inTc, setIn] = useState(item.inMs != null ? tc(item.inMs, fps) : '');
-  const [outTc, setOut] = useState(item.outMs != null ? tc(item.outMs, fps) : '');
-  const [mode, setMode] = useState<Mode>(item.mode);
-  const save = () => {
-    const inMs = inTc.trim() ? parseTc(inTc, fps) : null;
-    const outMs = outTc.trim() ? parseTc(outTc, fps) : null;
-    if ((inTc.trim() && inMs == null) || (outTc.trim() && outMs == null)) return toast(t('Invalid timecode'), 'error');
-    if (inMs != null && outMs != null && outMs <= inMs) return toast(t('The out point must be after the in point'), 'error');
-    onSave({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, mode });
-    onClose();
-  };
-  return (
-    <Modal
-      title={t('Edit')}
-      onClose={onClose}
-      onSubmit={save}
-      footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary">
-            {t('Save')}
-          </button>
-        </>
-      }
-    >
-      <div className="air-form">
-        <label>
-          {t('Name')}
-          <input autoFocus value={label} onChange={(e) => setLabel(e.target.value)} />
-        </label>
-        <div className="air-form2">
-          <label>
-            IN
-            <input className="mono" value={inTc} placeholder="00:00:00:00" onChange={(e) => setIn(e.target.value)} />
-          </label>
-          <label>
-            OUT
-            <input className="mono" value={outTc} placeholder={item.recording ? '--:--:--:--' : tc(item.durMs, fps)} onChange={(e) => setOut(e.target.value)} />
-          </label>
-        </div>
-        <label>
-          {t('End of the clip')}
-          <Dropdown value={mode} options={MODES.map((m) => ({ value: m, label: MODE_LABEL[m] }))} onChange={(v) => setMode(v as Mode)} />
-        </label>
-      </div>
-    </Modal>
-  );
-}
 
 interface Media {
   id: string;

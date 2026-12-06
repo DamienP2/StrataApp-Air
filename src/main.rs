@@ -13,6 +13,7 @@ mod mam;
 mod media;
 mod mos;
 mod player;
+mod proxy;
 mod recorder;
 mod state;
 mod strata;
@@ -141,6 +142,7 @@ pub struct App {
     pub dests: dests::Dests,
     pub live: live::Live,
     pub mam: mam::Mam,
+    pub proxies: proxy::Proxies,
     pub mos: mos::Mos,
     mxl: Mutex<Option<Arc<Mxl>>>,
     /// Le domaine MXL déjà essayé sans succès.
@@ -376,6 +378,7 @@ async fn main() {
         dests: dests::Dests::default(),
         live: live::Live::default(),
         mam: mam::Mam::default(),
+        proxies: proxy::Proxies::default(),
         mos: mos::Mos::default(),
         mxl: Mutex::new(None),
         failed: Mutex::new(None),
