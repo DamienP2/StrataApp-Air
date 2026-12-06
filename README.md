@@ -20,7 +20,8 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
   pas n'entre pas dans la playlist (un avertissement le dit).
 - **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie écoutée seule dans le
-  navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Une seule
+  navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Un recorder
+  écouté seul a son image calée sur le son. Une seule
   écoute à la fois : la fenêtre de montage la prend, et la rend en se fermant.
 - **Playlist** : un clic choisit un élément (sans toucher au player), un double clic le charge ;
   `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ouvre

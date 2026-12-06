@@ -5,7 +5,9 @@
 //! quelqu'un regarde.
 //!
 //! Messages du serveur : binaire `[1, voie, JPEG…]` (vide : pas d'image), binaire
-//! `[2, voie, PCM…]`, texte `{"l": {"A": [0.5, 0.4], …}}` (crêtes linéaires). Du navigateur :
+//! `[2, voie, PCM…]` ; pour un recorder, datés pour que le navigateur cale l'image sur le son :
+//! `[3, voie, n°, ms (u32 LE), JPEG…]` et `[4, voie, n°, ms, PCM…]` (n° : la lecture de la source,
+//! ms : le temps dans cette lecture, commun à l'image et au son), texte `{"l": {"A": [0.5, 0.4], …}}` (crêtes linéaires). Du navigateur :
 //! `{"solo": "A" | null, "big": "A" | null}` (la voie en grand reçoit une image plus large).
 use axum::{
     extract::{
@@ -40,12 +42,21 @@ struct Levels {
     last: Instant,
 }
 
+/// Une date dans la lecture d'une source : son n° et le temps (ms) dans celle-ci.
+pub type Stamp = Option<(u8, u32)>;
+
+/// Du son pour qui écoute la voie seule.
+pub struct Pcm {
+    pub at: Stamp,
+    pub data: Vec<u8>,
+}
+
 /// Ce qu'une voie montre et fait entendre.
 pub struct Tap {
-    jpeg: Mutex<(u64, Arc<Vec<u8>>)>,
+    jpeg: Mutex<(u64, Arc<Vec<u8>>, Stamp)>,
     levels: Mutex<Levels>,
     /// Le son pour qui l'écoute seule (PCM 16 bits stéréo, 48 kHz).
-    pub audio: broadcast::Sender<Arc<Vec<u8>>>,
+    pub audio: broadcast::Sender<Arc<Pcm>>,
     /// Les interfaces qui la montrent en grand.
     pub big: AtomicUsize,
 }
@@ -53,7 +64,7 @@ pub struct Tap {
 impl Tap {
     fn new() -> Tap {
         Tap {
-            jpeg: Mutex::new((0, Arc::new(Vec::new()))),
+            jpeg: Mutex::new((0, Arc::new(Vec::new()), None)),
             levels: Mutex::new(Levels {
                 acc: Vec::new(),
                 shown: Vec::new(),
@@ -66,9 +77,14 @@ impl Tap {
     }
 
     pub fn set_jpeg(&self, j: Vec<u8>) {
+        self.set_jpeg_at(j, None);
+    }
+
+    pub fn set_jpeg_at(&self, j: Vec<u8>, at: Stamp) {
         let mut g = self.jpeg.lock().unwrap();
         g.0 += 1;
         g.1 = Arc::new(j);
+        g.2 = at;
     }
 
     /// Plus d'image (la voie a changé).
@@ -77,10 +93,11 @@ impl Tap {
         if !g.1.is_empty() {
             g.0 += 1;
             g.1 = Arc::new(Vec::new());
+            g.2 = None;
         }
     }
 
-    pub fn jpeg(&self) -> (u64, Arc<Vec<u8>>) {
+    pub fn jpeg(&self) -> (u64, Arc<Vec<u8>>, Stamp) {
         self.jpeg.lock().unwrap().clone()
     }
 
@@ -131,12 +148,15 @@ impl Tap {
                     out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
                 }
             }
-            let _ = self.audio.send(Arc::new(out));
+            let _ = self.audio.send(Arc::new(Pcm {
+                at: None,
+                data: out,
+            }));
         }
     }
 
-    /// Du son en PCM 16 bits stéréo.
-    pub fn push_s16(&self, pcm: &[u8]) {
+    /// Du son en PCM 16 bits stéréo, daté ou non.
+    pub fn push_s16(&self, pcm: &[u8], at: Stamp) {
         let mut p = [0f32; 2];
         for (i, s) in pcm.as_chunks::<2>().0.iter().enumerate() {
             let v = (i16::from_le_bytes(*s) as f32 / 32768.0).abs();
@@ -144,7 +164,10 @@ impl Tap {
         }
         self.add_peaks(&p);
         if self.audio.receiver_count() > 0 {
-            let _ = self.audio.send(Arc::new(pcm.to_vec()));
+            let _ = self.audio.send(Arc::new(Pcm {
+                at,
+                data: pcm.to_vec(),
+            }));
         }
     }
 }
@@ -244,11 +267,14 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
         (None, Some(r)) => (r.clone(), true),
         _ => return Err("no relay".into()),
     };
+    // L'image et le son partent du même zéro (le début de la lecture) : l'image n à n × 40 ms,
+    // l'échantillon k à k / 48 kHz ; le navigateur les cale l'un sur l'autre.
     let vf = if decoded {
-        format!("yadif,scale={BIG}:-2,fps=25")
+        format!("yadif,scale={BIG}:-2,fps=25:start_time=0")
     } else {
-        "fps=25".into()
+        "fps=25:start_time=0".into()
     };
+    let run = RUN.fetch_add(1, Ordering::Relaxed) as u8;
     let mut args: Vec<String> = [
         "-fflags",
         "nobuffer",
@@ -277,7 +303,15 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
     if audio {
         args.extend(
             [
-                "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:3",
+                "-map",
+                "0:a:0",
+                "-af",
+                "aresample=48000:async=1:first_pts=0",
+                "-ac",
+                "2",
+                "-f",
+                "s16le",
+                "pipe:3",
             ]
             .map(String::from),
         );
@@ -289,6 +323,7 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 65536];
             let mut acc: Vec<u8> = Vec::new();
+            let mut no: u32 = 0;
             loop {
                 let n = match out.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -299,7 +334,8 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
                 while let Some(end) = acc.windows(2).position(|w| w == [0xff, 0xd9]) {
                     let img: Vec<u8> = acc.drain(..end + 2).collect();
                     if let Some(s) = img.windows(2).position(|w| w == [0xff, 0xd8]) {
-                        tap.set_jpeg(img[s..].to_vec());
+                        tap.set_jpeg_at(img[s..].to_vec(), Some((run, no.wrapping_mul(40))));
+                        no = no.wrapping_add(1);
                     }
                 }
                 if acc.len() > 8 << 20 {
@@ -311,10 +347,20 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
     if let Some(mut f) = proc.fd3.take() {
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 7680];
+            // Les échantillons déjà lus : la date du prochain.
+            let mut k: u64 = 0;
+            let mut rest = 0usize;
             loop {
-                match f.read(&mut buf) {
+                match f.read(&mut buf[rest..]) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => tap.push_s16(&buf[..n & !3]),
+                    Ok(n) => {
+                        let have = rest + n;
+                        let whole = have & !3;
+                        tap.push_s16(&buf[..whole], Some((run, (k * 1000 / 48000) as u32)));
+                        k += whole as u64 / 4;
+                        buf.copy_within(whole..have, 0);
+                        rest = have - whole;
+                    }
                 }
             }
         });
@@ -327,6 +373,9 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
         kept: Instant::now(),
     })
 }
+
+/// Le n° de la prochaine lecture d'une source.
+static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 /// Les sources des recorders, lues tant qu'une interface regarde (et 10 s après).
 pub fn run_monitors(app: Arc<App>) {
@@ -427,10 +476,15 @@ pub async fn ws(State(s): State<Arc<App>>, _me: User, up: WebSocketUpgrade) -> R
     up.on_upgrade(move |sock| client(s, sock))
 }
 
-fn frame(kind: u8, id: &str, data: &[u8]) -> Message {
-    let mut v = Vec::with_capacity(data.len() + 2);
-    v.push(kind);
+/// Un message binaire : `[genre, voie, …]`, daté (`genre + 2`, puis n° et ms) s'il l'est.
+fn frame(kind: u8, id: &str, at: Stamp, data: &[u8]) -> Message {
+    let mut v = Vec::with_capacity(data.len() + 7);
+    v.push(if at.is_some() { kind + 2 } else { kind });
     v.push(id.as_bytes().first().copied().unwrap_or(b'?'));
+    if let Some((run, ms)) = at {
+        v.push(run);
+        v.extend_from_slice(&ms.to_le_bytes());
+    }
     v.extend_from_slice(data);
     Message::Binary(v.into())
 }
@@ -442,7 +496,7 @@ async fn client(app: Arc<App>, sock: WebSocket) {
         big: None,
     };
     let (mut tx, mut rx) = sock.split();
-    let mut solo: Option<(String, broadcast::Receiver<Arc<Vec<u8>>>)> = None;
+    let mut solo: Option<(String, broadcast::Receiver<Arc<Pcm>>)> = None;
     let mut sent: HashMap<&'static str, u64> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -473,7 +527,7 @@ async fn client(app: Arc<App>, sock: WebSocket) {
             } => match a {
                 Ok(buf) => {
                     let id = solo.as_ref().map(|s| s.0.clone()).unwrap_or_default();
-                    if tx.send(frame(2, &id, &buf)).await.is_err() {
+                    if tx.send(frame(2, &id, buf.at, &buf.data)).await.is_err() {
                         break;
                     }
                 }
@@ -483,10 +537,12 @@ async fn client(app: Arc<App>, sock: WebSocket) {
             _ = tick.tick() => {
                 n += 1;
                 for id in crate::state::IDS {
-                    let (seq, j) = app.live.tap(id).jpeg();
+                    let (seq, j, at) = app.live.tap(id).jpeg();
                     if sent.get(id) != Some(&seq) {
                         sent.insert(id, seq);
-                        if tx.send(frame(1, id, &j)).await.is_err() {
+                        // Une image vide (plus d'image) n'est pas datée.
+                        let at = at.filter(|_| !j.is_empty());
+                        if tx.send(frame(1, id, at, &j)).await.is_err() {
                             return;
                         }
                     }
@@ -521,12 +577,22 @@ mod tests {
         let l = t.levels();
         assert_eq!(l, vec![0.5, 0.75, 0.2]);
         let a = rx.try_recv().unwrap();
-        assert_eq!(a.len(), 2 * 2 * 2);
-        assert_eq!(i16::from_le_bytes([a[0], a[1]]), 16383);
+        assert_eq!(a.data.len(), 2 * 2 * 2);
+        assert_eq!(i16::from_le_bytes([a.data[0], a.data[1]]), 16383);
+        assert!(a.at.is_none());
         t.set_jpeg(vec![1]);
-        let (s, _) = t.jpeg();
+        let (s, _, _) = t.jpeg();
         t.clear();
         assert_eq!(t.jpeg().0, s + 1);
         assert_eq!(with_timeout("tcp://x:1"), "tcp://x:1?timeout=5000000");
+        // Les messages datés : genre + 2, puis le n° et les ms.
+        let Message::Binary(b) = frame(1, "C", Some((7, 1000)), &[9]) else {
+            panic!()
+        };
+        assert_eq!(&b[..], &[3, b'C', 7, 0xe8, 0x03, 0, 0, 9]);
+        let Message::Binary(b) = frame(2, "C", None, &[9]) else {
+            panic!()
+        };
+        assert_eq!(&b[..], &[2, b'C', 9]);
     }
 }

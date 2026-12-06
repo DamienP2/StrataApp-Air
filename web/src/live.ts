@@ -1,5 +1,6 @@
 // Le direct des voies (WebSocket `/api/live`) : les images de chaque voie, ses niveaux de son, et
-// le son de la voie écoutée seule, joué dans le navigateur.
+// le son de la voie écoutée seule, joué dans le navigateur. Les images et le son d'un recorder
+// sont datés : écouté seul, son image attend que le son de son instant s'entende.
 
 type FrameCb = (img: Blob | null) => void;
 
@@ -36,15 +37,60 @@ function connect() {
     const u = new Uint8Array(e.data as ArrayBuffer);
     if (u.length < 2) return;
     const id = String.fromCharCode(u[1]);
-    if (u[0] === 1) {
-      const img = u.length > 2 ? new Blob([u.subarray(2)], { type: 'image/jpeg' }) : null;
-      last.set(id, img);
-      subs.get(id)?.forEach((cb) => cb(img));
-    } else if (u[0] === 2 && id === want.solo) {
-      push(new Int16Array(u.slice(2).buffer));
+    // Daté (3, 4) : n° de la lecture et ms (u32 LE) après la voie.
+    const timed = u[0] === 3 || u[0] === 4;
+    if (timed && u.length < 7) return;
+    const at = timed ? { run: u[2], ms: new DataView(u.buffer, 3, 4).getUint32(0, true) } : null;
+    const body = u.subarray(timed ? 7 : 2);
+    if (u[0] === 1 || u[0] === 3) {
+      const img = body.length ? new Blob([body], { type: 'image/jpeg' }) : null;
+      if (at && img && id === want.solo) {
+        queue.push({ ...at, img, got: performance.now() });
+        if (queue.length > 100) show(id, queue.splice(0, queue.length - 50).pop()!.img);
+      } else {
+        if (id === want.solo) queue.length = 0;
+        show(id, img);
+      }
+    } else if ((u[0] === 2 || u[0] === 4) && id === want.solo) {
+      push(new Int16Array(body.slice().buffer), at);
     }
   };
 }
+
+function show(id: string, img: Blob | null) {
+  last.set(id, img);
+  subs.get(id)?.forEach((cb) => cb(img));
+}
+
+// ---------- L'image calée sur le son (voie écoutée seule) ----------
+
+/** Les images datées de la voie écoutée, en attente de leur son. */
+const queue: { run: number; ms: number; img: Blob; got: number }[] = [];
+/** La date du son au bout de ce qui est reçu (fin du dernier morceau). */
+let clock: { run: number; ms: number } | null = null;
+
+/** La date du son qu'on entend maintenant (null : pas de son qui joue). */
+function heard(): { run: number; ms: number } | null {
+  if (!clock || !ctx || !started) return null;
+  // Le tampon rempli se joue après celui en cours (mesuré : ~1,5 tampon), plus la sortie.
+  const late = ((1.5 * 2048) / RATE + (ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
+  return { run: clock.run, ms: clock.ms - (fill / 2 / RATE) * 1000 - late };
+}
+
+setInterval(() => {
+  const id = want.solo;
+  if (!id || !queue.length) return;
+  const h = heard();
+  const now = performance.now();
+  let pick = -1;
+  for (let i = 0; i < queue.length; i++) {
+    const f = queue[i];
+    // Pas de son pour elle (autre lecture, son coupé) : montrée après 1 s au plus.
+    const due = h && h.run === f.run && f.ms - h.ms < 3000 ? f.ms <= h.ms : now - f.got > 1000;
+    if (due) pick = i;
+  }
+  if (pick >= 0) show(id, queue.splice(0, pick + 1).pop()!.img);
+}, 15);
 
 /** Les images de la voie `id` (la dernière tout de suite). */
 export function onFrame(id: string, cb: FrameCb): () => void {
@@ -106,7 +152,8 @@ export function onSolo(cb: (id: string | null) => void): () => void {
   return () => soloSubs.delete(cb);
 }
 
-function push(s: Int16Array) {
+function push(s: Int16Array, at: { run: number; ms: number } | null = null) {
+  clock = at ? { run: at.run, ms: at.ms + (s.length / 2 / RATE) * 1000 } : null;
   for (let i = 0; i < s.length; i++) {
     ring[wr] = s[i] / 32768;
     wr = (wr + 1) % ring.length;
@@ -124,6 +171,9 @@ function push(s: Int16Array) {
 export function setSolo(id: string | null) {
   soloNow = id;
   soloSubs.forEach((cb) => cb(id));
+  if (want.solo && queue.length) show(want.solo, queue[queue.length - 1].img);
+  queue.length = 0;
+  clock = null;
   want = { ...want, solo: id };
   send();
   rd = wr = fill = 0;
