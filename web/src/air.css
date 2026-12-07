@@ -1,6 +1,8 @@
 /* Strata Air : la disposition de la maquette validée (design 1). Jetons uniquement. */
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--page-bg, var(--bg)); }
+:root { --m-next: #3ddc84; --m-loop: #38bdf8; --m-cue: #fbbf24; --m-stop: #ff5a6e; --m-hold: #c084fc; }
+:root[data-theme="light"] { --m-next: #15803d; --m-loop: #0284c7; --m-cue: #b45309; --m-stop: #e11d48; --m-hold: #9333ea; }
 .air { display: flex; flex-direction: column; height: 100%; }
 .air-warn { margin: 10px 14px 0; font-size: var(--fs-12); color: var(--warn); }
 
@@ -109,11 +111,12 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 
 
 /* Les modes de fin d'élément. */
-.air-tag.m-next { color: var(--t-blue); background: color-mix(in srgb, var(--t-blue) 16%, transparent); }
-.air-tag.m-loop { color: var(--t-violet); background: color-mix(in srgb, var(--t-violet) 16%, transparent); }
-.air-tag.m-cue { color: var(--t-yellow); background: color-mix(in srgb, var(--t-yellow) 16%, transparent); }
-.air-tag.m-stop { color: var(--t-red); background: color-mix(in srgb, var(--t-red) 16%, transparent); }
-.air-tag.m-hold { color: var(--t-orange); background: color-mix(in srgb, var(--t-orange) 16%, transparent); }
+.air-tag.m-next { --m: var(--m-next); }
+.air-tag.m-loop { --m: var(--m-loop); }
+.air-tag.m-cue { --m: var(--m-cue); }
+.air-tag.m-stop { --m: var(--m-stop); }
+.air-tag.m-hold { --m: var(--m-hold); }
+.air-tag:is(.m-next, .m-loop, .m-cue, .m-stop, .m-hold) { color: var(--m); background: color-mix(in srgb, var(--m) 16%, transparent); }
 .air-row.cur .air-tag { filter: brightness(1.15); }
 
 /* Fenêtres. */
@@ -167,8 +170,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .air-ed-foot input { flex: 1; min-width: 180px; }
 .air-ed-modes { display: flex; gap: 4px; }
-.air-ed-modes .air-tag { padding: 5px 8px; opacity: .45; }
-.air-ed-modes .air-tag.sel { opacity: 1; outline: 1px solid var(--line-2); }
+.air-ed-modes .air-tag { padding: 5px 8px; }
 .air-station { font-size: var(--fs-12); font-weight: 600; color: var(--text-2); background: var(--panel-2); border-radius: 4px; padding: 3px 8px; white-space: nowrap; }
 
 /* Réglages d'une voie */
@@ -565,9 +567,10 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 
 .air-rowmenu { min-width: 200px; }
 .air-modes { display: flex; gap: 4px; padding: 6px 8px; }
-.air-modes .air-tag { height: 24px; min-width: 0; padding: 0 8px; opacity: .45; }
-.air-modes .air-tag:hover { opacity: .8; }
-.air-modes .air-tag.on { opacity: 1; box-shadow: 0 0 0 1px var(--text-2); }
+.air-modes .air-tag { height: 24px; min-width: 0; padding: 0 8px; }
+.air-modes .air-tag, .air-ed-modes .air-tag { opacity: .4; transition: opacity .15s ease, background .15s ease, box-shadow .15s ease; }
+.air-modes .air-tag:hover, .air-ed-modes .air-tag:hover { opacity: .8; }
+.air-modes .air-tag.on, .air-ed-modes .air-tag.sel { opacity: 1; color: #fff; background: color-mix(in srgb, var(--m) 72%, var(--panel-2)); box-shadow: 0 0 8px color-mix(in srgb, var(--m) 35%, transparent); }
 
 /* Glisser un élément vers un autre onglet ou un autre player. */
 .air-list.dropin, .air-pltab.dropin { background: var(--panel-2); }
