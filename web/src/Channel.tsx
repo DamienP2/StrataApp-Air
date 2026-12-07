@@ -150,6 +150,11 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const ro = !!tab && !(tab.hand ?? !tab.id);
   const onLoaded = tabId === (ch.active ?? '');
   const tabName = (x: Tab) => x.name || t('Playlist');
+  // L'onglet ouvert reste visible dans la barre qui défile.
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('.air-pltab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tabId, tabs.length]);
   const editTabs = async (op: object) => {
     try {
       return (await api<{ tab: string }>('PUT', `/api/channels/${ch.id}/tabs`, op)).tab;
@@ -606,7 +611,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
       </div>
 
       {player && (
-        <div className="air-pltabs" role="tablist">
+        <div className="air-pltabs" role="tablist" ref={strip}>
           {tabs.map((x) => {
             const hand = x.hand ?? !x.id;
             return (
