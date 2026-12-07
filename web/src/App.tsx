@@ -1,7 +1,7 @@
-// La coquille d'Air : barre du haut (écoute, disque restant, heure du serveur), les players en colonnes et
+// La coquille d'Air : barre du haut (écoute, heure du serveur), les players en colonnes et
 // les recorders empilés.
 import { useEffect, useRef, useState } from 'react';
-import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun, X } from 'lucide-react';
+import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -50,12 +50,6 @@ function viewNow(): View {
 
 function themeNow(): 'light' | 'dark' {
   return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-}
-
-/** « 2 h 14 », « 35 min ». */
-function left(s: number): string {
-  const m = Math.floor(s / 60);
-  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`;
 }
 
 export function App() {
@@ -167,7 +161,6 @@ function Main({ me }: { me: Me }) {
     setTheme(next);
     setThemeState(next);
   };
-  const secs = st?.disk.seconds;
   const chans = visible(st?.channels ?? [], me.user.station);
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
@@ -176,6 +169,7 @@ function Main({ me }: { me: Me }) {
       key={c.id}
       large={large}
       onExpand={large ? undefined : () => setBig(c.id)}
+      onClose={large ? () => setBig(null) : undefined}
       ch={c}
       fps={st?.fps ?? 25}
       format={st?.format ?? ''}
@@ -198,7 +192,6 @@ function Main({ me }: { me: Me }) {
           <>
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
             <SoloBar id={solo} />
-            {secs != null && <span className={`air-disk${secs < 1800 ? ' warn' : ''}`}>{t('Disk · {time} left', { time: left(secs) })}</span>}
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -245,10 +238,7 @@ function Main({ me }: { me: Me }) {
       </div>
       {big && chans.some((c) => c.id === big) && (
         <div className="air-big" onMouseDown={(e) => e.target === e.currentTarget && setBig(null)}>
-          <div className="air-big-box cols">
-            <button type="button" className="air-ico air-big-x" aria-label={t('Close')} title={t('Close')} onClick={() => setBig(null)}>
-              <X size={16} />
-            </button>
+          <div className="air-big-box">
             {panel(chans.find((c) => c.id === big)!, true)}
           </div>
         </div>

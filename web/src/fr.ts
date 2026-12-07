@@ -26,7 +26,6 @@ export const fr: Record<string, string> = {
   'Server time': 'Heure du serveur',
   Theme: 'Thème',
   'The server does not answer': 'Le serveur ne répond pas',
-  'Disk · {time} left': 'Disque · {time} restantes',
   'MXL is not available: the players cannot send to an output.': 'MXL n’est pas disponible : les players ne peuvent rien envoyer.',
   Type: 'Type',
   Output: 'Sortie',

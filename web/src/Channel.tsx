@@ -1,7 +1,7 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Check, GripVertical, Headphones, Link2, Maximize2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert } from 'lucide-react';
+import { CalendarClock, Check, Download, GripVertical, Headphones, Link2, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
 import { report } from './errors';
@@ -22,6 +22,8 @@ interface Props {
   large?: boolean;
   /** Ouvre la voie seule, en grand. */
   onExpand?: () => void;
+  /** Ferme la voie en grand. */
+  onClose?: () => void;
   fps: number;
   format: string;
   me: Me;
@@ -129,7 +131,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, large, onExpand }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, large, onExpand, onClose }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -502,8 +504,15 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           <Settings size={15} />
         </button>
       )}
+      {onClose && (
+        <button type="button" className="air-ico air-close" aria-label={t('Close')} title={t('Close')} onClick={onClose}>
+          <X size={16} />
+        </button>
+      )}
     </div>
   );
+  // En grand : deux colonnes (l'image et les commandes, puis la liste).
+  const col = (cls: string, kids: ReactNode) => (large ? <div className={cls}>{kids}</div> : <>{kids}</>);
   const screen = (
     <div className="air-video">
       <Screen id={ch.id} over={player && peek.el}>
@@ -518,43 +527,95 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     </div>
   );
 
+  const dests_ = <RecDests ch={ch} profiles={profiles} canEdit={!!me.rights.dest && mineCh} canOpen={mineCh} />;
+  const nameInput = (
+    <input
+      className="air-name"
+      aria-label={t('Clip name')}
+      placeholder={t('Clip name')}
+      value={name}
+      disabled={!r.record}
+      onChange={(e) => setName(e.target.value)}
+      onBlur={() => name !== ch.name && void set({ name })}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
+  const recBtns = (
+    <div className="air-btns">
+      <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} disabled={!a.record || rec.active || !ch.source} onClick={() => void cmd('rec')}>
+        <i />
+        REC
+      </button>
+      <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.record || !rec.active} onClick={() => void cmd('recStop')}>
+        <Square size={12} fill="currentColor" />
+      </button>
+      {gangBtn(r.record)}
+      <button type="button" className={`air-btn sq${ch.schedule?.length || ch.split ? ' on' : ''}`} aria-label={t('Schedule')} title={t('Schedule')} disabled={!r.record} onClick={() => setPlan(true)}>
+        <CalendarClock size={14} />
+      </button>
+    </div>
+  );
+
   if (!player)
     return (
       <section className={`air-ch rec${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect} onContextMenu={recMenu}>
         {header}
-        <div className="air-rbody">
-          {screen}
-          <div className="air-rinfo">
-            <div className="air-tc">
-              <span className="small">{recClip?.format || format}</span>
-              <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />
-            </div>
-            <RecDests ch={ch} profiles={profiles} canEdit={!!me.rights.dest && mineCh} canOpen={mineCh} />
-            <input
-              className="air-name"
-              aria-label={t('Clip name')}
-              placeholder={t('Clip name')}
-              value={name}
-              disabled={!r.record}
-              onChange={(e) => setName(e.target.value)}
-              onBlur={() => name !== ch.name && void set({ name })}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-          </div>
-        </div>
-        <div className="air-btns">
-          <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} disabled={!a.record || rec.active || !ch.source} onClick={() => void cmd('rec')}>
-            <i />
-            REC
-          </button>
-          <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.record || !rec.active} onClick={() => void cmd('recStop')}>
-            <Square size={12} fill="currentColor" />
-          </button>
-          {gangBtn(r.record)}
-          <button type="button" className={`air-btn sq${ch.schedule?.length || ch.split ? ' on' : ''}`} aria-label={t('Schedule')} title={t('Schedule')} disabled={!r.record} onClick={() => setPlan(true)}>
-            <CalendarClock size={14} />
-          </button>
-        </div>
+        {col(
+          'air-bbody',
+          <>
+            {col(
+              'air-bl',
+              <>
+                <div className="air-rbody">
+                  {screen}
+                  <div className="air-rinfo">
+                    <div className="air-tc">
+                      <span className="small">{recClip?.format || format}</span>
+                      <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />
+                    </div>
+                    {!large && dests_}
+                    {nameInput}
+                  </div>
+                </div>
+                {recBtns}
+              </>,
+            )}
+            {large && (
+              <div className="air-br">
+                <div className="air-bsec">{t('Destinations')}</div>
+                <div className="air-bdest">{dests_}</div>
+                <div className="air-bsec">{t('Recordings')}</div>
+                <div className="air-list">
+                  {mine.map((c) => (
+                    <div key={c.id} className="air-row" onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (r.clips) clipActions({ clientX: e.clientX, clientY: e.clientY }, c);
+                    }}>
+                      <Thumb clip={c.id} />
+                      <span className="nm">{c.name}</span>
+                      <span className="side">
+                        {c.recording && <span className="rectag">{t('REC')}</span>}
+                        <span className="d">{c.recording ? '' : dur(c.durMs)}</span>
+                      </span>
+                      {r.clips && !c.recording && (
+                        <span className="act">
+                          <button type="button" className="air-ico" aria-label={t('Send to…')} title={t('Send to…')} onClick={(e) => void sendClip(e, c)}>
+                            <Send size={14} />
+                          </button>
+                          <button type="button" className="air-ico" aria-label={t('Download')} title={t('Download')} onClick={(e) => downloadClip(e, c)}>
+                            <Download size={14} />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  {!mine.length && <p className="air-none">{t('No clip')}</p>}
+                </div>
+              </div>
+            )}
+          </>,
+        )}
         {plan && <Schedule id={ch.id} list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
         {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       </section>
@@ -562,180 +623,206 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
 
   return (
     <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect}>
-      <div className="air-side">
-        {header}
-        {screen}
-      </div>
-
-      <div className="air-ctrl">
-        <div className="air-tc">
-          <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} at={() => Math.max(0, smooth.now() - inMs)} fmt={(v) => tc(v, fps)} />
-          <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} at={() => Math.max(0, outMs - smooth.now())} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
-        </div>
-        <div ref={barRef} className="air-bar" onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
-          {loaded && (
+      {large && header}
+      {col(
+        'air-bbody',
+        <>
+          {col(
+            'air-bl',
             <>
-              <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
-              <div ref={doneRef} className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
-              {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
-              {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
-              <div ref={headRef} className="head" />
-              {(['in', 'out'] as const).map((w) => (
-                <div
-                  key={w}
-                  className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
-                  style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
-                  title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
-                  onPointerEnter={() => a.play && peek.prepare()}
-                  onPointerDown={grab(w)}
-                  onPointerMove={slide}
-                  onPointerUp={drop}
-                  onPointerCancel={() => {
-                    peek.end();
-                    setMark(null);
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                  onContextMenu={clearMark(w)}
-                />
-              ))}
-            </>
-          )}
-        </div>
-        <div className="air-btns">
-          <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('prev')}>
-            <SkipBack size={14} />
-          </button>
-          {play?.state === 'playing' ? (
-            <button type="button" className="air-btn play on" aria-label={t('Pause')} title={t('Pause')} disabled={!a.play} onClick={() => void cmd('pause')}>
-              <Pause size={15} fill="currentColor" />
-            </button>
-          ) : (
-            <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('play')}>
-              <Play size={15} fill="currentColor" />
-            </button>
-          )}
-          <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.play || !loaded} onClick={() => void cmd('stop')}>
-            <Square size={12} fill="currentColor" />
-          </button>
-          <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('next')}>
-            <SkipForward size={14} />
-          </button>
-          {gangBtn(r.play)}
-        </div>
-      </div>
+              <div className="air-side">
+                {!large && header}
+                {screen}
+              </div>
 
-      {player && (
-        <div className="air-pltabs" role="tablist" ref={strip}>
-          {tabs.map((x) => {
-            const hand = x.hand ?? !x.id;
-            return (
-              <button key={x.id} type="button" role="tab" aria-selected={x.id === tabId} className={`air-pltab${x.id === tabId ? ' on' : ''}`} onClick={() => setView(x.id)} onContextMenu={(e) => tabMenu(e, x)}>
-                {x.id === ch.active && <span className="live" />}
-                <span className="t">{tabName(x)}</span>
-                {!hand && <span className="mos">MOS</span>}
-              </button>
-            );
-          })}
-          {r.play && (
-            <button type="button" className="air-pltab air-pladd" aria-label={t('New playlist')} title={t('New playlist')} onClick={() => void addTab()}>
-              <Plus size={13} />
-            </button>
+              <div className="air-ctrl">
+                <div className="air-tc">
+                  {large && loaded && (
+                    <span className="air-iov">
+                      <span><b className="in">IN</b> {tc(shownIn, fps)}</span>
+                      <span><b className="out">OUT</b> {tc(shownOut, fps)}</span>
+                    </span>
+                  )}
+                  <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} at={() => Math.max(0, smooth.now() - inMs)} fmt={(v) => tc(v, fps)} />
+                  <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} at={() => Math.max(0, outMs - smooth.now())} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
+                </div>
+                <div ref={barRef} className="air-bar" onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
+                  {loaded && (
+                    <>
+                      <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
+                      <div ref={doneRef} className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
+                      {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
+                      {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
+                      <div ref={headRef} className="head" />
+                      {(['in', 'out'] as const).map((w) => (
+                        <div
+                          key={w}
+                          className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
+                          style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
+                          title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
+                          onPointerEnter={() => a.play && peek.prepare()}
+                          onPointerDown={grab(w)}
+                          onPointerMove={slide}
+                          onPointerUp={drop}
+                          onPointerCancel={() => {
+                            peek.end();
+                            setMark(null);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          onContextMenu={clearMark(w)}
+                        />
+                      ))}
+                    </>
+                  )}
+                </div>
+                <div className="air-btns">
+                  <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('prev')}>
+                    <SkipBack size={14} />
+                  </button>
+                  {play?.state === 'playing' ? (
+                    <button type="button" className="air-btn play on" aria-label={t('Pause')} title={t('Pause')} disabled={!a.play} onClick={() => void cmd('pause')}>
+                      <Pause size={15} fill="currentColor" />
+                    </button>
+                  ) : (
+                    <button type="button" className="air-btn play" aria-label={t('Play')} title={t('Play')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('play')}>
+                      <Play size={15} fill="currentColor" />
+                    </button>
+                  )}
+                  <button type="button" className="air-btn" aria-label={t('Stop')} title={t('Stop')} disabled={!a.play || !loaded} onClick={() => void cmd('stop')}>
+                    <Square size={12} fill="currentColor" />
+                  </button>
+                  <button type="button" className="air-btn" aria-label={t('Next')} title={t('Next')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('next')}>
+                    <SkipForward size={14} />
+                  </button>
+                  {gangBtn(r.play)}
+                </div>
+              </div>
+            </>,
           )}
-        </div>
+          {col(
+            'air-br',
+            <>
+              {player && (
+                <div className="air-pltabs" role="tablist" ref={strip}>
+                  {tabs.map((x) => {
+                    const hand = x.hand ?? !x.id;
+                    return (
+                      <button key={x.id} type="button" role="tab" aria-selected={x.id === tabId} className={`air-pltab${x.id === tabId ? ' on' : ''}`} onClick={() => setView(x.id)} onContextMenu={(e) => tabMenu(e, x)}>
+                        {x.id === ch.active && <span className="live" />}
+                        <span className="t">{tabName(x)}</span>
+                        {!hand && <span className="mos">MOS</span>}
+                      </button>
+                    );
+                  })}
+                  {r.play && (
+                    <button type="button" className="air-pltab air-pladd" aria-label={t('New playlist')} title={t('New playlist')} onClick={() => void addTab()}>
+                      <Plus size={13} />
+                    </button>
+                  )}
+                </div>
+          )}
+              <div className="air-list">
+                {items.map((it, i) => {
+                  // Une vidéo du conducteur pas encore là : elle arrive toute seule.
+                  const wait = it.mos && !it.clip;
+                  return (
+                  <div
+                    key={it.id}
+                    className={`air-row${onLoaded && i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${wait ? ' wait' : it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
+                    draggable={r.play}
+                    onClick={() => setPick(i)}
+                    onDoubleClick={() => r.play && !wait && void cmd('load', { index: i, tab: tabId })}
+                    onContextMenu={(e) => rowMenu(e, i)}
+                    onDragStart={(e) => {
+                      setDrag(i);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(i));
+                    }}
+                    onDragOver={(e) => {
+                      if (drag === null) return;
+                      e.preventDefault();
+                      setOver(i);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (drag !== null) move(drag, i);
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                    onDragEnd={() => {
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                  >
+                    {onLoaded && i === curIdx ? (
+                      <span className="n">
+                        <Play size={10} fill="currentColor" />
+                      </span>
+                    ) : ro ? (
+                      <span className="grip">
+                        <GripVertical size={13} />
+                      </span>
+                    ) : (
+                      <span className="n">{i + 1}</span>
+                    )}
+                    {wait ? (
+                      <span className="al">
+                        <TriangleAlert size={14} />
+                      </span>
+                    ) : (
+                      <Thumb clip={it.missing ? '' : it.clip} />
+                    )}
+                    <span className="nm">
+                      {it.recording && <i className="air-recdot" />}
+                      {it.name || t('Missing clip')}
+                    </span>
+                    {ro && !it.mos && (
+                      <span className="added">
+                        <Plus size={11} />
+                      </span>
+                    )}
+                    {wait ? (
+                      <span className="nf">{t('Not provided')}</span>
+                    ) : (
+                    <span className="side">
+                    {large && (it.inMs != null || it.outMs != null) && (
+                      <span className="io">
+                        {tc(it.inMs ?? 0, fps)} → {it.outMs != null ? tc(it.outMs, fps) : '—'}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className={`air-tag m-${it.mode}`}
+                      disabled={!r.play}
+                      title={t('End of the clip')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cycle(i);
+                      }}
+                    >
+                      {MODE_LABEL[it.mode]}
+                    </button>
+                    <span className="d">{it.recording ? t('REC') : dur(Math.max(0, (it.outMs ?? it.durMs) - (it.inMs ?? 0)))}</span>
+                    </span>
+                    )}
+                  </div>
+                  );
+                })}
+                {r.play && (
+                  <div className="air-addrow">
+                    <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={() => openAdd(null)}>
+                      <Plus size={15} />
+                    </button>
+                    <button type="button" className="air-add air-clear" aria-label={t('Clear the playlist')} title={t('Clear the playlist')} disabled={!items.some((i) => !i.mos)} onClick={() => void clear()}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>,
+          )}
+        </>,
       )}
-      <div className="air-list">
-        {items.map((it, i) => {
-          // Une vidéo du conducteur pas encore là : elle arrive toute seule.
-          const wait = it.mos && !it.clip;
-          return (
-          <div
-            key={it.id}
-            className={`air-row${onLoaded && i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${wait ? ' wait' : it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
-            draggable={r.play}
-            onClick={() => setPick(i)}
-            onDoubleClick={() => r.play && !wait && void cmd('load', { index: i, tab: tabId })}
-            onContextMenu={(e) => rowMenu(e, i)}
-            onDragStart={(e) => {
-              setDrag(i);
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', String(i));
-            }}
-            onDragOver={(e) => {
-              if (drag === null) return;
-              e.preventDefault();
-              setOver(i);
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (drag !== null) move(drag, i);
-              setDrag(null);
-              setOver(null);
-            }}
-            onDragEnd={() => {
-              setDrag(null);
-              setOver(null);
-            }}
-          >
-            {onLoaded && i === curIdx ? (
-              <span className="n">
-                <Play size={10} fill="currentColor" />
-              </span>
-            ) : ro ? (
-              <span className="grip">
-                <GripVertical size={13} />
-              </span>
-            ) : (
-              <span className="n">{i + 1}</span>
-            )}
-            {wait ? (
-              <span className="al">
-                <TriangleAlert size={14} />
-              </span>
-            ) : (
-              <Thumb clip={it.missing ? '' : it.clip} />
-            )}
-            <span className="nm">
-              {it.recording && <i className="air-recdot" />}
-              {it.name || t('Missing clip')}
-            </span>
-            {ro && !it.mos && (
-              <span className="added">
-                <Plus size={11} />
-              </span>
-            )}
-            {wait ? (
-              <span className="nf">{t('Not provided')}</span>
-            ) : (
-            <span className="side">
-            <button
-              type="button"
-              className={`air-tag m-${it.mode}`}
-              disabled={!r.play}
-              title={t('End of the clip')}
-              onClick={(e) => {
-                e.stopPropagation();
-                cycle(i);
-              }}
-            >
-              {MODE_LABEL[it.mode]}
-            </button>
-            <span className="d">{it.recording ? t('REC') : dur(Math.max(0, (it.outMs ?? it.durMs) - (it.inMs ?? 0)))}</span>
-            </span>
-            )}
-          </div>
-          );
-        })}
-        {r.play && (
-          <div className="air-addrow">
-            <button type="button" className="air-add" aria-label={t('Add a clip')} title={t('Add a clip')} onClick={() => openAdd(null)}>
-              <Plus size={15} />
-            </button>
-            <button type="button" className="air-add air-clear" aria-label={t('Clear the playlist')} title={t('Clear the playlist')} disabled={!items.some((i) => !i.mos)} onClick={() => void clear()}>
-              <Trash2 size={14} />
-            </button>
-          </div>
-        )}
-      </div>
       {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
       {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       {adding && <AddDialog clips={clips} replace={adding.at != null} canImport={!!r.clips} onAdd={put} onUpload={(f) => void upload(f)} onClose={() => setAdding(null)} />}
