@@ -1,7 +1,7 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeftToLine, ArrowRightToLine, CalendarClock, Check, Download, GripVertical, Headphones, Link2, Lock, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeftToLine, ArrowRightToLine, CalendarClock, Download, GripVertical, Headphones, Link2, Lock, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
 import { report } from './errors';
@@ -14,7 +14,8 @@ import { Ticker } from './clock';
 import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
 import { usePeek } from './scrub';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Mode, type Sched, type Source, type Spec, type Tab } from './types';
+import { RowMenu } from './menu';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -421,34 +422,16 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     }
     put(ids);
   };
+  // Le clic droit sur un élément : modifier, son mode (en pastilles), remplacer, enlever.
+  const [rowAt, setRowAt] = useState<{ x: number; y: number; id: number } | null>(null);
   const rowMenu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
-    if (!r.play) return;
-    const at = { clientX: e.clientX, clientY: e.clientY };
-    const setMode = (m: Mode) => items[i].mode !== m && void savePlaylist(items.map((it, k) => (k === i ? { ...it, mode: m } : it)));
-    openContextMenu(e, [
-      { note: items[i].name || t('Missing clip') },
-      { label: t('Edit…'), onClick: () => setEdit(items[i]) },
-      {
-        label: t('Playback mode'),
-        side: MODE_LABEL[items[i].mode],
-        onClick: () =>
-          setTimeout(() =>
-            openContextMenu(at, [
-              { note: t('Playback mode') },
-              ...MODES.map((m) => ({ label: MODE_LABEL[m], icon: m === items[i].mode ? <Check size={14} /> : <span className="air-noico" />, onClick: () => setMode(m) })),
-            ]),
-          ),
-      },
-      // Une vidéo du conducteur ne se remplace ni ne s'enlève ici.
-      ...(items[i].mos
-        ? []
-        : [
-            { label: t('Replace…'), onClick: () => openAdd(i) },
-            { label: t('Delete'), danger: true, keys: 'Suppr', onClick: () => remove(i) },
-          ]),
-    ]);
+    if (!r.play || items[i]?.id == null) return;
+    setRowAt({ x: e.clientX, y: e.clientY, id: items[i].id! });
   };
+  const rowIdx = rowAt ? items.findIndex((x) => x.id === rowAt.id) : -1;
+  const rowIt = rowIdx >= 0 ? items[rowIdx] : undefined;
+  const closeRow = useCallback(() => setRowAt(null), []);
 
   // Recorder : ses clips, le plus récent d'abord.
   const mine = clips.filter((c) => c.channel === ch.id);
@@ -650,11 +633,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                   <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} at={() => Math.max(0, outMs - smooth.now())} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
                 </div>
                 <div className="air-barrow">
-                  {onAir && (
-                    <span className="air-lk" title={t('On air: Alt + drag')}>
-                      <Lock size={12} />
-                    </span>
-                  )}
+                  {/* Toujours là (caché hors antenne) : la barre ne bouge pas quand il apparaît. */}
+                  <span className={`air-lk${onAir ? '' : ' off'}`} title={onAir ? t('On air: Alt + drag') : undefined}>
+                    <Lock size={12} />
+                  </span>
                   <div ref={barRef} className={`air-bar${onAir ? ' locked' : ''}`} title={onAir ? t('On air: Alt + drag') : undefined} onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
                     {loaded && (
                       <>
@@ -860,6 +842,26 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
       )}
       {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
       {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+      {rowAt && rowIt && (
+        <RowMenu
+          x={rowAt.x}
+          y={rowAt.y}
+          title={rowIt.name || t('Missing clip')}
+          mode={rowIt.mode}
+          onMode={(m) => void savePlaylist(items.map((it) => (it.id === rowIt.id ? { ...it, mode: m } : it)))}
+          onClose={closeRow}
+          acts={[
+            { label: t('Edit…'), onClick: () => setEdit(rowIt) },
+            // Une vidéo du conducteur ne se remplace ni ne s'enlève ici.
+            ...(rowIt.mos
+              ? []
+              : [
+                  { label: t('Replace…'), onClick: () => openAdd(rowIdx) },
+                  { label: t('Delete'), danger: true, keys: 'Suppr', onClick: () => remove(rowIdx) },
+                ]),
+          ]}
+        />
+      )}
       {adding && <AddDialog clips={clips} replace={adding.at != null} canImport={!!r.clips} onAdd={put} onUpload={(f) => void upload(f)} onClose={() => setAdding(null)} />}
     </section>
   );

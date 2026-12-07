@@ -1,7 +1,7 @@
 // La coquille d'Air : barre du haut (écoute, heure du serveur), les players en colonnes et
 // les recorders empilés.
 import { useEffect, useRef, useState } from 'react';
-import { CircleDot, Film, Headphones, Keyboard, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
+import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -87,6 +87,15 @@ function Main({ me }: { me: Me }) {
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   }, [big]);
+  // Un clic hors d'une voie (et hors d'un menu ou d'une fenêtre) : plus de voie choisie.
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const tg = e.target as Element | null;
+      if (!tg?.closest('.air-ch, .air-big, .st-modal, .st-ctx-menu, .st-menu, .st-toast')) setSel(null);
+    };
+    document.addEventListener('pointerdown', down);
+    return () => document.removeEventListener('pointerdown', down);
+  }, []);
   const setView = (v: View) => {
     setViewState(v);
     try {
@@ -191,12 +200,6 @@ function Main({ me }: { me: Me }) {
         end={
           <>
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
-            {sel && chans.some((c) => c.id === sel) && (
-              <span className="air-kb" title={t('Keyboard')}>
-                <Keyboard size={14} />
-                <b>{sel}</b>
-              </span>
-            )}
             <SoloBar id={solo} />
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
