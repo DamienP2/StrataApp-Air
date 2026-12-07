@@ -1,7 +1,7 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Check, Download, GripVertical, Headphones, Link2, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, CalendarClock, Check, Download, GripVertical, Headphones, Link2, Lock, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
 import { report } from './errors';
@@ -253,8 +253,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
         void cmd('seek', { ms });
       }, 120 - (t - sc.last));
   };
+  // À l'antenne, la tête ne bouge qu'avec Alt (chaque mouvement passe à l'antenne).
+  const onAir = statusOf(ch)[1] === 'onair';
   const scrubDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!loaded || !a.play || length <= 0 || e.button !== 0) return;
+    if (!loaded || !a.play || length <= 0 || e.button !== 0 || (onAir && !e.altKey)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     scrub.current = { last: 0, timer: 0 };
     const ms = within(e.clientX);
@@ -310,6 +312,13 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     e.preventDefault();
     e.stopPropagation();
     if (a.play && loaded) void cmd(which === 'in' ? 'clearIn' : 'clearOut');
+  };
+  // Aller au IN, au OUT (sa dernière image) ; à l'antenne, avec Alt.
+  const goTo = (which: 'in' | 'out') => (e: React.MouseEvent) => {
+    if (!loaded || !a.play || (onAir && !e.altKey)) return;
+    const ms = which === 'in' ? inMs : Math.max(inMs, Math.round(outMs - step));
+    smooth.hold(ms, true);
+    void cmd('seek', { ms });
   };
   const shownIn = mark?.which === 'in' ? mark.ms : inMs;
   const shownOut = mark?.which === 'out' ? mark.ms : outMs;
@@ -637,43 +646,64 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
 
               <div className="air-ctrl">
                 <div className="air-tc">
-                  {large && loaded && (
-                    <span className="air-iov">
-                      <span><b className="in">IN</b> {tc(shownIn, fps)}</span>
-                      <span><b className="out">OUT</b> {tc(shownOut, fps)}</span>
-                    </span>
-                  )}
                   <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} at={() => Math.max(0, smooth.now() - inMs)} fmt={(v) => tc(v, fps)} />
                   <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} at={() => Math.max(0, outMs - smooth.now())} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
                 </div>
-                <div ref={barRef} className="air-bar" onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
-                  {loaded && (
-                    <>
-                      <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
-                      <div ref={doneRef} className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
-                      {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
-                      {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
-                      <div ref={headRef} className="head" />
-                      {(['in', 'out'] as const).map((w) => (
-                        <div
-                          key={w}
-                          className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
-                          style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
-                          title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
-                          onPointerEnter={() => a.play && peek.prepare()}
-                          onPointerDown={grab(w)}
-                          onPointerMove={slide}
-                          onPointerUp={drop}
-                          onPointerCancel={() => {
-                            peek.end();
-                            setMark(null);
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                          onContextMenu={clearMark(w)}
-                        />
-                      ))}
-                    </>
+                <div className="air-barrow">
+                  {onAir && (
+                    <span className="air-lk" title={t('On air: Alt + drag')}>
+                      <Lock size={12} />
+                    </span>
                   )}
+                  <div ref={barRef} className={`air-bar${onAir ? ' locked' : ''}`} title={onAir ? t('On air: Alt + drag') : undefined} onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
+                    {loaded && (
+                      <>
+                        <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
+                        <div ref={doneRef} className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
+                        {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
+                        {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
+                        <div ref={headRef} className="head" />
+                        {(['in', 'out'] as const).map((w) => (
+                          <div
+                            key={w}
+                            className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
+                            style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
+                            title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
+                            onPointerEnter={() => a.play && peek.prepare()}
+                            onPointerDown={grab(w)}
+                            onPointerMove={slide}
+                            onPointerUp={drop}
+                            onPointerCancel={() => {
+                              peek.end();
+                              setMark(null);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            onContextMenu={clearMark(w)}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="air-io">
+                  <span className="g">
+                    <button type="button" className="go" aria-label={t('Go to IN')} title={onAir ? `${t('Go to IN')} · Alt` : t('Go to IN')} disabled={!a.play || !loaded} onClick={goTo('in')}>
+                      <ArrowLeftToLine size={large ? 17 : 13} />
+                    </button>
+                    <button type="button" className="mk" title={t('IN here · right click: clear')} disabled={!a.play || !loaded} onClick={() => void cmd('in')} onContextMenu={clearMark('in')}>
+                      <b className="in">IN</b>
+                      <span className={play?.inMs == null ? 'unset' : ''}>{loaded ? tc(shownIn, fps) : '--:--:--:--'}</span>
+                    </button>
+                  </span>
+                  <span className="g">
+                    <button type="button" className="mk" title={t('OUT here · right click: clear')} disabled={!a.play || !loaded} onClick={() => void cmd('out')} onContextMenu={clearMark('out')}>
+                      <b className="out">OUT</b>
+                      <span className={play?.outMs == null ? 'unset' : ''}>{loaded ? tc(shownOut, fps) : '--:--:--:--'}</span>
+                    </button>
+                    <button type="button" className="go" aria-label={t('Go to OUT')} title={onAir ? `${t('Go to OUT')} · Alt` : t('Go to OUT')} disabled={!a.play || !loaded} onClick={goTo('out')}>
+                      <ArrowRightToLine size={large ? 17 : 13} />
+                    </button>
+                  </span>
                 </div>
                 <div className="air-btns">
                   <button type="button" className="air-btn" aria-label={t('Previous')} title={t('Previous')} disabled={!a.play || !loadedItems.length} onClick={() => void cmd('prev')}>
@@ -772,10 +802,20 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                     ) : (
                       <Thumb clip={it.missing ? '' : it.clip} />
                     )}
-                    <span className="nm">
-                      {it.recording && <i className="air-recdot" />}
-                      {it.name || t('Missing clip')}
-                    </span>
+                    {col(
+                      'air-nm2',
+                      <>
+                        <span className="nm">
+                          {it.recording && <i className="air-recdot" />}
+                          {it.name || t('Missing clip')}
+                        </span>
+                        {large && (it.inMs != null || it.outMs != null) && (
+                          <small className="io">
+                            {tc(it.inMs ?? 0, fps)} → {it.outMs != null ? tc(it.outMs, fps) : '—'}
+                          </small>
+                        )}
+                      </>,
+                    )}
                     {ro && !it.mos && (
                       <span className="added">
                         <Plus size={11} />
@@ -785,11 +825,6 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                       <span className="nf">{t('Not provided')}</span>
                     ) : (
                     <span className="side">
-                    {large && (it.inMs != null || it.outMs != null) && (
-                      <span className="io">
-                        {tc(it.inMs ?? 0, fps)} → {it.outMs != null ? tc(it.outMs, fps) : '—'}
-                      </span>
-                    )}
                     <button
                       type="button"
                       className={`air-tag m-${it.mode}`}

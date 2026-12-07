@@ -459,10 +459,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ch.large .air-tc { align-items: center; gap: 18px; }
 .air-ch.large .air-tc .mono-small, .air-ch.large .air-tc .small { font-size: 15px; color: var(--text-2); }
 .air-ch.large .air-tc .big { margin-left: auto; font-size: 40px; line-height: 1; letter-spacing: -.01em; }
-.air-iov { display: flex; gap: 8px; font-family: var(--mono); font-size: 12.5px; }
-.air-iov > span { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); }
-.air-iov .in { color: #5ab0ff; }
-.air-iov .out { color: #ffb020; }
 .air-ch.large .air-bar { height: 22px; }
 .air-ch.large .air-btns .air-btn { height: 46px; }
 .air-ch.large .air-name { height: 38px; font-size: 14px; }
@@ -475,7 +471,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ch.large .air-row .air-th { width: 64px; height: 36px; }
 .air-ch.large .air-row .side { flex-direction: row; align-items: center; gap: 12px; }
 .air-ch.large .air-row .d { font-size: 12.5px; min-width: 46px; text-align: right; }
-.air-ch.large .air-row .io { font-family: var(--mono); font-size: 11px; color: var(--text-3); white-space: nowrap; }
 .air-row .rectag { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--live); }
 .air-row .act { display: flex; gap: 2px; flex: none; }
 .air-row .act .air-ico { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
@@ -485,3 +480,33 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-none { margin: 8px 4px; font-size: 12.5px; color: var(--text-3); }
 @media (max-width: 900px) { .air-bbody { grid-template-columns: minmax(0, 1fr); overflow: auto; } .air-br { border-left: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 1440px) { .air-title { position: static; transform: none; } }
+
+/* La voie choisie (le clavier la commande) : sa lettre inversée, un trait en haut. */
+.air-ch.sel { box-shadow: inset 0 3px 0 var(--text); }
+.air-ch.sel .air-letter { background: var(--text); color: var(--bg); border-radius: 7px; padding: 3px 9px 4px; font-weight: 500; }
+.air-kb { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 7px; background: var(--panel-3); color: var(--text-2); font-size: 12.5px; }
+.air-kb b { color: var(--text); font-size: 14px; }
+
+/* IN / OUT sous la barre : aller au point, le poser à la tête. */
+.air-barrow { display: flex; align-items: center; gap: 6px; }
+.air-barrow .air-bar { flex: 1; min-width: 0; }
+.air-bar.locked { cursor: not-allowed; }
+.air-lk { display: inline-grid; place-items: center; color: var(--text-3); flex: none; }
+.air-io { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+.air-io .g { display: flex; gap: 2px; min-width: 0; }
+.air-io .g:last-child { margin-left: auto; }
+.air-io button { height: 26px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-family: var(--mono); font-size: 11px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; cursor: pointer; white-space: nowrap; }
+.air-io button:hover:not(:disabled) { background: var(--panel-3); }
+.air-io button:disabled { cursor: default; opacity: .55; }
+.air-io .g button:first-child { border-radius: 6px 0 0 6px; }
+.air-io .g button:last-child { border-radius: 0 6px 6px 0; }
+.air-io .go { color: var(--text-2); padding: 0 6px; }
+.air-io b { font-family: var(--font); font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+.air-io b.in { color: #5ab0ff; }
+.air-io b.out { color: #ffb020; }
+.air-io .unset { color: var(--text-3); }
+.air-ch.large .air-io button { height: 34px; font-size: 13px; padding: 0 12px; }
+.air-ch.large .air-io .go { padding: 0 10px; }
+.air-ch.large .air-io b { font-size: 11.5px; }
+.air-nm2 { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.air-nm2 .io { font-family: var(--mono); font-size: 11px; color: var(--text-3); white-space: nowrap; }
