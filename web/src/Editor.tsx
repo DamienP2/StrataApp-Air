@@ -9,6 +9,7 @@ import { friendly } from './errors';
 import { MODE_LABEL } from './Dialogs';
 import { onPhones, phones, setPhones, setSolo, solo } from './live';
 import { Glide } from './playhead';
+import { seekVideo, useScrub } from './scrub';
 import { MODES, tc, type Clip, type Item, type Mode } from './types';
 
 interface Proxy {
@@ -65,61 +66,6 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
     };
   }, [video, on]);
   return { read, gain, mix };
-}
-
-const SCRUB_RATE = 12000;
-const GRAIN = 0.09;
-
-/** Le son sous la tête de lecture, vidéo arrêtée : un grain du son du clip à chaque déplacement. */
-function useScrub(clip: string, mix: React.RefObject<GainNode | null>) {
-  const busy = useRef(false);
-  const next = useRef<number | null>(null);
-  const last = useRef<AudioBufferSourceNode | null>(null);
-  const play = useCallback(
-    async (ms: number) => {
-      const m = mix.current;
-      if (!m || m.context.state !== 'running') return;
-      if (busy.current) {
-        next.current = ms;
-        return;
-      }
-      busy.current = true;
-      try {
-        const n = Math.round(GRAIN * SCRUB_RATE);
-        const a = Math.floor((ms / 1000) * SCRUB_RATE) * 4;
-        const r = await fetch(`/api/clips/${clip}/scrub.pcm`, { headers: { Range: `bytes=${a}-${a + n * 4 - 1}` } });
-        if (!r.ok) return;
-        const raw = new Int16Array((await r.arrayBuffer()).slice(0, n * 4));
-        const len = raw.length >> 1;
-        if (!len || mix.current !== m) return;
-        const ctx = m.context;
-        const buf = ctx.createBuffer(2, len, SCRUB_RATE);
-        const fade = Math.min(len >> 2, Math.round(0.006 * SCRUB_RATE));
-        for (let c = 0; c < 2; c++) {
-          const d = buf.getChannelData(c);
-          for (let i = 0; i < len; i++) {
-            const e = Math.min(1, i / fade, (len - 1 - i) / fade);
-            d[i] = (raw[i * 2 + c] / 32768) * e;
-          }
-        }
-        last.current?.stop();
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(m);
-        src.start();
-        last.current = src;
-      } catch {
-        // Pas de son : la tête reste muette.
-      } finally {
-        busy.current = false;
-        const q = next.current;
-        next.current = null;
-        if (q != null) void play(q);
-      }
-    },
-    [clip, mix],
-  );
-  return play;
 }
 
 export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave: (i: Item) => void; onClose: () => void }) {
@@ -236,7 +182,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       const o = outRef.current;
       if (o != null && !v.paused && ms >= o - frame / 2) {
         v.pause();
-        v.currentTime = o / 1000 + 0.0005;
+        seekVideo(v, o);
         glide.current!.set(o, false, now);
         setPos(o);
         return;
@@ -298,10 +244,13 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     return () => cancelAnimationFrame(id);
   }, []);
 
+  // Une image demandée, avec son grain de son ; `drag` : pendant un glissé (le même point n'y refait
+  // pas son grain) ; `drop` : lâché, à l'image près et sans grain.
+  const lastAt = useRef<number | null>(null);
   const seek = useCallback(
-    (ms: number) => {
+    (ms: number, how?: 'drag' | 'drop') => {
       const m = Math.min(Math.max(0, durMs - frame), Math.max(0, ms));
-      // Au début de son image (un rien après, pour la montrer elle).
+      // Au début de son image.
       const f = Math.floor((m * fps) / 1000 + 1e-6);
       const at = (f * 1000) / fps;
       glide.current!.set(at, false, performance.now());
@@ -310,12 +259,12 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       if (v) {
         const was = !v.paused;
         v.pause();
-        v.currentTime = at / 1000 + 0.0005;
-        if (!was) {
-          gainAt(at);
-          void grain(at);
-        }
+        seekVideo(v, at, how === 'drag');
+        gainAt(at);
+        if (!was && !how) void grain.play(at);
+        if (!was && how === 'drag' && at !== lastAt.current) void grain.play(at);
       }
+      lastAt.current = at;
     },
     [durMs, frame, fps, gainAt, grain],
   );
@@ -324,8 +273,8 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     if (!v || !px?.ready) return;
     const pos = posRef.current;
     if (!v.paused) return seek(v.currentTime * 1000);
-    if (outMs != null && pos >= outMs - frame) v.currentTime = (inMs ?? 0) / 1000 + 0.0005;
-    else if (pos >= durMs - frame) v.currentTime = 0;
+    if (outMs != null && pos >= outMs - frame) seekVideo(v, inMs ?? 0);
+    else if (pos >= durMs - frame) seekVideo(v, 0);
     void v.play().catch(() => {});
   }, [px?.ready, seek, outMs, inMs, pos, durMs, frame]);
   const setInAt = useCallback(() => {
@@ -390,26 +339,32 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     return () => removeEventListener('keydown', key, true);
   }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt]);
 
-  // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points.
+  // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points, et la tête les suit
+  // (l'image et le son du point, comme un logiciel de montage) ; lâchée, à l'image près.
   const snap = (ms: number) => Math.round((Math.min(durMs, Math.max(0, ms)) * fps) / 1000) * (1000 / fps);
   const msAt = (e: React.PointerEvent, lane: Element) => {
     const r = lane.getBoundingClientRect();
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * durMs;
   };
-  const grab = (e: React.PointerEvent<HTMLElement>, set: (ms: number) => void) => {
+  const grab = (e: React.PointerEvent<HTMLElement>, set: (ms: number, how?: 'drag' | 'drop') => void) => {
     e.stopPropagation();
     e.preventDefault();
     const lane = e.currentTarget.closest('.air-lane');
     if (!lane) return;
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => set(msAt(ev as unknown as React.PointerEvent, lane));
+    let at: number | null = null;
+    const move = (ev: PointerEvent) => set((at = msAt(ev as unknown as React.PointerEvent, lane)), 'drag');
     const up = () => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      grain.stop();
+      if (at != null) set(at, 'drop');
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
   };
   const scrub = (e: React.PointerEvent<HTMLDivElement>) => {
     seek(msAt(e, e.currentTarget));
@@ -417,29 +372,35 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   };
   const vA = inMs ?? 0;
   const vB = outMs ?? durMs;
-  const setV = (which: 'in' | 'out') => (ms: number) => {
+  // Le point posé, puis montré : l'image du IN, la dernière avant le OUT.
+  const show = (which: 'in' | 'out', p: number, how?: 'drag' | 'drop') => seek(which === 'in' ? p : p - frame, how);
+  const setV = (which: 'in' | 'out') => (ms: number, how?: 'drag' | 'drop') => {
     const m = snap(ms);
-    if (which === 'in') setIn(m < vB - frame ? (m > 0 ? m : null) : vB - frame);
+    const p = which === 'in' ? (m < vB - frame ? m : vB - frame) : m > vA + frame ? m : vA + frame;
+    if (which === 'in') setIn(p > 0 ? p : null);
     else setOut(m > vA + frame ? (m < durMs - frame / 2 ? m : null) : vA + frame);
+    show(which, p, how);
   };
-  const setA = (which: 'in' | 'out') => (ms: number) => {
+  const setA = (which: 'in' | 'out') => (ms: number, how?: 'drag' | 'drop') => {
     const m = snap(ms);
     if (linked) {
       setAIn(inMs);
       setAOut(outMs);
       setLinked(false);
     }
-    if (which === 'in') setAIn(m < audB - frame ? (m > 0 ? m : null) : audB - frame);
+    const p = which === 'in' ? (m < audB - frame ? m : audB - frame) : m > audA + frame ? m : audA + frame;
+    if (which === 'in') setAIn(p > 0 ? p : null);
     else setAOut(m > audA + frame ? (m < durMs - frame / 2 ? m : null) : audA + frame);
+    show(which, p, how);
   };
   const pct = (ms: number) => `${durMs ? Math.min(100, Math.max(0, (ms / durMs) * 100)) : 0}%`;
-  const lane = (kind: 'v' | 'a', a: number, b: number, set: (w: 'in' | 'out') => (ms: number) => void, wave?: number[]) => (
+  const lane = (kind: 'v' | 'a', a: number, b: number, set: (w: 'in' | 'out') => (ms: number, how?: 'drag' | 'drop') => void, wave?: number[]) => (
     <div className={`air-lane ${kind}`} onPointerDown={scrub}>
       {kind === 'v' ? <span className="air-strip" /> : wave && <Wave peaks={wave} />}
       <span className="air-off" style={{ left: 0, width: pct(a) }} />
       <span className="air-off" style={{ left: pct(b), right: 0 }} />
-      <span className="air-h" style={{ left: pct(a) }} onPointerDown={(e) => grab(e, set('in'))} />
-      <span className="air-h" style={{ left: pct(b) }} onPointerDown={(e) => grab(e, set('out'))} />
+      <span className="air-h" style={{ left: pct(a) }} onPointerDown={(e) => (grab(e, set('in')), show('in', a))} />
+      <span className="air-h" style={{ left: pct(b) }} onPointerDown={(e) => (grab(e, set('out')), show('out', b))} />
     </div>
   );
 

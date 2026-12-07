@@ -13,6 +13,7 @@ import { Editor } from './Editor';
 import { Ticker } from './clock';
 import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
+import { usePeek } from './scrub';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec } from './types';
 
 interface Props {
@@ -39,8 +40,8 @@ async function run(p: Promise<unknown>) {
   }
 }
 
-/** L'image de la voie en direct, et ses niveaux. */
-export function Screen({ id, children }: { id: string; children?: ReactNode }) {
+/** L'image de la voie en direct, et ses niveaux (`over` : une image par-dessus, sous les niveaux). */
+export function Screen({ id, over, children }: { id: string; over?: ReactNode; children?: ReactNode }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ok, setOk] = useState(false);
   useEffect(() => {
@@ -70,6 +71,7 @@ export function Screen({ id, children }: { id: string; children?: ReactNode }) {
   return (
     <div className="air-screen">
       <canvas ref={canvas} style={{ visibility: ok ? 'visible' : 'hidden' }} />
+      {over}
       <VuLive read={() => levels[id] ?? []} size="compact" overlay className="air-vu" />
       {children}
     </div>
@@ -205,21 +207,31 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     smooth.hold(ms, true);
     seekTo(ms, true);
   };
-  // IN / OUT : déplacés sur la barre (clic droit : effacés).
+  // IN / OUT : déplacés sur la barre (clic droit : effacés) ; glissés, leur image et leur son au
+  // poste (la copie légère par-dessus l'aperçu), la sortie du player n'en sait rien.
   const [mark, setMark] = useState<{ which: 'in' | 'out'; ms: number } | null>(null);
+  const step = 1000 / Math.max(1, fps);
+  const peek = usePeek(loaded ? (cur?.clip ?? '') : '', (ms) => (cur?.audioInMs == null || ms >= cur.audioInMs) && (cur?.audioOutMs == null || ms < cur.audioOutMs));
+  // L'image d'un point : celle du IN, la dernière avant le OUT.
+  const peekAt = (which: 'in' | 'out', ms: number) => peek.show(Math.max(0, which === 'in' ? ms : ms - step));
   const grab = (which: 'in' | 'out') => (e: React.PointerEvent<HTMLDivElement>) => {
     if (!loaded || !a.play || e.button !== 0) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setMark({ which, ms: which === 'in' ? inMs : outMs });
+    const ms = which === 'in' ? inMs : outMs;
+    setMark({ which, ms });
+    peek.prepare(true);
+    peekAt(which, ms);
   };
   const slide = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!mark) return;
-    const ms = msAt(e.clientX);
-    const step = 1000 / Math.max(1, fps);
-    setMark({ ...mark, ms: mark.which === 'in' ? Math.min(ms, outMs - step) : Math.max(ms, inMs + step) });
+    const x = msAt(e.clientX);
+    const ms = mark.which === 'in' ? Math.min(x, outMs - step) : Math.max(x, inMs + step);
+    setMark({ ...mark, ms });
+    peekAt(mark.which, ms);
   };
   const drop = () => {
+    peek.end();
     if (!mark) return;
     const m = mark;
     setTimeout(() => setMark(null), 0);
@@ -408,7 +420,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   );
   const screen = (
     <div className="air-video">
-      <Screen id={ch.id}>
+      <Screen id={ch.id} over={player && peek.el}>
         {!player && <span className={`dot${rec.active ? ' on' : ''}`} />}
         <span className="cap">{caption}</span>
         <span className="air-tools">
@@ -488,10 +500,14 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                   className={`mk ${w}${mark?.which === w ? ' on' : ''}${a.play ? '' : ' ro'}`}
                   style={{ left: `${pct(w === 'in' ? shownIn : shownOut)}%` }}
                   title={`${w.toUpperCase()} ${tc(w === 'in' ? shownIn : shownOut, fps)}`}
+                  onPointerEnter={() => a.play && peek.prepare()}
                   onPointerDown={grab(w)}
                   onPointerMove={slide}
                   onPointerUp={drop}
-                  onPointerCancel={() => setMark(null)}
+                  onPointerCancel={() => {
+                    peek.end();
+                    setMark(null);
+                  }}
                   onClick={(e) => e.stopPropagation()}
                   onContextMenu={clearMark(w)}
                 />
