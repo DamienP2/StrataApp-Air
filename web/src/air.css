@@ -89,6 +89,8 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 /* Le direct : image, niveaux. */
 .air-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .air-screen .air-vu { position: absolute; right: 4px; top: 4px; bottom: 4px; }
+/* Le IN / OUT glissé d'un player : sa copie légère par-dessus l'aperçu. */
+.air-screen .air-peek { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05060a; pointer-events: none; }
 .air-recdot { display: inline-block; width: 7px; height: 7px; border-radius: 4px; background: var(--live); margin-right: 6px; vertical-align: 1px; }
 
 /* Écoute seule, vue large. */
