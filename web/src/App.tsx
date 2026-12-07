@@ -1,5 +1,5 @@
-// La coquille d'Air : barre du haut (écoute, heure du serveur), les players en colonnes et
-// les recorders empilés.
+// La coquille d'Air : barre du haut (écoute, heure du serveur), une colonne de largeur fixe par
+// voie (players, puis recorders).
 import { useEffect, useRef, useState } from 'react';
 import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
@@ -173,10 +173,11 @@ function Main({ me }: { me: Me }) {
   const chans = visible(st?.channels ?? [], me.user.station);
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
-  const panel = (c: Channel, large = false) => (
+  const panel = (c: Channel, large = false, compact = false) => (
     <ChannelPanel
       key={c.id}
       large={large}
+      compact={compact}
       onExpand={large ? undefined : () => setBig(c.id)}
       onClose={large ? () => setBig(null) : undefined}
       ch={c}
@@ -232,18 +233,11 @@ function Main({ me }: { me: Me }) {
         {view === 'clips' ? (
           <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
         ) : (
-          (() => {
-            const ps = view === 'recs' ? [] : players;
-            const rs = view === 'players' ? [] : recs;
-            // Recorders seuls : une colonne par recorder, comme les players.
-            const cols = view === 'recs' ? rs.length : ps.length + (rs.length ? 1 : 0);
-            return (
-              <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, cols)}, minmax(0, 1fr))` }}>
-                {ps.map((c) => panel(c))}
-                {view === 'recs' ? rs.map((c) => panel(c)) : rs.length > 0 && <div className={`air-recs${ps.length ? '' : ' wide'}`}>{rs.map((c) => panel(c))}</div>}
-              </main>
-            );
-          })()
+          // Une colonne de largeur fixe par voie ; Tout : toutes les voies, en colonnes étroites.
+          <main className={`air-grid cols${view === 'all' ? ' all' : ''}`}>
+            {(view === 'recs' ? [] : players).map((c) => panel(c, false, view === 'all'))}
+            {(view === 'players' ? [] : recs).map((c) => panel(c, false, view === 'all'))}
+          </main>
         )}
       </div>
       {big && chans.some((c) => c.id === big) && (

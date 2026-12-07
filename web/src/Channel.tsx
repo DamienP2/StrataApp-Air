@@ -1,5 +1,5 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
-// d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
+// d'un player ; un recorder tient en une carte, à la hauteur de son contenu.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, CalendarClock, Download, GripVertical, Headphones, Link2, Lock, Maximize2, Plus, Send, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert, X } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
@@ -39,6 +39,8 @@ interface Props {
   profiles?: Spec[];
   /** Les players montrés (où déplacer un élément). */
   players?: Channel[];
+  /** En colonne étroite (la page Tout). */
+  compact?: boolean;
 }
 
 /** L'élément glissé (d'une playlist à une autre, d'un player à un autre). */
@@ -52,7 +54,7 @@ async function run(p: Promise<unknown>) {
   }
 }
 
-/** L'image de la voie en direct, et ses niveaux (`over` : une image par-dessus, sous les niveaux). */
+/** L'image de la voie en direct (`over` : une image par-dessus). */
 export function Screen({ id, over, children }: { id: string; over?: ReactNode; children?: ReactNode }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ok, setOk] = useState(false);
@@ -84,8 +86,20 @@ export function Screen({ id, over, children }: { id: string; over?: ReactNode; c
     <div className="air-screen">
       <canvas ref={canvas} style={{ visibility: ok ? 'visible' : 'hidden' }} />
       {over}
-      <VuLive read={() => levels[id] ?? []} size="compact" overlay className="air-vu" />
       {children}
+    </div>
+  );
+}
+
+/** À droite de l'image : l'écoute seule et les niveaux. */
+function Meter({ id, solo, onSolo }: { id: string; solo: boolean; onSolo: () => void }) {
+  const read = useCallback(() => levels[id] ?? [], [id]);
+  return (
+    <div className="air-meter">
+      <button type="button" className={`air-hp${solo ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={onSolo}>
+        <Headphones size={13} />
+      </button>
+      <VuLive read={read} size="compact" className="air-vu" />
     </div>
   );
 }
@@ -118,7 +132,7 @@ export function Ident({ ch, title }: { ch: Channel; title?: string }) {
         <span className="air-letter">{ch.id}</span>
         <span className={`air-kind ${player ? 'p' : 'r'}`}>
           {player ? <Play size={9} fill="currentColor" strokeWidth={0} /> : <i />}
-          {player ? 'PLAYER' : 'RECORDER'}
+          <span className="kw">{player ? 'PLAYER' : 'RECORDER'}</span>
         </span>
       </span>
       <span className="grow" />
@@ -137,7 +151,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose, compact }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -160,8 +174,16 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const tabName = (x: Tab) => x.name || t('Playlist');
   // L'onglet ouvert reste visible dans la barre qui défile.
   const strip = useRef<HTMLDivElement>(null);
+  // (Sans scrollIntoView : la page, qui défile de côté, ne bouge pas.)
   useEffect(() => {
-    strip.current?.querySelector('.air-pltab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const s = strip.current;
+    const on = s?.querySelector('.air-pltab.on');
+    if (!s || !on) return;
+    const a = s.getBoundingClientRect();
+    const b = on.getBoundingClientRect();
+    // À droite, la place du « + » qui reste collé au bout.
+    if (b.left < a.left) s.scrollLeft -= a.left - b.left;
+    else if (b.right > a.right - 30) s.scrollLeft += b.right - (a.right - 30);
   }, [tabId, tabs.length]);
   const editTabs = async (op: object) => {
     try {
@@ -540,16 +562,14 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     openContextMenu(e, [{ label: t('Unload'), disabled: !r.play || play?.state === 'playing' || (shownOnAir && !ch.air), onClick: () => void cmd('unload') }]);
   };
   const screen = (
-    <div className="air-video" onContextMenu={screenMenu}>
-      <Screen id={ch.id} over={player && peek.el}>
-        {!player && <span className={`dot${rec.active ? ' on' : ''}`} />}
-        <span className="cap">{caption}</span>
-        <span className="air-tools">
-          <button type="button" className={`air-ico${solo ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={onSolo}>
-            <Headphones size={14} />
-          </button>
-        </span>
-      </Screen>
+    <div className="air-media">
+      <div className="air-video" onContextMenu={screenMenu}>
+        <Screen id={ch.id} over={player && peek.el}>
+          {!player && <span className={`dot${rec.active ? ' on' : ''}`} />}
+          <span className="cap">{caption}</span>
+        </Screen>
+      </div>
+      <Meter id={ch.id} solo={solo} onSolo={onSolo} />
     </div>
   );
 
@@ -584,7 +604,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
 
   if (!player)
     return (
-      <section className={`air-ch rec${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect} onContextMenu={recMenu}>
+      <section className={`air-ch rec${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}${compact ? ' xs' : ''}`} onMouseDown={onSelect} onContextMenu={recMenu}>
         {header}
         {col(
           'air-bbody',
@@ -648,7 +668,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     );
 
   return (
-    <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect}>
+    <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}${compact ? ' xs' : ''}`} onMouseDown={onSelect}>
       {large && header}
       {col(
         'air-bbody',
@@ -703,9 +723,11 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                 </div>
                 <div className="air-io">
                   <span className="g">
-                    <button type="button" className="go" aria-label={t('Go to IN')} title={onAir ? `${t('Go to IN')} · Alt` : t('Go to IN')} disabled={!a.play || !loaded} onClick={goTo('in')}>
-                      <ArrowLeftToLine size={large ? 17 : 13} />
-                    </button>
+                    {!compact && (
+                      <button type="button" className="go" aria-label={t('Go to IN')} title={onAir ? `${t('Go to IN')} · Alt` : t('Go to IN')} disabled={!a.play || !loaded} onClick={goTo('in')}>
+                        <ArrowLeftToLine size={large ? 17 : 13} />
+                      </button>
+                    )}
                     <button type="button" className="mk" title={t('IN here · right click: clear')} disabled={!a.play || !loaded} onClick={() => void cmd('in')} onContextMenu={clearMark('in')}>
                       <b className="in">IN</b>
                       <span className={play?.inMs == null ? 'unset' : ''}>{loaded ? tc(shownIn, fps) : '--:--:--:--'}</span>
@@ -716,9 +738,11 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                       <b className="out">OUT</b>
                       <span className={play?.outMs == null ? 'unset' : ''}>{loaded ? tc(shownOut, fps) : '--:--:--:--'}</span>
                     </button>
-                    <button type="button" className="go" aria-label={t('Go to OUT')} title={onAir ? `${t('Go to OUT')} · Alt` : t('Go to OUT')} disabled={!a.play || !loaded} onClick={goTo('out')}>
-                      <ArrowRightToLine size={large ? 17 : 13} />
-                    </button>
+                    {!compact && (
+                      <button type="button" className="go" aria-label={t('Go to OUT')} title={onAir ? `${t('Go to OUT')} · Alt` : t('Go to OUT')} disabled={!a.play || !loaded} onClick={goTo('out')}>
+                        <ArrowRightToLine size={large ? 17 : 13} />
+                      </button>
+                    )}
                   </span>
                 </div>
                 <div className="air-btns">
@@ -853,7 +877,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                         <TriangleAlert size={14} />
                       </span>
                     ) : (
-                      <Thumb clip={it.missing ? '' : it.clip} />
+                      !compact && <Thumb clip={it.missing ? '' : it.clip} />
                     )}
                     {col(
                       'air-nm2',

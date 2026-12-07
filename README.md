@@ -1,8 +1,8 @@
 # Strata Air
 
 Les players et les recorders de production d'un serveur Strata : de 1 à 8 voies (A à H), chacune
-**player** ou **recorder** ; les players côte à côte, les recorders empilés dans la dernière
-colonne. Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
+**player** ou **recorder**, chacune dans une colonne de largeur fixe (Players, Recorders ; Tout :
+toutes les voies sur une rangée, en colonnes étroites). Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
 PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type, sa sortie ou
 sa source.
 
@@ -38,7 +38,7 @@ sa source.
   XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
   pas n'entre pas dans la playlist (un avertissement le dit).
-- **Le direct** de chaque voie (image à 25 i/s, vumètre) ; une voie écoutée seule dans le
+- **Le direct** de chaque voie (image à 25 i/s ; à sa droite, l'écoute seule et le vumètre) ; une voie écoutée seule dans le
   navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Un recorder
   écouté seul a son image calée sur le son. Une seule
   écoute à la fois : la fenêtre de montage la prend, et la rend en se fermant.
