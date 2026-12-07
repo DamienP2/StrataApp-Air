@@ -45,10 +45,10 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-tc .big { font-size: 20px; font-weight: 600; }
 .air-tc .big.rec { color: var(--t-red); }
 
-.air-bar { position: relative; height: 8px; border-radius: 4px; background: var(--line); cursor: pointer; }
+.air-bar { position: relative; height: 8px; border-radius: 4px; background: var(--line); cursor: pointer; touch-action: none; }
 .air-bar .zone { position: absolute; top: 0; bottom: 0; background: var(--accent-soft); border-radius: 4px; }
 .air-bar .done { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 4px; }
-.air-bar .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; z-index: 2; pointer-events: none; }
+.air-bar .head { position: absolute; left: -1px; top: -4px; bottom: -4px; width: 2px; background: #fff; z-index: 2; pointer-events: none; will-change: transform; }
 .air-bar .cut { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(0,0,0,.55) 0 3px, rgba(0,0,0,.35) 3px 6px); border-radius: 4px; pointer-events: none; }
 .air-bar .mk { position: absolute; top: -6px; bottom: -6px; width: 9px; margin-left: -4px; z-index: 3; cursor: ew-resize; touch-action: none; }
 .air-bar .mk::before { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; background: var(--text-2); }
@@ -259,7 +259,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-off { position: absolute; top: 0; bottom: 0; background: rgba(8, 9, 14, .72); pointer-events: none; }
 .air-h { position: absolute; top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--text); border-radius: 2px; cursor: ew-resize; }
 .air-h::after { content: ""; position: absolute; inset: 0 -5px; }
-.air-tl-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); pointer-events: none; }
+.air-tl-head { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; margin-left: -1px; will-change: transform; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); pointer-events: none; }
 .air-tl-head::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
 .air-ed-pt svg { margin-right: -2px; }
 .air-unlinked { color: var(--text); }
@@ -339,3 +339,5 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-chk-prof { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .air-chk-prof small { font-size: 11px; color: var(--text-3); }
 .air-cl-side .pl:disabled { cursor: default; }
+/* La fenêtre d'une vidéo : sans flou derrière (la page, qui bouge, serait floutée à chaque image). */
+.st-modal-back:has(.air-ed) { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(5, 6, 10, .82); }

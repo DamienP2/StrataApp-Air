@@ -713,12 +713,10 @@ impl Engine {
             self.pcm.resize(samples * self.channels as usize, 0.0);
         }
         self.write();
-        *self.shown_slot.lock().unwrap() = (self.fmt, self.shown.clone());
         self.tap.push_f32(&self.pcm, self.channels as usize);
         self.frame_n += 1;
-        if k.is_multiple_of(5) {
-            self.publish();
-        }
+        // À chaque image : la position lue est celle de l'image à l'instant demandé.
+        self.publish();
     }
 
     fn write(&mut self) {

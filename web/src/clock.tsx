@@ -36,13 +36,14 @@ export function ServerClock({ name }: { name: string }) {
 /**
  * Un temps qui avance à l'image près entre deux lectures du serveur (requestAnimationFrame) :
  * `ms` à la dernière lecture, compté vers le haut (`dir` 1) ou vers le bas (-1) tant que `run`.
- * Chaque lecture recale ; un petit retard du réseau ne fait pas reculer l'affichage.
+ * Chaque lecture recale ; un petit retard du réseau ne fait pas reculer l'affichage. `at` : la
+ * valeur lue à chaque image (une tête de lecture partagée).
  */
-export function Ticker({ ms, run, dir = 1, fmt, cls, className }: { ms: number; run: boolean; dir?: 1 | -1; fmt: (ms: number) => string; cls?: (ms: number) => string; className?: string }) {
+export function Ticker({ ms, run, dir = 1, fmt, cls, className, at }: { ms: number; run: boolean; dir?: 1 | -1; fmt: (ms: number) => string; cls?: (ms: number) => string; className?: string; at?: () => number }) {
   const el = useRef<HTMLSpanElement>(null);
   const base = useRef({ ms, at: performance.now(), shown: ms });
-  const opts = useRef({ run, dir, fmt, cls, className });
-  opts.current = { run, dir, fmt, cls, className };
+  const opts = useRef({ run, dir, fmt, cls, className, at });
+  opts.current = { run, dir, fmt, cls, className, at };
   useEffect(() => {
     const b = base.current;
     b.ms = ms;
@@ -53,9 +54,9 @@ export function Ticker({ ms, run, dir = 1, fmt, cls, className }: { ms: number; 
     const draw = () => {
       const o = opts.current;
       const b = base.current;
-      let v = o.run ? b.ms + (performance.now() - b.at) * o.dir : b.ms;
+      let v = o.at ? o.at() : o.run ? b.ms + (performance.now() - b.at) * o.dir : b.ms;
       // Pas de retour en arrière pour un écart de réseau (moins de 300 ms).
-      if (o.run && (v - b.shown) * o.dir < 0 && Math.abs(v - b.shown) < 300) v = b.shown;
+      if (!o.at && o.run && (v - b.shown) * o.dir < 0 && Math.abs(v - b.shown) < 300) v = b.shown;
       v = Math.max(0, v);
       b.shown = v;
       const e = el.current;

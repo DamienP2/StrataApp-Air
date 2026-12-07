@@ -11,6 +11,7 @@ import { levels, onFrame } from './live';
 import { AddDialog, MODE_LABEL, Schedule } from './Dialogs';
 import { Editor } from './Editor';
 import { Ticker } from './clock';
+import { useSmooth } from './playhead';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec } from './types';
 
 interface Props {
@@ -161,10 +162,47 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     const b = barRef.current?.getBoundingClientRect();
     return b && b.width > 0 ? Math.round(Math.min(1, Math.max(0, (x - b.left) / b.width)) * length) : 0;
   };
-  // La tête de lecture reste entre IN et OUT.
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!loaded || !a.play || length <= 0 || mark) return;
-    void cmd('seek', { ms: Math.min(outMs, Math.max(inMs, msAt(e.clientX))) });
+  // La tête de lecture : elle avance à chaque image entre deux lectures du serveur.
+  const smooth = useSmooth(pos, running, outMs);
+  // Cliquée ou glissée, elle suit le pointeur (entre IN et OUT) ; le player suit, une demande au
+  // plus toutes les 120 ms, la dernière au lâcher.
+  const scrub = useRef<{ last: number; timer: number } | null>(null);
+  const within = (x: number) => Math.min(outMs, Math.max(inMs, msAt(x)));
+  const seekTo = (ms: number, now?: boolean) => {
+    const sc = scrub.current;
+    const t = performance.now();
+    if (sc) clearTimeout(sc.timer);
+    if (now || !sc || t - sc.last >= 120) {
+      if (sc) sc.last = t;
+      void cmd('seek', { ms });
+    } else
+      sc.timer = window.setTimeout(() => {
+        if (scrub.current) scrub.current.last = performance.now();
+        void cmd('seek', { ms });
+      }, 120 - (t - sc.last));
+  };
+  const scrubDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!loaded || !a.play || length <= 0 || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    scrub.current = { last: 0, timer: 0 };
+    const ms = within(e.clientX);
+    smooth.hold(ms);
+    seekTo(ms);
+  };
+  const scrubMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!scrub.current) return;
+    const ms = within(e.clientX);
+    smooth.hold(ms);
+    seekTo(ms);
+  };
+  const scrubUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sc = scrub.current;
+    if (!sc) return;
+    clearTimeout(sc.timer);
+    scrub.current = null;
+    const ms = within(e.clientX);
+    smooth.hold(ms, true);
+    seekTo(ms, true);
   };
   // IN / OUT : déplacés sur la barre (clic droit : effacés).
   const [mark, setMark] = useState<{ which: 'in' | 'out'; ms: number } | null>(null);
@@ -193,6 +231,31 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   };
   const shownIn = mark?.which === 'in' ? mark.ms : inMs;
   const shownOut = mark?.which === 'out' ? mark.ms : outMs;
+  // La tête et la partie lue, dessinées à chaque image hors de React (transform, clip-path).
+  const headRef = useRef<HTMLDivElement>(null);
+  const doneRef = useRef<HTMLDivElement>(null);
+  const geo = useRef({ length, a: shownIn, b: shownOut });
+  geo.current = { length, a: shownIn, b: shownOut };
+  useEffect(() => {
+    let id = 0;
+    const draw = () => {
+      const g = geo.current;
+      const bar = barRef.current;
+      const h = headRef.current;
+      if (bar && h && g.length > 0) {
+        const p = Math.min(g.b, Math.max(0, smooth.now()));
+        h.style.transform = `translateX(${(Math.min(1, p / g.length) * bar.clientWidth).toFixed(2)}px)`;
+        const d = doneRef.current;
+        if (d) {
+          const f = g.b > g.a ? Math.min(1, Math.max(0, (p - g.a) / (g.b - g.a))) : 0;
+          d.style.clipPath = `inset(0 ${((1 - f) * 100).toFixed(3)}% 0 0 round 4px)`;
+        }
+      }
+      id = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(id);
+  }, [smooth]);
 
   // Playlist : déplacer, retirer, mode, ajouter.
   const [drag, setDrag] = useState<number | null>(null);
@@ -413,17 +476,17 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
 
       <div className="air-ctrl">
         <div className="air-tc">
-          <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} fmt={(v) => tc(v, fps)} />
-          <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} dir={-1} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
+          <Ticker className="mono-small" ms={Math.max(0, pos - inMs)} run={running} at={() => Math.max(0, smooth.now() - inMs)} fmt={(v) => tc(v, fps)} />
+          <Ticker className="big" ms={Math.max(0, outMs - pos)} run={running} at={() => Math.max(0, outMs - smooth.now())} fmt={(v) => `-${tc(v, fps)}`} cls={(v) => (running && v < 10000 ? 'end' : '')} />
         </div>
-        <div ref={barRef} className="air-bar" onClick={seek}>
+        <div ref={barRef} className="air-bar" onPointerDown={scrubDown} onPointerMove={scrubMove} onPointerUp={scrubUp} onPointerCancel={scrubUp}>
           {loaded && (
             <>
               <div className="zone" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
-              <div className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(Math.min(pos, shownOut)) - pct(shownIn))}%` }} />
+              <div ref={doneRef} className="done" style={{ left: `${pct(shownIn)}%`, width: `${Math.max(0, pct(shownOut) - pct(shownIn))}%` }} />
               {pct(shownIn) > 0 && <div className="cut" style={{ left: 0, width: `${pct(shownIn)}%` }} />}
               {pct(shownOut) < 100 && <div className="cut" style={{ left: `${pct(shownOut)}%`, right: 0 }} />}
-              <div className="head" style={{ left: `${pct(pos)}%` }} />
+              <div ref={headRef} className="head" />
               {(['in', 'out'] as const).map((w) => (
                 <div
                   key={w}

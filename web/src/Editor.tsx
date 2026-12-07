@@ -1,13 +1,14 @@
 // Modifier un élément de playlist : le clip à l'image près (copie légère du serveur), avec son son et
 // son vumètre ; les pistes image et son (A1, A2) avec leurs IN / OUT, le son liable à l'image ou coupé
 // à part ; l'écoute (une seule à la fois avec celle des voies), le nom et le mode de fin.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, ChevronFirst, ChevronLast, Film, Headphones, Link2, Pause, Play, StepBack, StepForward, Unlink2 } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { MODE_LABEL } from './Dialogs';
 import { onPhones, phones, setPhones, setSolo, solo } from './live';
+import { Glide } from './playhead';
 import { MODES, tc, type Clip, type Item, type Mode } from './types';
 
 interface Proxy {
@@ -143,9 +144,26 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     };
   }, []);
   const [px, setPx] = useState<Proxy | null>(null);
-  const [pos, setPos] = useState(0);
+  // La position : `posRef` à chaque image (la tête et le temps sont dessinés hors de React) ;
+  // `pos` pour le reste de la fenêtre, relu au plus 4 fois par seconde en lecture.
+  const [pos, setPosState] = useState(0);
+  const posRef = useRef(0);
+  const shownAt = useRef(0);
+  const setPos = useCallback((ms: number, lazy?: boolean) => {
+    posRef.current = ms;
+    const t = performance.now();
+    if (lazy && t - shownAt.current < 250) return;
+    shownAt.current = t;
+    setPosState(ms);
+  }, []);
+  // La tête : elle glisse entre deux images de la vidéo, recalée sur chacune.
+  const glide = useRef<Glide | null>(null);
+  glide.current ??= new Glide();
   const [playing, setPlaying] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
+  const tl = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLSpanElement>(null);
+  const tcRef = useRef<HTMLElement>(null);
   const view = useRef<HTMLDivElement>(null);
   // Les touches pour la lecture dès l'ouverture (pas dans le champ du nom).
   useEffect(() => {
@@ -212,33 +230,40 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     if (!v || !px?.ready) return;
     let h = 0;
     let raf = 0;
-    const at = (sec: number) => {
+    // `sec` : l'image montrée à l'instant `shownAt` ; `now` : l'instant de l'appel.
+    const at = (sec: number, now: number, shownAt = now) => {
       const ms = sec * 1000;
       const o = outRef.current;
       if (o != null && !v.paused && ms >= o - frame / 2) {
         v.pause();
         v.currentTime = o / 1000 + 0.0005;
+        glide.current!.set(o, false, now);
         setPos(o);
         return;
       }
-      setPos(ms);
+      glide.current!.set(ms - (shownAt - now), !v.paused, now);
+      setPos(ms, !v.paused);
       gainAt(ms);
     };
     const tick = () => {
       if (v.requestVideoFrameCallback)
-        h = v.requestVideoFrameCallback((_n, m) => {
-          at(m.mediaTime);
+        h = (v.requestVideoFrameCallback as (cb: (n: number, m: { mediaTime: number; expectedDisplayTime?: number }) => void) => number)((n, m) => {
+          at(m.mediaTime, n, m.expectedDisplayTime ?? n);
           tick();
         });
       else
-        raf = requestAnimationFrame(() => {
-          at(v.currentTime);
+        raf = requestAnimationFrame((n) => {
+          at(v.currentTime, n);
           tick();
         });
     };
     tick();
     const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
+    const onPause = () => {
+      glide.current!.set(posRef.current, false, performance.now());
+      setPos(posRef.current);
+      setPlaying(false);
+    };
     v.addEventListener('play', onPlay);
     v.addEventListener('pause', onPause);
     return () => {
@@ -249,12 +274,37 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     };
   }, [px?.ready, frame, gainAt]);
 
+  // La tête et le temps, à chaque image de l'écran (la tête glisse entre deux images de la vidéo ;
+  // le temps est celui de l'image montrée).
+  const draw = useRef({ durMs, fps });
+  draw.current = { durMs, fps };
+  useEffect(() => {
+    let id = 0;
+    let lastTc = '';
+    const paint = (t: number) => {
+      const d = draw.current;
+      const ms = glide.current!.value(t);
+      const h = headRef.current;
+      const box = tl.current;
+      if (h && box) {
+        const f = d.durMs ? Math.min(1, Math.max(0, ms / d.durMs)) : 0;
+        h.style.transform = `translateX(${(54 + (box.clientWidth - 54) * f).toFixed(2)}px)`;
+      }
+      const txt = tc(posRef.current, d.fps);
+      if (tcRef.current && txt !== lastTc) tcRef.current.textContent = lastTc = txt;
+      id = requestAnimationFrame(paint);
+    };
+    id = requestAnimationFrame(paint);
+    return () => cancelAnimationFrame(id);
+  }, []);
+
   const seek = useCallback(
     (ms: number) => {
       const m = Math.min(Math.max(0, durMs - frame), Math.max(0, ms));
       // Au début de son image (un rien après, pour la montrer elle).
       const f = Math.floor((m * fps) / 1000 + 1e-6);
       const at = (f * 1000) / fps;
+      glide.current!.set(at, false, performance.now());
       setPos(at);
       const v = video.current;
       if (v) {
@@ -272,16 +322,19 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const toggle = useCallback(() => {
     const v = video.current;
     if (!v || !px?.ready) return;
+    const pos = posRef.current;
     if (!v.paused) return seek(v.currentTime * 1000);
     if (outMs != null && pos >= outMs - frame) v.currentTime = (inMs ?? 0) / 1000 + 0.0005;
     else if (pos >= durMs - frame) v.currentTime = 0;
     void v.play().catch(() => {});
   }, [px?.ready, seek, outMs, inMs, pos, durMs, frame]);
   const setInAt = useCallback(() => {
+    const pos = posRef.current;
     if (outMs != null && pos >= outMs) return toast(t('The out point must be after the in point'), 'error');
     setIn(pos > 0 ? pos : null);
   }, [pos, outMs]);
   const setOutAt = useCallback(() => {
+    const pos = posRef.current;
     if (inMs != null && pos <= inMs) return toast(t('The out point must be after the in point'), 'error');
     setOut(pos < durMs - frame ? pos + frame : null);
   }, [pos, inMs, durMs, frame]);
@@ -292,12 +345,14 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     setLinked(false);
   }, [aIn, aOut, inMs, outMs]);
   const setAInAt = useCallback(() => {
+    const pos = posRef.current;
     if (pos >= audB) return toast(t('The out point must be after the in point'), 'error');
     if (linked) setAOut(outMs);
     setLinked(false);
     setAIn(pos > 0 ? pos : null);
   }, [pos, audB, linked, outMs]);
   const setAOutAt = useCallback(() => {
+    const pos = posRef.current;
     if (pos <= audA) return toast(t('The out point must be after the in point'), 'error');
     if (linked) setAIn(inMs);
     setLinked(false);
@@ -308,6 +363,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const pos = posRef.current;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const sec = 1000;
       const act: Record<string, () => void> = {
@@ -416,7 +472,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
           {px && !px.ready && <span className="air-ed-wait">{px.error ? px.error : px.recording ? t('Recording') : `${Math.round(px.progress * 100)} %`}</span>}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>
-        <div className="air-tl" role="slider" tabIndex={0} aria-label={t('Playhead')} aria-valuemin={0} aria-valuemax={durMs} aria-valuenow={pos}>
+        <div ref={tl} className="air-tl" role="slider" tabIndex={0} aria-label={t('Playhead')} aria-valuemin={0} aria-valuemax={durMs} aria-valuenow={pos}>
           <div className="air-trk">
             <span className="air-lab" />
             <Ruler durMs={durMs} />
@@ -435,21 +491,21 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
               {lane('a', audA, audB, setA, peaks?.[k])}
             </div>
           ))}
-          <span className="air-tl-head" style={{ left: `calc(54px + (100% - 54px) * ${durMs ? Math.min(1, pos / durMs) : 0})` }} />
+          <span ref={headRef} className="air-tl-head" />
         </div>
         <div className="air-ed-bar">
-          <b className="air-ed-tc mono">{tc(pos, fps)}</b>
+          <b ref={tcRef} className="air-ed-tc mono" />
           <div className="air-ed-ctrls">
             <button type="button" className="st-icon-btn ghost" title={`IN (Home)`} onClick={() => seek(inMs ?? 0)}>
               <ChevronFirst size={16} />
             </button>
-            <button type="button" className="st-icon-btn ghost" title="←" onClick={() => seek(pos - frame)}>
+            <button type="button" className="st-icon-btn ghost" title="←" onClick={() => seek(posRef.current - frame)}>
               <StepBack size={16} />
             </button>
             <button type="button" className="st-icon-btn" title={t('Play / pause')} onClick={toggle} disabled={!px?.ready}>
               {playing ? <Pause size={16} /> : <Play size={16} />}
             </button>
-            <button type="button" className="st-icon-btn ghost" title="→" onClick={() => seek(pos + frame)}>
+            <button type="button" className="st-icon-btn ghost" title="→" onClick={() => seek(posRef.current + frame)}>
               <StepForward size={16} />
             </button>
             <button type="button" className="st-icon-btn ghost" title={`OUT (End)`} onClick={() => seek(outMs != null ? outMs - frame : durMs)}>
@@ -504,7 +560,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
 }
 
 /** Les crêtes d'un canal de son (0 à 255). */
-function Wave({ peaks }: { peaks: number[] }) {
+const Wave = memo(function Wave({ peaks }: { peaks: number[] }) {
   let d = '';
   peaks.forEach((v, i) => {
     const h = Math.max(0.6, (v / 255) * 15);
@@ -515,10 +571,10 @@ function Wave({ peaks }: { peaks: number[] }) {
       <path d={d} />
     </svg>
   );
-}
+});
 
 /** La règle des temps au-dessus des pistes. */
-function Ruler({ durMs }: { durMs: number }) {
+const Ruler = memo(function Ruler({ durMs }: { durMs: number }) {
   const sec = durMs / 1000;
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find((x) => sec / x <= 10) ?? 7200;
   const ticks: number[] = [];
@@ -533,4 +589,4 @@ function Ruler({ durMs }: { durMs: number }) {
       ))}
     </div>
   );
-}
+});
