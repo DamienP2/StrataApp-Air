@@ -283,6 +283,10 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
         "300000",
         "-analyzeduration",
         "1000000",
+        // Pas d'images en parallèle (une par fil : autant d'images de retard que de fils) au
+        // décodage ni au JPEG : sur 4 cœurs, l'image sortait 390 ms après son son (117 ainsi).
+        "-thread_type",
+        "slice",
         "-i",
         &with_timeout(&url),
         "-map",
@@ -293,6 +297,8 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
         "mjpeg",
         "-q:v",
         "7",
+        "-thread_type",
+        "slice",
         "-f",
         "image2pipe",
         "pipe:1",

@@ -45,6 +45,9 @@ function connect() {
     if (u[0] === 1 || u[0] === 3) {
       const img = body.length ? new Blob([body], { type: 'image/jpeg' }) : null;
       if (at && img && id === want.solo) {
+        // Arrivée après son son (l'image vient plus lentement que lui) : le son attend d'autant.
+        const h = heard();
+        if (h && h.run === at.run && h.ms > at.ms) wait(h.ms - at.ms);
         queue.push({ ...at, img, got: performance.now() });
         if (queue.length > 100) show(id, queue.splice(0, queue.length - 50).pop()!.img);
       } else {
@@ -74,7 +77,18 @@ function heard(): { run: number; ms: number } | null {
   if (!clock || !ctx || !started) return null;
   // Le tampon rempli se joue après celui en cours (mesuré : ~1,5 tampon), plus la sortie.
   const late = ((1.5 * 2048) / RATE + (ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
-  return { run: clock.run, ms: clock.ms - (fill / 2 / RATE) * 1000 - late };
+  return { run: clock.run, ms: clock.ms - ((fill + hold) / 2 / RATE) * 1000 - late };
+}
+
+/** Le retard donné au son pour que les images arrivent avant lui (ms), et le silence encore à jouer pour ça. */
+let delay = 0;
+let hold = 0;
+
+function wait(ms: number) {
+  const add = Math.min(ms + 30, 1000 - delay);
+  if (add <= 0) return;
+  delay += add;
+  hold += Math.round((add / 1000) * RATE) * 2;
 }
 
 setInterval(() => {
@@ -159,9 +173,9 @@ function push(s: Int16Array, at: { run: number; ms: number } | null = null) {
     wr = (wr + 1) % ring.length;
   }
   fill = Math.min(fill + s.length, ring.length);
-  // Trop d'avance (le réseau a rattrapé) : revenir à 150 ms.
-  if (fill > RATE * 2 * 0.5) {
-    const drop = (fill - RATE * 2 * 0.15) & ~1;
+  // Trop d'avance (le réseau a rattrapé) : revenir à 150 ms (plus le retard donné au son).
+  if (fill > RATE * 2 * (0.5 + delay / 1000)) {
+    const drop = (fill - RATE * 2 * (0.15 + delay / 1000)) & ~1;
     rd = (rd + drop) % ring.length;
     fill -= drop;
   }
@@ -177,6 +191,7 @@ export function setSolo(id: string | null) {
   want = { ...want, solo: id };
   send();
   rd = wr = fill = 0;
+  delay = hold = 0;
   started = false;
   if (!id) {
     void ctx?.close();
@@ -190,14 +205,17 @@ export function setSolo(id: string | null) {
   node.onaudioprocess = (ev) => {
     const L = ev.outputBuffer.getChannelData(0);
     const R = ev.outputBuffer.getChannelData(1);
-    if (!started && fill < RATE * 2 * 0.1) {
+    if (!started && fill < RATE * 2 * (0.1 + delay / 1000)) {
       L.fill(0);
       R.fill(0);
       return;
     }
     started = true;
     for (let k = 0; k < L.length; k++) {
-      if (fill >= 2) {
+      if (hold >= 2) {
+        L[k] = R[k] = 0;
+        hold -= 2;
+      } else if (fill >= 2) {
         L[k] = ring[rd];
         R[k] = ring[(rd + 1) % ring.length];
         rd = (rd + 2) % ring.length;
