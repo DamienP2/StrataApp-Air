@@ -62,6 +62,9 @@ pub struct MosRef {
     pub item: String,
     pub obj: String,
     pub slug: String,
+    /// La durée prévue dans la rédaction (ms).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_ms: Option<u64>,
 }
 
 /// Un enregistrement programmé.

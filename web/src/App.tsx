@@ -187,6 +187,7 @@ function Main({ me }: { me: Me }) {
       sources={sources}
       clips={clips}
       profiles={st?.profiles}
+      players={players}
       selected={sel === c.id}
       onSelect={() => setSel(c.id)}
       solo={solo === c.id}

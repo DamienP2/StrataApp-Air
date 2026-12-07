@@ -4,7 +4,7 @@
 //!
 //! - `GET /control/state` : l'état des six voies (JSON).
 //! - `GET|POST /control/<voie>/<commande>` : `play`, `pause`, `stop`, `next`, `prev`,
-//!   `load?index=2` (ou `cue`), `seek?ms=12000`, `in`, `out`, `rec`, `recStop`, `mark`.
+//!   `load?index=2` (ou `cue`), `seek?ms=12000`, `in`, `out`, `unload`, `rec`, `recStop`, `mark`.
 use axum::{
     extract::{Path as UrlPath, Query, State},
     http::{HeaderMap, StatusCode},

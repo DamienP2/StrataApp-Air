@@ -69,6 +69,13 @@ fn on_air(app: &App, ch: &str) -> Option<u64> {
         .and_then(|s| s.item)
 }
 
+/// Le texte d'une balise d'un `<item>` (`objDur`…).
+fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let a = xml.find(&format!("<{name}>"))? + name.len() + 2;
+    let z = a + xml[a..].find(&format!("</{name}>"))?;
+    Some(xml[a..z].trim())
+}
+
 /// Un élément d'un conducteur pour une voie.
 pub struct RoItem {
     pub r: MosRef,
@@ -95,12 +102,12 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
     let mut out = Vec::new();
     for st in ro["stories"].as_array().into_iter().flatten() {
         for it in st["items"].as_array().into_iter().flatten() {
+            // Sans objet (une vidéo prévue, pas encore fournie) : une place dans la playlist.
             let obj = it["objId"].as_str().unwrap_or("");
-            if obj.is_empty()
-                || !it["channel"]
-                    .as_str()
-                    .unwrap_or("")
-                    .eq_ignore_ascii_case(ch)
+            if !it["channel"]
+                .as_str()
+                .unwrap_or("")
+                .eq_ignore_ascii_case(ch)
             {
                 continue;
             }
@@ -111,6 +118,16 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .or(st["slug"].as_str());
+            // La durée prévue : celle choisie dans la rédaction, sinon celle de l'objet.
+            let xml = it["xml"].as_str().unwrap_or("");
+            let plan = dur.or_else(|| {
+                let d: f64 = tag(xml, "objDur")?.parse().ok()?;
+                let b = tag(xml, "objTB")
+                    .and_then(|t| t.parse::<f64>().ok())
+                    .filter(|t| *t > 0.0)
+                    .unwrap_or(tb);
+                Some((d * 1000.0 / b) as u64).filter(|d| *d > 0)
+            });
             out.push(RoItem {
                 r: MosRef {
                     ro: ro_id.to_string(),
@@ -118,6 +135,7 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
                     item: it["id"].as_str().unwrap_or("").to_string(),
                     obj: obj.to_string(),
                     slug: slug.unwrap_or("").to_string(),
+                    plan_ms: plan,
                 },
                 in_ms: start.filter(|s| *s > 0),
                 out_ms: dur.map(|d| start.unwrap_or(0) + d),
@@ -190,6 +208,9 @@ pub fn tabs_for(
 impl Mos {
     /// Le clip d'un objet : un clip d'Air, ou un objet déjà importé.
     fn clip_of(app: &App, obj: &str) -> Option<Clip> {
+        if obj.is_empty() {
+            return None;
+        }
         if let Some(id) = obj.strip_prefix("air:") {
             return app.clips.get(id);
         }
@@ -210,7 +231,7 @@ impl Mos {
                     .into_iter()
                     .map(|i| {
                         let clip = Self::clip_of(app, &i.r.obj);
-                        if clip.is_none() {
+                        if clip.is_none() && !i.r.obj.is_empty() {
                             self.import(app, &i.r.obj);
                         }
                         (i, clip.map(|c| c.id).unwrap_or_default())
@@ -361,12 +382,15 @@ impl Mos {
                 app.clips.add(clip.clone());
                 Ok(clip)
             })();
-            match r {
-                Ok(c) => tracing::info!("{obj} imported for a rundown ({})", c.file),
-                Err(e) => tracing::warn!("{obj}: cannot import it for a rundown: {e}"),
-            }
             app.mos.importing.lock().unwrap().remove(&obj);
-            app.mos.sync(&app);
+            match r {
+                Ok(c) => {
+                    tracing::info!("{obj} imported for a rundown ({})", c.file);
+                    app.mos.sync(&app);
+                }
+                // Pas encore là : redemandé à la prochaine revue des onglets (5 s), pas en boucle.
+                Err(e) => tracing::debug!("{obj}: cannot import it for a rundown: {e}"),
+            }
         });
     }
 
@@ -457,6 +481,19 @@ mod tests {
         let free = json!({"id": "RO2", "stories": [{"id": "S", "items": [{"id": "3", "objId": "air:c9", "channel": "b", "slug": "ITW"}]}]});
         let b = items_for(&free, "B");
         assert_eq!((b[0].r.slug.as_str(), b[0].mode), ("ITW", None));
+        // Une vidéo prévue, pas encore fournie : sans objet, elle a sa place (titre, durée prévue).
+        let todo = json!({"id": "RO3", "stories": [{"id": "S", "slug": "Sujet", "items": [
+            {"id": "4", "objId": "", "channel": "A", "slug": "Grève",
+             "xml": "<item><itemID>4</itemID><objDur>90</objDur><objTB>1</objTB></item>"},
+            {"id": "5", "channel": "A"}]}]});
+        let t = items_for(&todo, "A");
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            (t[0].r.obj.as_str(), t[0].r.slug.as_str(), t[0].r.plan_ms),
+            ("", "Grève", Some(90_000))
+        );
+        assert_eq!((t[1].r.slug.as_str(), t[1].r.plan_ms), ("Sujet", None));
+        assert_eq!(a[0].r.plan_ms, Some(10_000));
         assert_eq!(item_id("a", "b", "c"), item_id("a", "b", "c"));
         assert_ne!(item_id("a", "b", "c"), item_id("a", "b", "d"));
         assert!(item_id("x", "y", "z") < (1 << 53));

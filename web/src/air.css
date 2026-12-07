@@ -516,3 +516,11 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-modes .air-tag { height: 24px; min-width: 0; padding: 0 8px; opacity: .45; }
 .air-modes .air-tag:hover { opacity: .8; }
 .air-modes .air-tag.on { opacity: 1; box-shadow: 0 0 0 1px var(--text-2); }
+
+/* Glisser un élément vers un autre onglet ou un autre player. */
+.air-list.dropin, .air-pltab.dropin { background: var(--panel-2); }
+.air-pltab.dropin { color: var(--text); }
+.air-subitem svg { margin-left: auto; }
+.air-subitem.open { background: var(--accent-soft); }
+.air-submenu { min-width: 170px; max-height: calc(100vh - 16px); overflow: auto; }
+.air-row.wait .side { align-items: flex-end; }

@@ -35,6 +35,8 @@ export interface Item {
   recording: boolean;
   missing: boolean;
   mos: boolean;
+  /** Une vidéo du conducteur pas encore fournie : sa durée prévue. */
+  planMs?: number | null;
 }
 
 export interface Tab {

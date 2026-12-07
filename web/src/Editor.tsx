@@ -245,7 +245,8 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   }, []);
 
   // Une image demandée, avec son grain de son ; `drag` : pendant un glissé (le même point n'y refait
-  // pas son grain) ; `drop` : lâché, à l'image près et sans grain.
+  // pas son grain) ; `drop` : lâché, à l'image près et sans grain (aussi à l'ouverture : la première
+  // image se montre sans faire entendre la tête de lecture).
   const lastAt = useRef<number | null>(null);
   const seek = useCallback(
     (ms: number, how?: 'drag' | 'drop') => {
@@ -429,7 +430,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     >
       <div className="air-ed">
         <div ref={view} tabIndex={-1} className="air-ed-view" onClick={toggle}>
-          {px?.ready && <video ref={video} src={`/api/clips/${item.clip}/proxy.mp4`} preload="auto" playsInline onLoadedData={() => seek(inMs ?? 0)} />}
+          {px?.ready && <video ref={video} src={`/api/clips/${item.clip}/proxy.mp4`} preload="auto" playsInline onLoadedData={() => seek(inMs ?? 0, 'drop')} />}
           {px && !px.ready && <span className="air-ed-wait">{px.error ? px.error : px.recording ? t('Recording') : `${Math.round(px.progress * 100)} %`}</span>}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>

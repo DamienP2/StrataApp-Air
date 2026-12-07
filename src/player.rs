@@ -31,6 +31,8 @@ pub enum Cmd {
     Seek(u64),
     /// La voie, sa playlist ou les réglages ont changé.
     Reload,
+    /// Plus rien de chargé (noir) ; pas pendant la lecture.
+    Unload,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -518,6 +520,16 @@ impl Engine {
             Cmd::Load(i) => {
                 if i < pl.len() {
                     self.load(i, false);
+                }
+            }
+            Cmd::Unload => {
+                if !playing {
+                    self.cur = None;
+                    self.index = None;
+                    self.state = "idle";
+                    self.shown = self.black.clone();
+                    self.play_at = None;
+                    self.error = None;
                 }
             }
             Cmd::Seek(ms) => {

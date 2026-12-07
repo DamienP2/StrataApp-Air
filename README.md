@@ -45,7 +45,11 @@ sa source.
 - **Playlist** : un onglet par conducteur (son nom, « MOS ») et « Playlist » (les clips mis à la
   main) au bout ; sans conducteur, pas d'onglets. Le point rouge marque l'onglet chargé dans le
   player (précédent, suivant et gang y restent), le trait celui qu'on regarde. Un clic choisit un
-  élément (sans toucher au player), un double clic le charge (et son onglet) ; `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer ou le supprimer ; « + » ouvre
+  élément (sans toucher au player), un double clic le charge (et son onglet) ; `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer, le **déplacer** vers un autre onglet ou un
+  autre player (« Déplacer vers › ») ou le supprimer ; on le glisse aussi sur une autre liste ou un
+  autre onglet (pas l'élément à l'antenne). Clic droit sur l'image d'un player chargé : **Décharger**
+  (pas pendant la lecture ; en pause, d'un poste de la régie) ; de même sur la copie lue d'un clip.
+  « + » ouvre
   **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
   plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
   à la fois, dans l'ordre choisi. La corbeille vide l'onglet (les vidéos d'un conducteur
@@ -58,8 +62,9 @@ sa source.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
   du conducteur (sans choix : le premier de la régie), dans l'onglet du conducteur : par ordre
   alphabétique d'abord, puis l'ordre choisi à la main (glisser) reste ; une nouvelle va au bout.
-  Ces vidéos ne s'enlèvent pas à la main ; une vidéo pas encore là est en pointillés (« Non
-  fournie ») et se remplit toute seule. « + » ajoute une vidéo à l'onglet (marquée « + »,
+  Ces vidéos ne s'enlèvent ni ne sortent de leur onglet à la main ; une vidéo prévue mais pas encore
+  là (un élément sans objet, ou un objet pas prêt) est en pointillés, avec son titre et sa durée
+  prévue (« Non fournie »), et se remplit toute seule. « + » ajoute une vidéo à l'onglet (marquée « + »,
   elle s'enlève). Remplacée dans le conducteur, une vidéo garde sa place ; retirée, elle sort
   (à l'antenne : quand elle a fini). L'onglet d'un conducteur fini ou retiré reste tant que le
   player le lit, puis part.
@@ -114,7 +119,7 @@ GET|POST  https://air.<serveur>/control/<voie>/<commande>
 Sans DNS : `http://<adresse du serveur>:18105/control/…`.
 
 Commandes : `play`, `pause`, `stop`, `next`, `prev`, `load?index=2` (ou `cue`, à partir de 0),
-`seek?ms=12000`, `in`, `out`, `clearIn`, `clearOut` ; recorder : `rec`, `recStop`.
+`seek?ms=12000`, `in`, `out`, `clearIn`, `clearOut`, `unload` ; recorder : `rec`, `recStop`.
 Une voie en gang entraîne les autres pour `play`, `pause`, `stop`, `next`, `prev`, et les
 recorders en gang pour `rec`, `recStop`.
 

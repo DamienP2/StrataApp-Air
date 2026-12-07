@@ -14,7 +14,7 @@ import { Ticker } from './clock';
 import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
 import { usePeek } from './scrub';
-import { RowMenu } from './menu';
+import { RowMenu, type SubEntry } from './menu';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
@@ -37,7 +37,12 @@ interface Props {
   onSolo: () => void;
   /** Les profils vidéo du Core. */
   profiles?: Spec[];
+  /** Les players montrés (où déplacer un élément). */
+  players?: Channel[];
 }
+
+/** L'élément glissé (d'une playlist à une autre, d'un player à un autre). */
+let dragged: { ch: string; tab: string; id: number; idx: number; locked: boolean } | null = null;
 
 async function run(p: Promise<unknown>) {
   try {
@@ -132,7 +137,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, large, onExpand, onClose }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -359,6 +364,30 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     next.splice(to > from ? to - 1 : to, 0, x);
     void savePlaylist(next);
   };
+  // Vers un autre onglet ou un autre player (pas une vidéo d'un conducteur, ni ce qui passe à l'antenne).
+  const moveTo = (from: string, item: number, to: string, tab: string, index?: number) => run(api('POST', `/api/channels/${from}/move`, { item, to, tab, index }));
+  const shownOnAir = !!play && ['playing', 'paused', 'held'].includes(play.state);
+  const isLive = (i: number) => onLoaded && i === curIdx && shownOnAir;
+  const mayDrop = (tab: string) => !!dragged && r.play && (dragged.ch === ch.id && dragged.tab === tab ? true : !dragged.locked);
+  const dropOn = (tab: string, index?: number) => {
+    const d = dragged;
+    dragged = null;
+    if (!d) return;
+    if (d.ch === ch.id && d.tab === tab) {
+      if (tab === tabId && index != null) move(d.idx, index);
+      return;
+    }
+    void moveTo(d.ch, d.id, ch.id, tab, index);
+  };
+  const [tabOver, setTabOver] = useState<string | null>(null);
+  // Où déplacer : chaque player permis, ses onglets (pas celui-ci).
+  const destinations = (): SubEntry[] =>
+    players
+      .filter((p) => me.rights.channels?.includes(p.id) ?? true)
+      .flatMap((p) => {
+        const list = (p.tabs ?? []).filter((x) => !x.gone && !(p.id === ch.id && x.id === tabId));
+        return list.length ? [{ note: p.id }, ...list.map((x) => ({ label: tabName(x), onClick: () => rowIt && void moveTo(ch.id, rowIt.id, p.id, x.id) }))] : [];
+      });
   // Un clic choisit l'élément, un double clic le charge ; Suppr / ← l'enlève.
   const [pick, setPick] = useState<number | null>(null);
   useEffect(() => setPick(null), [items.length, tabId]);
@@ -505,8 +534,13 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   );
   // En grand : deux colonnes (l'image et les commandes, puis la liste).
   const col = (cls: string, kids: ReactNode) => (large ? <div className={cls}>{kids}</div> : <>{kids}</>);
+  // Clic droit sur l'image d'un player chargé : le décharger (pas pendant la lecture).
+  const screenMenu = (e: React.MouseEvent) => {
+    if (!player || !loaded) return;
+    openContextMenu(e, [{ label: t('Unload'), disabled: !r.play || play?.state === 'playing' || (shownOnAir && !ch.air), onClick: () => void cmd('unload') }]);
+  };
   const screen = (
-    <div className="air-video">
+    <div className="air-video" onContextMenu={screenMenu}>
       <Screen id={ch.id} over={player && peek.el}>
         {!player && <span className={`dot${rec.active ? ' on' : ''}`} />}
         <span className="cap">{caption}</span>
@@ -719,7 +753,26 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                   {tabs.map((x) => {
                     const hand = x.hand ?? !x.id;
                     return (
-                      <button key={x.id} type="button" role="tab" aria-selected={x.id === tabId} className={`air-pltab${x.id === tabId ? ' on' : ''}`} onClick={() => setView(x.id)} onContextMenu={(e) => tabMenu(e, x)}>
+                      <button
+                        key={x.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={x.id === tabId}
+                        className={`air-pltab${x.id === tabId ? ' on' : ''}${tabOver === x.id ? ' dropin' : ''}`}
+                        onClick={() => setView(x.id)}
+                        onContextMenu={(e) => tabMenu(e, x)}
+                        onDragOver={(e) => {
+                          if (x.gone || !mayDrop(x.id) || (dragged?.ch === ch.id && dragged.tab === x.id)) return;
+                          e.preventDefault();
+                          setTabOver(x.id);
+                        }}
+                        onDragLeave={() => setTabOver(null)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setTabOver(null);
+                          dropOn(x.id);
+                        }}
+                      >
                         {x.id === ch.active && <span className="live" />}
                         <span className="t">{tabName(x)}</span>
                         {!hand && <span className="mos">MOS</span>}
@@ -733,35 +786,53 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                   )}
                 </div>
           )}
-              <div className="air-list">
+              <div
+                className={`air-list${over === items.length ? ' dropin' : ''}`}
+                onDragOver={(e) => {
+                  if (!mayDrop(tabId) || dragged?.tab === tabId && dragged.ch === ch.id) return;
+                  e.preventDefault();
+                  setOver(items.length);
+                }}
+                onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setOver(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setOver(null);
+                  dropOn(tabId);
+                }}
+              >
                 {items.map((it, i) => {
                   // Une vidéo du conducteur pas encore là : elle arrive toute seule.
                   const wait = it.mos && !it.clip;
+                  const plan = wait ? (it.planMs ?? (it.outMs != null ? it.outMs - (it.inMs ?? 0) : 0)) : 0;
                   return (
                   <div
                     key={it.id}
-                    className={`air-row${onLoaded && i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${wait ? ' wait' : it.missing ? ' missing' : ''}${over === i && drag !== null && drag !== i ? ' drop' : ''}`}
+                    className={`air-row${onLoaded && i === curIdx ? ' cur' : ''}${i === pick ? ' pick' : ''}${wait ? ' wait' : it.missing ? ' missing' : ''}${over === i && drag !== i ? ' drop' : ''}`}
                     draggable={r.play}
                     onClick={() => setPick(i)}
                     onDoubleClick={() => r.play && !wait && void cmd('load', { index: i, tab: tabId })}
                     onContextMenu={(e) => rowMenu(e, i)}
                     onDragStart={(e) => {
                       setDrag(i);
+                      dragged = { ch: ch.id, tab: tabId, id: it.id, idx: i, locked: it.mos || isLive(i) };
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', String(i));
                     }}
                     onDragOver={(e) => {
-                      if (drag === null) return;
+                      if (!mayDrop(tabId)) return;
                       e.preventDefault();
+                      e.stopPropagation();
                       setOver(i);
                     }}
+                    onDragLeave={() => setOver((o) => (o === i ? null : o))}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (drag !== null) move(drag, i);
-                      setDrag(null);
+                      e.stopPropagation();
                       setOver(null);
+                      dropOn(tabId, i);
                     }}
                     onDragEnd={() => {
+                      dragged = null;
                       setDrag(null);
                       setOver(null);
                     }}
@@ -789,7 +860,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                       <>
                         <span className="nm">
                           {it.recording && <i className="air-recdot" />}
-                          {it.name || t('Missing clip')}
+                          {it.name || (wait ? '' : t('Missing clip'))}
                         </span>
                         {large && (it.inMs != null || it.outMs != null) && (
                           <small className="io">
@@ -804,7 +875,10 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                       </span>
                     )}
                     {wait ? (
-                      <span className="nf">{t('Not provided')}</span>
+                      <span className="side">
+                        <span className="nf">{t('Not provided')}</span>
+                        {plan > 0 && <span className="d">{dur(plan)}</span>}
+                      </span>
                     ) : (
                     <span className="side">
                     <button
@@ -851,12 +925,14 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           onMode={(m) => void savePlaylist(items.map((it) => (it.id === rowIt.id ? { ...it, mode: m } : it)))}
           onClose={closeRow}
           acts={[
-            { label: t('Edit…'), onClick: () => setEdit(rowIt) },
-            // Une vidéo du conducteur ne se remplace ni ne s'enlève ici.
+            // Une vidéo pas encore fournie : rien à monter.
+            { label: t('Edit…'), disabled: rowIt.mos && !rowIt.clip, onClick: () => setEdit(rowIt) },
+            // Une vidéo du conducteur ne se remplace, ne se déplace ni ne s'enlève ici.
             ...(rowIt.mos
               ? []
               : [
                   { label: t('Replace…'), onClick: () => openAdd(rowIdx) },
+                  { label: t('Move to'), disabled: isLive(rowIdx), sub: destinations() },
                   { label: t('Delete'), danger: true, keys: 'Suppr', onClick: () => remove(rowIdx) },
                 ]),
           ]}

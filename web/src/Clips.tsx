@@ -73,8 +73,21 @@ function Preview({ clip }: { clip: Clip }) {
       stop = true;
     };
   }, [want, ready, clip.id]);
+  // Clic droit sur la copie lue : la décharger (retour à l'image du clip).
+  const menu = (e: React.MouseEvent) => {
+    if (!want && !ready) return;
+    openContextMenu(e, [
+      {
+        label: t('Unload'),
+        onClick: () => {
+          setReady(false);
+          setWant(false);
+        },
+      },
+    ]);
+  };
   return (
-    <div className="pv">
+    <div className="pv" onContextMenu={menu}>
       {ready ? (
         <video key={clip.id} src={`/api/clips/${clip.id}/proxy.mp4`} poster={`/api/clips/${clip.id}/thumb.jpg`} controls autoPlay playsInline />
       ) : (

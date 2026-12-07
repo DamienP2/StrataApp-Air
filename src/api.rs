@@ -35,6 +35,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/channels/{id}/cmd", post(command))
         .route("/api/channels/{id}/playlist", put(set_playlist))
         .route("/api/channels/{id}/tabs", put(set_tabs))
+        .route("/api/channels/{id}/move", post(move_item))
         .route("/api/channels/{id}/preview.jpg", get(preview))
         .route(
             "/api/clips",
@@ -116,6 +117,7 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
                 "recording": c.is_some_and(|c| c.recording),
                 "missing": c.is_none(),
                 "mos": i.mos.is_some(),
+                "planMs": i.mos.as_ref().and_then(|m| m.plan_ms),
             })
         })
         .collect()
@@ -726,6 +728,13 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
             }
             p.send(Cmd::Load(b.index.unwrap_or(0)))
         }
+        // Décharger : pas ce qui passe à l'antenne.
+        "unload" => {
+            if p.status().state == "playing" {
+                return Err(bad(StatusCode::CONFLICT, "this item is on air"));
+            }
+            p.send(Cmd::Unload)
+        }
         "seek" => p.send(Cmd::Seek(b.ms.unwrap_or(0))),
         "in" | "out" | "clearIn" | "clearOut" => {
             // Le point d'entrée ou de sortie de l'élément en cours, à l'instant lu.
@@ -774,8 +783,14 @@ async fn command(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, right_of(&b.cmd))?;
     need_ch(&s, &me, &id)?;
-    // Charger un élément prépare la voie : l'antenne seule demande un poste de ses régies.
-    if !matches!(b.cmd.as_str(), "load" | "cue") {
+    // Charger un élément prépare la voie : l'antenne seule demande un poste de ses régies (et
+    // décharger ce qui y est en pause ou tenu).
+    let shown = || {
+        s.players()
+            .get(&id)
+            .is_some_and(|p| matches!(p.status().state, "paused" | "held"))
+    };
+    if !matches!(b.cmd.as_str(), "load" | "cue" | "unload") || (b.cmd == "unload" && shown()) {
         need_air(&s, &me, &id)?;
     }
     let v = blocking(move || run_cmd(&s, &id, &b, Some(&me))).await??;
@@ -856,6 +871,112 @@ async fn set_playlist(
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!(c)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveBody {
+    /// L'élément (son id, dans un onglet de cette voie).
+    item: u64,
+    /// La voie et l'onglet où il va.
+    to: String,
+    #[serde(default)]
+    tab: String,
+    /// Sa place là-bas (aucune : au bout).
+    #[serde(default)]
+    index: Option<usize>,
+}
+
+/// Déplace un élément d'une playlist vers une autre, de cette voie ou d'une autre. Pas celui
+/// qui passe à l'antenne, ni une vidéo d'un conducteur (elle reste dans son onglet).
+async fn move_item(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+    Json(b): Json<MoveBody>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.play")?;
+    need_ch(&s, &me, &id)?;
+    need_ch(&s, &me, &b.to)?;
+    blocking(move || move_to(&s, &id, &b)).await??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn move_to(s: &App, from: &str, b: &MoveBody) -> ApiResult<()> {
+    let conflict = |e: String| bad(StatusCode::CONFLICT, e);
+    let dst = s
+        .channel(&b.to)
+        .filter(|c| c.kind == Kind::Player)
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such player"))?;
+    if dst.tab(&b.tab).is_none() {
+        return Err(bad(StatusCode::NOT_FOUND, "no such playlist"));
+    }
+    let st = s.players().get(from).map(|p| p.status());
+    // Retiré de son onglet (revu sous le verrou de la voie).
+    let mut taken = None;
+    let mut src_tab = String::new();
+    s.update_channel(from, |c| {
+        let (t, k) = c
+            .tabs
+            .iter()
+            .enumerate()
+            .find_map(|(t, x)| x.items.iter().position(|i| i.id == b.item).map(|k| (t, k)))
+            .ok_or("the item is gone")?;
+        let it = &c.tabs[t].items[k];
+        if it.mos.is_some() {
+            return Err("an item of a rundown stays in it".into());
+        }
+        let live = st.as_ref().is_some_and(|st| {
+            st.item == Some(it.id) && matches!(st.state, "playing" | "paused" | "held")
+        });
+        if live && c.tabs[t].id == c.active {
+            return Err("this item is on air".into());
+        }
+        src_tab = c.tabs[t].id.clone();
+        let it = c.tabs[t].items.remove(k);
+        if from == b.to {
+            // Dans la même voie : posé tout de suite.
+            let dst = c.tab_mut(&b.tab).ok_or("no such playlist")?;
+            let at = b.index.unwrap_or(dst.items.len()).min(dst.items.len());
+            dst.items.insert(at, it);
+        } else {
+            taken = Some(it);
+        }
+        Ok(())
+    })
+    .map_err(conflict)?;
+    let Some(mut it) = taken else {
+        return Ok(());
+    };
+    let back = it.clone();
+    let put = s.update_channel(&b.to, |c| {
+        // Un id déjà pris là-bas : un nouveau.
+        if c.all_items().any(|i| i.id == it.id) {
+            it.id = c
+                .all_items()
+                .map(|i| i.id)
+                .max()
+                .unwrap_or(0)
+                .max(clips::now_ms())
+                + 1;
+        }
+        let t = c.tab_mut(&b.tab).ok_or("no such playlist")?;
+        let at = b.index.unwrap_or(t.items.len()).min(t.items.len());
+        t.items.insert(at, it.clone());
+        Ok(())
+    });
+    if let Err(e) = put {
+        // Remis où il était.
+        let _ = s.update_channel(from, |c| {
+            match c.tab_mut(&src_tab) {
+                Some(t) => t.items.push(back),
+                None => return Err(String::new()),
+            }
+            Ok(())
+        });
+        return Err(conflict(e));
+    }
+    Ok(())
 }
 
 /// Les playlists à la main d'un player : ajouter, renommer, retirer.
