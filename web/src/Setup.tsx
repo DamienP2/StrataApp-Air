@@ -1,8 +1,8 @@
 // Le réglage des voies : la fenêtre d'une voie (type, sortie ou source, codecs, parmi ce qui lui
 // est permis) et la page « Canaux » des réglages du Core (le nombre de voies, le format et le son des
 // players, puis l'image de chaque voie et ce qui lui est permis : ses sorties, ses codecs).
-import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Minus, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Minus, Plus } from 'lucide-react';
 import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
@@ -62,9 +62,7 @@ export function ChannelSettings({
   ch,
   dests,
   sources,
-  profiles = [],
   canSetup,
-  canRecord,
   busy,
   onClose,
 }: {
@@ -73,37 +71,19 @@ export function ChannelSettings({
   sources: Source[];
   profiles?: Spec[];
   canSetup: boolean;
-  canRecord: boolean;
+  canRecord?: boolean;
   busy: boolean;
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>(ch.kind);
   const [output, setOutput] = useState(ch.output);
   const [source, setSource] = useState(ch.source);
-  const [codecs, setCodecs] = useState<string[]>(ch.codecs?.length ? ch.codecs : ['copy']);
-  const ok = (id: string) => !ch.allowedCodecs?.length || ch.allowedCodecs.includes(id);
-  const allowed = CODECS.filter(([id]) => ok(id));
-  const profs = profiles.filter((p) => p.id && ok(p.id));
-  // Un profil choisi mais disparu du Core reste montré (à décocher).
-  const gone = codecs.filter((c) => c.startsWith('profile:') && !profiles.some((p) => p.id === c));
-  const flipCodec = (id: string) => setCodecs(codecs.includes(id) ? codecs.filter((x) => x !== id) : [...codecs, id]);
-  const check = (id: string, label: ReactNode) => {
-    const on = codecs.includes(id);
-    return (
-      <label key={id} className={busy || !canRecord ? 'off' : ''}>
-        <input type="checkbox" checked={on} disabled={busy || !canRecord || (on && codecs.length === 1)} onChange={() => flipCodec(id)} />
-        <i>{on && <Check size={12} />}</i>
-        {label}
-      </label>
-    );
-  };
   const player = kind === 'player';
   const save = async () => {
     const patch: Record<string, unknown> = {};
     if (kind !== ch.kind) patch.kind = kind;
     if (player && output !== ch.output) patch.output = output;
     if (!player && source !== ch.source) patch.source = source;
-    if (!player && codecs.join() !== (ch.codecs ?? []).join()) patch.codecs = codecs;
     try {
       if (Object.keys(patch).length) await api('PUT', `/api/channels/${ch.id}`, patch);
       onClose();
@@ -149,27 +129,6 @@ export function ChannelSettings({
             <div>
               <span className="st-field-label">{t('Source')}</span>
               <Dropdown value={source} options={sourceOptions(sources, ch.source)} onChange={setSource} disabled={!canSetup || busy} />
-            </div>
-            {(profs.length > 0 || gone.length > 0) && (
-              <div>
-                <span className="st-field-label">{t('Profiles')}</span>
-                <div className="air-checks">
-                  {profs.map((p) =>
-                    check(
-                      p.id!,
-                      <span className="air-chk-prof">
-                        {p.name}
-                        <small>{p.spec}</small>
-                      </span>,
-                    ),
-                  )}
-                  {gone.map((id) => check(id, id.slice(8)))}
-                </div>
-              </div>
-            )}
-            <div>
-              <span className="st-field-label">Codecs</span>
-              <div className="air-checks">{allowed.map(([id]) => check(id, codecName(id)))}</div>
             </div>
           </>
         )}
@@ -287,6 +246,9 @@ export function ChannelsPage() {
         const allDests = dests.map((d) => d.id);
         const all = choices(st?.profiles);
         const allCodecs = all.map((c) => c[0]);
+        // Les serveurs de stockage permis à Air.
+        const servers = (ch.destinations ?? []).filter((d) => d.kind !== 'air');
+        const allServers = servers.map((d) => d.id);
         return (
           <section key={ch.id} className="air-chline">
             <div className="air-chcap">
@@ -315,7 +277,10 @@ export function ChannelsPage() {
                 <span className="st-muted">{t('No output: give Air outputs in its Access tab of the Core')}</span>
               )
             ) : (
-              <Pills list={all} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
+              <div className="air-allow">
+                <Pills list={all} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
+                {servers.length > 0 && <Pills list={servers.map((d) => [d.id, d.name])} on={ch.allowedDests?.length ? ch.allowedDests : allServers} onFlip={(id) => void put(ch, { allowedDests: flip(ch.allowedDests ?? [], allServers, id) })} />}
+              </div>
             )}
           </section>
         );

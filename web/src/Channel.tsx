@@ -1,6 +1,6 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, GripVertical, Headphones, Link2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
@@ -11,6 +11,7 @@ import { levels, onFrame } from './live';
 import { AddDialog, MODE_LABEL, Schedule } from './Dialogs';
 import { Editor } from './Editor';
 import { Ticker } from './clock';
+import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
 import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec } from './types';
 
@@ -426,17 +427,11 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
         <div className="air-rbody">
           {screen}
           <div className="air-rinfo">
-            {(ch.specs?.length ? ch.specs : [{ codec: '', name: recClip?.format || format, spec: '' }]).map((p, k) => (
-              <Fragment key={p.codec || k}>
-                <div className="air-tc prof">
-                  <span className="air-prof">
-                    <b>{p.name}</b>
-                  </span>
-                  {k === 0 && <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />}
-                </div>
-                {p.spec && <div className="air-spec">{p.spec}</div>}
-              </Fragment>
-            ))}
+            <div className="air-tc">
+              <span className="small">{recClip?.format || format}</span>
+              <Ticker className={`big${rec.active ? ' rec' : ''}`} ms={rec.active ? rec.elapsedMs : 0} run={rec.active} fmt={(v) => tc(v, fps)} />
+            </div>
+            <RecDests ch={ch} profiles={profiles} canEdit={!!me.rights.dest && mineCh} canOpen={mineCh} />
             <input
               className="air-name"
               aria-label={t('Clip name')}

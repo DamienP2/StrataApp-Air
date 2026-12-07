@@ -34,6 +34,9 @@ pub struct Clip {
     /// « 1080i50 · h264 ».
     pub format: String,
     pub audio: bool,
+    /// Les envois vers les serveurs choisis pour le recorder (un par fichier et par serveur).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<crate::recdest::Sent>,
 }
 
 pub struct Library {
@@ -199,6 +202,18 @@ impl Library {
             .checked_div(ms)
             .map_or(30_000_000, |b| b.max(1_000_000))
     }
+}
+
+/// La taille du disque d'un dossier.
+pub fn total_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs fills the struct given.
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_blocks as u64 * st.f_frsize as u64)
 }
 
 /// La place libre sur le disque d'un dossier.

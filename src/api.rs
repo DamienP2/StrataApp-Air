@@ -11,7 +11,10 @@ use axum::{
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 use tokio::io::AsyncWriteExt;
 
 use crate::{
@@ -119,6 +122,13 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
 
 /// La place qui reste pour les clips (octets), et ce qu'elle fait en temps d'enregistrement.
 fn disk(s: &App) -> Value {
+    let (left, _) = space(s);
+    let secs = left.map(|b| b * 8 / s.clips.bitrate());
+    json!({ "bytes": left, "seconds": secs })
+}
+
+/// La place des clips : ce qui reste et le tout (la limite donnée par le Core, sinon le disque).
+fn space(s: &App) -> (Option<u64>, Option<u64>) {
     let free = clips::free_bytes(&s.clips.dir);
     let limit = s
         .core
@@ -126,25 +136,115 @@ fn disk(s: &App) -> Value {
         .ok()
         .and_then(|v| v["storage"]["clips"]["limit"].as_u64())
         .unwrap_or(0);
-    let left = match (free, limit) {
-        (f, 0) => f,
+    match (free, limit) {
+        (f, 0) => (f, clips::total_bytes(&s.clips.dir)),
         (f, l) => {
             let room = l.saturating_sub(s.clips.used());
-            Some(f.map_or(room, |f| f.min(room)))
+            (Some(f.map_or(room, |f| f.min(room))), Some(l))
         }
+    }
+}
+
+/// Les destinations d'un recorder : Air, puis chaque serveur permis à Air (choisi ou non), avec
+/// leur état ; un serveur choisi que le Core ne donne plus reste, injoignable.
+fn rec_dests(
+    c: &crate::state::Channel,
+    servers: &[Value],
+    profiles: &[Value],
+    copy: u64,
+    local: (Option<u64>, Option<u64>),
+    sending: &HashSet<String>,
+) -> Vec<Value> {
+    use crate::recdest::{health, recorded, server_health, LOCAL};
+    let rate = |l: &[String]| -> u64 {
+        l.iter()
+            .map(|x| crate::recorder::rate_of(x, profiles, copy))
+            .sum()
     };
-    let secs = left.map(|b| b * 8 / s.clips.bitrate());
-    json!({ "bytes": left, "seconds": secs })
+    let air = crate::recorder::codecs_of(&c.codecs);
+    let mut out = vec![json!({
+        "id": LOCAL, "name": "Air", "kind": LOCAL, "on": true, "allowed": true,
+        "profiles": air, "sending": false,
+        "health": health(Some(true), local.0, local.1, rate(&recorded(c))),
+    })];
+    for srv in servers {
+        let id = srv["id"].as_str().unwrap_or_default();
+        let mine = c.dests.iter().find(|d| d.id == id);
+        let chosen = mine.map_or(&[][..], |d| &d.profiles[..]);
+        let r = rate(if chosen.is_empty() { &air[..1] } else { chosen });
+        out.push(json!({
+            "id": id, "name": srv["name"], "kind": srv["kind"],
+            "on": mine.is_some(),
+            "allowed": c.allowed_dests.is_empty() || c.allowed_dests.iter().any(|x| x == id),
+            "profiles": chosen, "sending": sending.contains(id),
+            "health": server_health(&srv["health"], r),
+        }));
+    }
+    for d in &c.dests {
+        if !servers.iter().any(|x| x["id"] == d.id.as_str()) {
+            out.push(json!({
+                "id": d.id, "name": d.id, "kind": "", "on": true, "allowed": false,
+                "profiles": d.profiles, "sending": sending.contains(&d.id),
+                "health": health(Some(false), None, None, 1),
+            }));
+        }
+    }
+    out
+}
+
+/// Les envois des dernières 60 min, par clip et par serveur (le plus récent d'abord).
+fn sent(all: &HashMap<String, Clip>, servers: &[Value]) -> Vec<Value> {
+    let since = crate::clips::now_ms().saturating_sub(3_600_000);
+    let mut out: Vec<(u64, Value)> = Vec::new();
+    for c in all.values() {
+        let mut ids: Vec<&str> = c.sends.iter().map(|x| x.server.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let l: Vec<_> = c.sends.iter().filter(|x| x.server == id).collect();
+            let at = l.iter().map(|x| x.at).max().unwrap_or(0);
+            if at < since {
+                continue;
+            }
+            let state = if l.iter().any(|x| x.pending()) {
+                "running"
+            } else if l.iter().any(|x| x.state == "error") {
+                "error"
+            } else {
+                "done"
+            };
+            let name = servers
+                .iter()
+                .find(|x| x["id"] == id)
+                .and_then(|x| x["name"].as_str())
+                .unwrap_or(id);
+            let error = l
+                .iter()
+                .find(|x| !x.error.is_empty())
+                .map(|x| x.error.clone());
+            out.push((
+                at,
+                json!({ "key": format!("{}/{id}", c.id), "clip": c.name, "channel": c.channel,
+                    "server": id, "serverName": name, "state": state, "error": error }),
+            ));
+        }
+    }
+    out.sort_by_key(|x| std::cmp::Reverse(x.0));
+    out.into_iter().take(20).map(|x| x.1).collect()
 }
 
 async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
         let fmt = s.format();
         let set_format = s.settings().format;
-        let profiles = s
-            .core
-            .runtime()
-            .map(|r| crate::recorder::video_profiles(&r))
+        let rt = s.core.runtime().ok();
+        let profiles = rt
+            .as_ref()
+            .map(|r| crate::recorder::video_profiles(r))
+            .unwrap_or_default();
+        let servers: Vec<Value> = rt
+            .as_ref()
+            .and_then(|r| r["sends"].as_array().cloned())
             .unwrap_or_default();
         let all: HashMap<String, Clip> = s
             .clips
@@ -152,6 +252,8 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .into_iter()
             .map(|c| (c.id.clone(), c))
             .collect();
+        let local = space(&s);
+        let copy = s.clips.bitrate();
         let chans: Vec<Value> = s
             .channels()
             .iter()
@@ -178,6 +280,17 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                 } else {
                     Vec::new()
                 };
+                let dests = if c.kind == Kind::Recorder {
+                    let sending: HashSet<String> = all
+                        .values()
+                        .filter(|x| x.channel == c.id)
+                        .flat_map(|x| x.sends.iter().filter(|j| j.pending()))
+                        .map(|j| j.server.clone())
+                        .collect();
+                    rec_dests(c, &servers, &profiles, copy, local, &sending)
+                } else {
+                    Vec::new()
+                };
                 json!({
                     "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
@@ -186,7 +299,8 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "items": items(&t.items, &all) })).collect::<Vec<_>>(),
                     "active": c.active,
                     "play": play,
-                    "rec": rec, "specs": specs,
+                    "rec": rec, "specs": specs, "destinations": dests,
+                    "allowedDests": c.allowed_dests,
                     "gang": c.gang, "split": c.split, "schedule": c.schedule,
                     "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
                 })
@@ -203,6 +317,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                 json!({ "id": id, "name": name, "spec": spec })
             }).collect::<Vec<_>>(),
             "channels": chans,
+            "sent": sent(&all, &servers),
         })
     })
     .await?;
@@ -285,6 +400,41 @@ struct ChannelPatch {
     gang: Option<bool>,
     split: Option<u32>,
     schedule: Option<Vec<crate::state::Sched>>,
+    /// Recorder : ses destinations (`air` et des serveurs) et leurs profils.
+    destinations: Option<Vec<crate::recdest::RecDest>>,
+    allowed_dests: Option<Vec<String>>,
+}
+
+/// Les droits que demande un changement de voie, et s'il faut être administrateur (ce qui est
+/// permis à une voie se règle dans le Core).
+fn patch_rights(p: &ChannelPatch) -> (Vec<&'static str>, bool) {
+    let mut r = Vec::new();
+    if p.kind.is_some() || p.output.is_some() || p.source.is_some() {
+        r.push("air.setup");
+    }
+    if p.name.is_some() || p.split.is_some() || p.schedule.is_some() {
+        r.push("air.record");
+    }
+    // Les destinations d'un recorder et leurs profils.
+    if p.codecs.is_some() || p.destinations.is_some() {
+        r.push("air.dest");
+    }
+    if p.gang.is_some() {
+        r.push("air.play");
+    }
+    let admin =
+        p.allowed_outputs.is_some() || p.allowed_codecs.is_some() || p.allowed_dests.is_some();
+    (r, admin)
+}
+
+/// Les serveurs de stockage que le Core permet à Air.
+fn server_ids(runtime: &Value) -> Vec<String> {
+    runtime["sends"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x["id"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// La voie ne lit ni n'enregistre rien.
@@ -303,17 +453,11 @@ async fn set_channel(
     Json(p): Json<ChannelPatch>,
 ) -> ApiResult<Json<Value>> {
     need_ch(&s, &me, &id)?;
-    if p.kind.is_some() || p.output.is_some() || p.source.is_some() {
-        need(&s, &me, "air.setup")?;
+    let (rights, admin) = patch_rights(&p);
+    for r in rights {
+        need(&s, &me, r)?;
     }
-    if p.name.is_some() || p.codecs.is_some() || p.split.is_some() || p.schedule.is_some() {
-        need(&s, &me, "air.record")?;
-    }
-    if p.gang.is_some() {
-        need(&s, &me, "air.play")?;
-    }
-    // Ce qui est permis à une voie : l'administrateur, dans les réglages du Core.
-    if (p.allowed_outputs.is_some() || p.allowed_codecs.is_some()) && !me.admin {
+    if admin && !me.admin {
         return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
     }
     if let Some(cur) = s.channel(&id) {
@@ -337,6 +481,41 @@ async fn set_channel(
     if (p.kind.is_some() || p.source.is_some() || p.codecs.is_some()) && !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
     }
+    // Vérifiées contre ce que le Core permet à Air et ce que la voie permet ; ce qui change ce
+    // qu'enregistre le recorder attend qu'il s'arrête.
+    let dests = match p.destinations.clone() {
+        Some(l) => {
+            let s2 = s.clone();
+            let servers = blocking(move || {
+                s2.core
+                    .runtime()
+                    .map(|r| server_ids(&r))
+                    .unwrap_or_default()
+            })
+            .await?;
+            let cur = s
+                .channel(&id)
+                .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
+            let (codecs, dests) = crate::recdest::check(&l, &cur, &servers).map_err(|e| {
+                let code = if e.contains("not allowed") {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
+                bad(code, e)
+            })?;
+            let next = crate::state::Channel {
+                codecs: codecs.clone(),
+                dests: dests.clone(),
+                ..cur.clone()
+            };
+            if crate::recdest::recorded(&next) != crate::recdest::recorded(&cur) && !idle(&s, &id) {
+                return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
+            }
+            Some((codecs, dests))
+        }
+        None => None,
+    };
     if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
         if let Some(c) = s
             .channels()
@@ -388,6 +567,20 @@ async fn set_channel(
                 } else {
                     keep
                 };
+                let ok = c.allowed_codecs.clone();
+                for d in c.dests.iter_mut() {
+                    d.profiles.retain(|x| ok.is_empty() || ok.contains(x));
+                }
+                c.dests.retain(|d| !d.profiles.is_empty());
+            }
+            if let Some(l) = p.allowed_dests {
+                c.allowed_dests = l.into_iter().filter(|x| !x.is_empty()).take(64).collect();
+                let ok = c.allowed_dests.clone();
+                c.dests.retain(|d| ok.is_empty() || ok.contains(&d.id));
+            }
+            if let Some((codecs, dests)) = dests {
+                c.codecs = codecs;
+                c.dests = dests;
             }
             if let Some(n) = p.split {
                 c.split = n.min(24 * 60);
@@ -1178,4 +1371,25 @@ async fn send_status(
     .await?
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destinations_need_their_right() {
+        let p = |v: Value| serde_json::from_value::<ChannelPatch>(v).unwrap();
+        let (r, admin) = patch_rights(&p(
+            json!({ "destinations": [{ "id": "air", "profiles": ["copy"] }] }),
+        ));
+        assert_eq!((r, admin), (vec!["air.dest"], false));
+        assert_eq!(
+            patch_rights(&p(json!({ "codecs": ["h264"] }))).0,
+            ["air.dest"]
+        );
+        assert_eq!(patch_rights(&p(json!({ "name": "x" }))).0, ["air.record"]);
+        assert!(patch_rights(&p(json!({ "allowedDests": ["nas"] }))).1);
+        assert!(!patch_rights(&p(json!({ "destinations": [] }))).1);
+    }
 }

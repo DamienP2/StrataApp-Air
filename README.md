@@ -4,7 +4,7 @@ Les players et les recorders de production d'un serveur Strata : de 1 à 8 voies
 **player** ou **recorder** ; les players côte à côte, les recorders empilés dans la dernière
 colonne. Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
 PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type, sa sortie ou
-sa source, ses codecs (parmi ce que le Core lui permet).
+sa source.
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
   choisie parmi celles données à Air et rangées par régie. Pour chaque élément : point d'entrée et
@@ -16,9 +16,19 @@ sa source, ses codecs (parmi ce que le Core lui permet).
   ou un MP4 en fragments), ou les codecs d'Air : copie (le relais tel quel, `.ts`), H.264 50 Mb/s
   (`.ts`), ProRes 422 (`.mov` en fragments), DNxHR HQ (`.mxf`), XDCAM HD422 (`.mxf`). Le premier
   est le clip lu par les players. **Un clip se lit dans un player pendant qu'il s'enregistre**
-  (suivi en direct pour un `.ts`, jusqu'où il est écrit pour les autres). Le recorder montre une
-  ligne par profil : son nom (« Antenne HD »), puis « XDCAM HD422 · 1080i50 · 4:2:2 · 50 Mb/s · MXF
-  OP1a ». Un profil retiré du Core n'est plus enregistré (la copie si plus rien).
+  (suivi en direct pour un `.ts`, jusqu'où il est écrit pour les autres). Un profil retiré du Core
+  n'est plus enregistré (la copie si plus rien).
+- **Destinations** d'un recorder : le disque d'Air (toujours là) et les serveurs de stockage du
+  Core permis à Air (*Accès › Envois*), chacun avec ses profils. Le recorder en montre une ligne
+  par destination choisie : icône et pastille d'état, nom, puces des profils (leur détail au
+  survol), puis le temps qui reste au débit des profils (jauge), « Injoignable » ou la flèche
+  d'envoi. Le « + » ouvre le choix : une case par destination, ses profils en puces ; ce qui n'est
+  pas permis est grisé, avec un cadenas. Tout s'enregistre sur le disque d'Air (un profil demandé
+  par un serveur seulement aussi) ; le clip fini, chaque fichier part vers ses serveurs par le Core
+  (`POST /api/apps/air/sends`), son état est suivi (en cours, fait, erreur) et un toast dit la fin.
+  L'état des serveurs (joignable, place libre et totale) est celui que mesure le Core
+  (`health` des `sends` du runtime) : plein (moins de 10 min ou 1 %), presque plein (moins d'une
+  heure ou 5 %), injoignable, inconnu. Les anciens `codecs` d'une voie sont les profils d'Air.
 - **Rail** à gauche : les **voies**, ou les **clips** (le choix est gardé dans le navigateur). Les
   clips en grille, du plus récent : recherche, recorder, jour ; vignette, durée, REC pendant
   l'enregistrement, nom, recorder · source · heure, profil. À côté, le clip choisi : sa copie légère
@@ -122,12 +132,12 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
   enregistre), le format des players (1080i50 par défaut) et leurs canaux de son ; puis l'image de
   chaque voie, son type, sa sortie ou sa source, et ce qui lui est permis (les sorties d'un player,
-  les profils et codecs d'un recorder). Sur un poste, Air montre les voies des régies du poste.
+  les profils et codecs d'un recorder, ses serveurs de stockage). Sur un poste, Air montre les voies des régies du poste.
   Air y déclare les profils de ses recorders (champ `profile`) : *Production › Profils* les dit
   « Utilisé par » Air.
 - *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
-  (piloter les players, enregistrer, changer le type, la sortie et la source, gérer les clips,
-  et chaque voie).
+  (piloter les players, enregistrer, choisir les destinations et les profils, changer le type, la
+  sortie et la source, gérer les clips, et chaque voie).
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
 - *Réglages › Air › Stockage* : le disque des clips et sa limite ; les serveurs où envoyer les
   clips.

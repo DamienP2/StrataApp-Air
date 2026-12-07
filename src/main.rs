@@ -14,6 +14,7 @@ mod media;
 mod mos;
 mod player;
 mod proxy;
+mod recdest;
 mod recorder;
 mod state;
 mod strata;
@@ -405,6 +406,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "record": can("air.record"),
         "setup": can("air.setup"),
         "clips": can("air.clips"),
+        "dest": can("air.dest"),
         "channels": state::IDS.iter().take(s.count()).filter(|c| s.can_channel(&me, c)).collect::<Vec<_>>(),
     });
     let s2 = s.clone();
@@ -499,6 +501,8 @@ async fn main() {
         std::thread::spawn(move || dests::Dests::run(a));
         let a = app.clone();
         std::thread::spawn(move || mos::Mos::run(a));
+        let a = app.clone();
+        std::thread::spawn(move || recdest::run(a));
     }
     {
         let a = app.clone();

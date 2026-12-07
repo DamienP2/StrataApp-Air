@@ -5,7 +5,7 @@ export const MODES: Mode[] = ['next', 'loop', 'cue', 'stop', 'hold'];
 
 export interface Me {
   user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string; station?: Station };
-  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean; channels?: string[] };
+  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean; dest?: boolean; channels?: string[] };
   version: string;
   server: string;
   cockpit?: string | null;
@@ -90,6 +90,37 @@ export interface Channel {
   air: boolean;
   /** Un recorder : ce qu'il enregistre, un profil par ligne. */
   specs?: Spec[];
+  /** Un recorder : Air puis les serveurs de stockage permis à Air. */
+  destinations?: RecDest[];
+  allowedDests?: string[];
+}
+
+/** L'état d'un stockage. */
+export type DestState = 'ok' | 'low' | 'full' | 'off' | 'unknown';
+
+/** Une destination d'un recorder (`air` : le disque d'Air). */
+export interface RecDest {
+  id: string;
+  name: string;
+  kind: string;
+  /** Choisie. */
+  on: boolean;
+  /** Permise à la voie. */
+  allowed: boolean;
+  profiles: string[];
+  sending: boolean;
+  health: { state: DestState; free: number | null; total: number | null; seconds: number | null; error?: string };
+}
+
+/** Un envoi récent : un clip vers un serveur. */
+export interface SentClip {
+  key: string;
+  clip: string;
+  channel: string;
+  server: string;
+  serverName: string;
+  state: 'running' | 'done' | 'error';
+  error?: string | null;
 }
 
 /** Un codec d'enregistrement ou un profil du Core (`profile:<id>`), nommé et décrit. */
@@ -108,6 +139,7 @@ export interface AirState {
   /** Les profils vidéo du Core. */
   profiles?: Spec[];
   channels: Channel[];
+  sent?: SentClip[];
 }
 
 export interface Clip {

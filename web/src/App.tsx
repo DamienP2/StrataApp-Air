@@ -10,6 +10,7 @@ import { ServerClock } from './clock';
 import { ChannelPanel } from './Channel';
 import { ChannelsPage } from './Setup';
 import { ClipsView } from './Clips';
+import { SentToasts } from './RecDest';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
 import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
 
@@ -193,6 +194,7 @@ function Main({ me }: { me: Me }) {
           </>
         }
       />
+      <SentToasts sent={st?.sent} />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
       <div className="air-shell">
         <nav className="air-rail">

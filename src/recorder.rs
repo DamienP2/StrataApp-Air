@@ -56,15 +56,7 @@ pub const PROFILE: &str = "profile:";
 pub fn codecs_of(list: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in list {
-        let known = CODECS.iter().any(|(id, _)| id == c)
-            || c.strip_prefix(PROFILE).is_some_and(|id| {
-                !id.is_empty()
-                    && id.len() <= 64
-                    && id
-                        .chars()
-                        .all(|x| x.is_ascii_alphanumeric() || x == '-' || x == '_')
-            });
-        if known && !out.contains(c) {
+        if known(c) && !out.contains(c) {
             out.push(c.clone());
         }
     }
@@ -72,6 +64,35 @@ pub fn codecs_of(list: &[String]) -> Vec<String> {
         out.push("copy".into());
     }
     out
+}
+
+/// Un codec connu ou un profil `profile:<id>` bien formé.
+pub fn known(c: &str) -> bool {
+    CODECS.iter().any(|(id, _)| *id == c)
+        || c.strip_prefix(PROFILE).is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .chars()
+                    .all(|x| x.is_ascii_alphanumeric() || x == '-' || x == '_')
+        })
+}
+
+/// Le débit d'un codec ou d'un profil (bits par seconde) : celui du profil, sinon une estimation
+/// (`copy` : le débit moyen des clips).
+pub fn rate_of(codec: &str, profiles: &[Value], copy: u64) -> u64 {
+    if codec.starts_with(PROFILE) {
+        return profile_of(codec, profiles)
+            .and_then(|p| p["rate"].as_u64())
+            .filter(|r| *r > 0)
+            .map_or(50_000_000, |r| r * 1_000_000);
+    }
+    match codec {
+        "prores" => 150_000_000,
+        "dnxhr" => 180_000_000,
+        "h264" | "xdcam" => 50_000_000,
+        _ => copy.max(1_000_000),
+    }
 }
 
 pub fn ext_of(codec: &str) -> &'static str {
@@ -446,7 +467,7 @@ impl Recorders {
             .map(|r| video_profiles(&r))
             .unwrap_or_default();
         // Un profil disparu du Core n'est pas enregistré (la copie si plus rien).
-        let mut outs: Vec<(String, String, Vec<String>)> = codecs_of(&cfg.codecs)
+        let mut outs: Vec<(String, String, Vec<String>)> = crate::recdest::recorded(&cfg)
             .into_iter()
             .filter_map(|c| {
                 let o = output(&c, height, interlaced, &profiles);
@@ -635,12 +656,13 @@ impl Recorders {
 }
 
 /// Un enregistrement fini : sa durée, son format et sa taille lus dans le fichier.
+/// Puis chaque serveur choisi pour la voie reçoit ses profils (en fond).
 fn finish(app: &App, id: &str) -> Option<Clip> {
     let c = app.clips.get(id)?;
     let path = app.clips.path(&c);
     let probed = media::probe(&path);
     let size = app.clips.size_of(&c);
-    app.clips.update(id, true, |c| {
+    let done = app.clips.update(id, true, |c| {
         c.recording = false;
         c.size = size;
         if let Some(p) = probed {
@@ -652,7 +674,14 @@ fn finish(app: &App, id: &str) -> Option<Clip> {
                 c.format = p.format;
             }
         }
-    })
+    })?;
+    // Un enregistrement raté (rien d'écrit) ne part nulle part.
+    if done.size > 0 {
+        if let Some(ch) = app.channel(&done.channel) {
+            crate::recdest::send_after(&done, &ch.dests);
+        }
+    }
+    Some(done)
 }
 
 #[cfg(test)]

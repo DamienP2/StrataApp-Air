@@ -49,6 +49,11 @@ group = "Air"
 name = "Enregistrer"
 
 [[rights]]
+id = "air.dest"
+group = "Air"
+name = "Choisir les destinations et les profils"
+
+[[rights]]
 id = "air.setup"
 group = "Air"
 name = "Changer le type, la sortie et la source"

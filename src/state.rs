@@ -102,6 +102,11 @@ pub struct Channel {
     pub name: String,
     /// Recorder : les codecs enregistrés (le premier est le clip lu ; vide : copie).
     pub codecs: Vec<String>,
+    /// Recorder : les serveurs de stockage du Core qui reçoivent ses clips, et leurs profils
+    /// (le disque d'Air, toujours là, garde `codecs`).
+    pub dests: Vec<crate::recdest::RecDest>,
+    /// Recorder : les serveurs qu'il peut choisir (réglés dans le Core ; vide : tous).
+    pub allowed_dests: Vec<String>,
     /// Recorder : les enregistrements programmés.
     pub schedule: Vec<Sched>,
     /// Recorder : un nouveau clip toutes les `split` minutes (0 : jamais).
