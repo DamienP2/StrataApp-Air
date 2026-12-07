@@ -1,6 +1,7 @@
 // Modifier un élément de playlist : le clip à l'image près (copie légère du serveur), avec son son et
 // son vumètre ; les pistes image et son (A1, A2) avec leurs IN / OUT, le son liable à l'image ou coupé
-// à part ; l'écoute (une seule à la fois avec celle des voies), le nom et le mode de fin.
+// à part ; l'écoute (une seule à la fois avec celle des voies), le nom et le mode de fin. Sans
+// `onSave` : la lecture seule d'un clip (pistes, tête, transport, écoute ; ni points, ni nom, ni mode).
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, ChevronFirst, ChevronLast, Film, Headphones, Link2, Pause, Play, StepBack, StepForward, Unlink2 } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
@@ -68,7 +69,8 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
   return { read, gain, mix };
 }
 
-export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave: (i: Item) => void; onClose: () => void }) {
+export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave?: (i: Item) => void; onClose: () => void }) {
+  const ro = !onSave;
   const [label, setLabel] = useState(item.label || item.clipName);
   const [inMs, setIn] = useState<number | null>(item.inMs);
   const [outMs, setOut] = useState<number | null>(item.outMs);
@@ -327,9 +329,11 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
         '.': () => seek(pos + frame),
         Home: () => seek(inMs ?? 0),
         End: () => seek(outMs != null ? outMs - frame : durMs),
-        i: e.shiftKey ? setAInAt : setInAt,
-        o: e.shiftKey ? setAOutAt : setOutAt,
       };
+      if (!ro) {
+        act.i = e.shiftKey ? setAInAt : setInAt;
+        act.o = e.shiftKey ? setAOutAt : setOutAt;
+      }
       const f = act[k];
       if (!f) return;
       e.preventDefault();
@@ -338,7 +342,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     };
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
-  }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt]);
+  }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt, ro]);
 
   // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points, et la tête les suit
   // (l'image et le son du point, comme un logiciel de montage) ; lâchée, à l'image près.
@@ -398,39 +402,56 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const lane = (kind: 'v' | 'a', a: number, b: number, set: (w: 'in' | 'out') => (ms: number, how?: 'drag' | 'drop') => void, wave?: number[]) => (
     <div className={`air-lane ${kind}`} onPointerDown={scrub}>
       {kind === 'v' ? <span className="air-strip" /> : wave && <Wave peaks={wave} />}
-      <span className="air-off" style={{ left: 0, width: pct(a) }} />
-      <span className="air-off" style={{ left: pct(b), right: 0 }} />
-      <span className="air-h" style={{ left: pct(a) }} onPointerDown={(e) => (grab(e, set('in')), show('in', a))} />
-      <span className="air-h" style={{ left: pct(b) }} onPointerDown={(e) => (grab(e, set('out')), show('out', b))} />
+      {!ro && (
+        <>
+          <span className="air-off" style={{ left: 0, width: pct(a) }} />
+          <span className="air-off" style={{ left: pct(b), right: 0 }} />
+          <span className="air-h" style={{ left: pct(a) }} onPointerDown={(e) => (grab(e, set('in')), show('in', a))} />
+          <span className="air-h" style={{ left: pct(b) }} onPointerDown={(e) => (grab(e, set('out')), show('out', b))} />
+        </>
+      )}
     </div>
   );
 
   const save = () => {
-    onSave({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, audioInMs: linked ? null : aIn, audioOutMs: linked ? null : aOut, mode });
+    onSave?.({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, audioInMs: linked ? null : aIn, audioOutMs: linked ? null : aOut, mode });
     onClose();
   };
   const usedMs = (outMs ?? durMs) - (inMs ?? 0);
+  const ears = (
+    <div className="air-solo">
+      <button type="button" className={`air-ico${listen ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={() => setListen(!listen)}>
+        <Headphones size={14} />
+      </button>
+      <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label={t('Headphones')} title={`${Math.round(vol * 100)} %`} onChange={(e) => setPhones(Number(e.target.value))} />
+      <button type="button" className="air-clear-solo" disabled={!listen} onClick={() => setListen(false)}>
+        CLEAR SOLO
+      </button>
+    </div>
+  );
 
   return (
     <Modal
-      title={t('Edit')}
+      title={ro ? item.label || item.clipName : t('Edit')}
       wide
       onClose={onClose}
-      onSubmit={save}
+      onSubmit={ro ? undefined : save}
       footer={
-        <>
-          <button type="button" className="st-btn" onClick={onClose}>
-            {t('Cancel')}
-          </button>
-          <button type="submit" className="st-btn primary">
-            {t('Save')}
-          </button>
-        </>
+        ro ? undefined : (
+          <>
+            <button type="button" className="st-btn" onClick={onClose}>
+              {t('Cancel')}
+            </button>
+            <button type="submit" className="st-btn primary">
+              {t('Save')}
+            </button>
+          </>
+        )
       }
     >
       <div className="air-ed">
         <div ref={view} tabIndex={-1} className="air-ed-view" onClick={toggle}>
-          {px?.ready && <video ref={video} src={`/api/clips/${item.clip}/proxy.mp4`} preload="auto" playsInline onLoadedData={() => seek(inMs ?? 0, 'drop')} />}
+          {px?.ready && <video ref={video} src={`/api/clips/${item.clip}/proxy.mp4`} preload="auto" playsInline onLoadedData={(e) => (seek(inMs ?? 0, 'drop'), ro && void e.currentTarget.play().catch(() => {}))} />}
           {px && !px.ready && <span className="air-ed-wait">{px.error ? px.error : px.recording ? t('Recording') : `${Math.round(px.progress * 100)} %`}</span>}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>
@@ -458,7 +479,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
         <div className="air-ed-bar">
           <b ref={tcRef} className="air-ed-tc mono" />
           <div className="air-ed-ctrls">
-            <button type="button" className="st-icon-btn ghost" title={`IN (Home)`} onClick={() => seek(inMs ?? 0)}>
+            <button type="button" className="st-icon-btn ghost" title={ro ? 'Home' : 'IN (Home)'} onClick={() => seek(inMs ?? 0)}>
               <ChevronFirst size={16} />
             </button>
             <button type="button" className="st-icon-btn ghost" title="←" onClick={() => seek(posRef.current - frame)}>
@@ -470,52 +491,53 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
             <button type="button" className="st-icon-btn ghost" title="→" onClick={() => seek(posRef.current + frame)}>
               <StepForward size={16} />
             </button>
-            <button type="button" className="st-icon-btn ghost" title={`OUT (End)`} onClick={() => seek(outMs != null ? outMs - frame : durMs)}>
+            <button type="button" className="st-icon-btn ghost" title={ro ? 'End' : 'OUT (End)'} onClick={() => seek(outMs != null ? outMs - frame : durMs)}>
               <ChevronLast size={16} />
             </button>
           </div>
-          <button type="button" className={`air-ed-pt${inMs != null ? ' on' : ''}`} title="I" onClick={setInAt} onContextMenu={(e) => (e.preventDefault(), setIn(null))}>
-            <Film size={12} />
-            IN <span className="mono">{inMs != null ? tc(inMs, fps) : '--:--:--:--'}</span>
-          </button>
-          <button type="button" className={`air-ed-pt${outMs != null ? ' on' : ''}`} title="O" onClick={setOutAt} onContextMenu={(e) => (e.preventDefault(), setOut(null))}>
-            <Film size={12} />
-            OUT <span className="mono">{outMs != null ? tc(outMs, fps) : '--:--:--:--'}</span>
-          </button>
-          <button type="button" className={`st-icon-btn ghost${linked ? '' : ' air-unlinked'}`} title={linked ? t('Unlink the sound') : t('Link the sound to the picture')} onClick={() => (linked ? unlink() : setLinked(true))}>
-            {linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
-          </button>
-          <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧I" onClick={setAInAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAIn(null))}>
-            <AudioLines size={12} />
-            IN <span className="mono">{tc(audA, fps)}</span>
-          </button>
-          <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧O" onClick={setAOutAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAOut(null))}>
-            <AudioLines size={12} />
-            OUT <span className="mono">{tc(audB, fps)}</span>
-          </button>
+          {ro ? (
+            <span className="sp" />
+          ) : (
+            <>
+              <button type="button" className={`air-ed-pt${inMs != null ? ' on' : ''}`} title="I" onClick={setInAt} onContextMenu={(e) => (e.preventDefault(), setIn(null))}>
+                <Film size={12} />
+                IN <span className="mono">{inMs != null ? tc(inMs, fps) : '--:--:--:--'}</span>
+              </button>
+              <button type="button" className={`air-ed-pt${outMs != null ? ' on' : ''}`} title="O" onClick={setOutAt} onContextMenu={(e) => (e.preventDefault(), setOut(null))}>
+                <Film size={12} />
+                OUT <span className="mono">{outMs != null ? tc(outMs, fps) : '--:--:--:--'}</span>
+              </button>
+              <button type="button" className={`st-icon-btn ghost${linked ? '' : ' air-unlinked'}`} title={linked ? t('Unlink the sound') : t('Link the sound to the picture')} onClick={() => (linked ? unlink() : setLinked(true))}>
+                {linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
+              </button>
+              <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧I" onClick={setAInAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAIn(null))}>
+                <AudioLines size={12} />
+                IN <span className="mono">{tc(audA, fps)}</span>
+              </button>
+              <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧O" onClick={setAOutAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAOut(null))}>
+                <AudioLines size={12} />
+                OUT <span className="mono">{tc(audB, fps)}</span>
+              </button>
+            </>
+          )}
           <span className="air-ed-dur mono" title={t('Duration')}>
             {tc(Math.max(0, usedMs), fps)}
           </span>
+          {ro && ears}
         </div>
-        <div className="air-ed-foot">
-          <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />
-          <span role="group" aria-label={t('End of the clip')} className="air-ed-modes">
-            {MODES.map((m) => (
-              <button key={m} type="button" className={`air-tag m-${m}${mode === m ? ' sel' : ''}`} onClick={() => setMode(m)}>
-                {MODE_LABEL[m]}
-              </button>
-            ))}
-          </span>
-          <div className="air-solo">
-            <button type="button" className={`air-ico${listen ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={() => setListen(!listen)}>
-              <Headphones size={14} />
-            </button>
-            <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label={t('Headphones')} title={`${Math.round(vol * 100)} %`} onChange={(e) => setPhones(Number(e.target.value))} />
-            <button type="button" className="air-clear-solo" disabled={!listen} onClick={() => setListen(false)}>
-              CLEAR SOLO
-            </button>
+        {!ro && (
+          <div className="air-ed-foot">
+            <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />
+            <span role="group" aria-label={t('End of the clip')} className="air-ed-modes">
+              {MODES.map((m) => (
+                <button key={m} type="button" className={`air-tag m-${m}${mode === m ? ' sel' : ''}`} onClick={() => setMode(m)}>
+                  {MODE_LABEL[m]}
+                </button>
+              ))}
+            </span>
+            {ears}
           </div>
-        </div>
+        )}
       </div>
     </Modal>
   );

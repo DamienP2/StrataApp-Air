@@ -30,10 +30,11 @@ sa source.
   (`health` des `sends` du runtime) : plein (moins de 10 min ou 1 %), presque plein (moins d'une
   heure ou 5 %), injoignable, inconnu. Les anciens `codecs` d'une voie sont les profils d'Air.
 - **Rail** à gauche : les **voies**, ou les **clips** (le choix est gardé dans le navigateur). Les
-  clips en grille, du plus récent : recherche, recorder, jour ; vignette, durée, REC pendant
-  l'enregistrement, nom, recorder · source · heure, profil. À côté, le clip choisi : sa copie légère
-  à lire, durée, date, recorder, profils, taille, **Envoyer vers…** et supprimer (droit *gérer les
-  clips*).
+  clips en grille, du plus récent : recherche, jour ; vignette, durée, REC pendant
+  l'enregistrement, nom, source · heure, profil. À côté, le clip choisi : son image (la copie légère
+  en préparation : son avancement), qui ouvre la **fenêtre de lecture** (celle du montage, en
+  lecture seule : pistes, tête, transport, écoute), durée, date, source, profils, taille,
+  **Envoyer vers…** et supprimer (droit *gérer les clips*).
 - **Tous les fichiers, tels quels** : un player lit ce que lit le ffmpeg du serveur (ProRes, DNxHR,
   XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
@@ -48,7 +49,7 @@ sa source.
   élément (sans toucher au player), un double clic le charge (et son onglet) ; `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer, le **déplacer** vers un autre onglet ou un
   autre player (« Déplacer vers › ») ou le supprimer ; on le glisse aussi sur une autre liste ou un
   autre onglet (pas l'élément à l'antenne). Clic droit sur l'image d'un player chargé : **Décharger**
-  (pas pendant la lecture ; en pause, d'un poste de la régie) ; de même sur la copie lue d'un clip.
+  (pas pendant la lecture ; en pause, d'un poste de la régie).
   « + » ouvre
   **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
   plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
