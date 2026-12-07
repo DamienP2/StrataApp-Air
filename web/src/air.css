@@ -539,7 +539,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .cols .air-ch { line-height: normal; }
 .air-head .air-pill { height: auto; border: 0; }
 .cols .air-row .air-tag { padding: 2px 0; min-width: 36px; text-align: center; font-size: 9.5px; }
-.air-ch.xs .air-row .air-tag { min-width: 32px; }
 .cols .air-letter { min-width: 18px; flex: none; }
 .cols .air-kind, .cols .air-pill { flex: none; }
 .cols .air-head .air-ico { width: 26px; height: 26px; background: none; color: var(--text-3); opacity: 1; }
@@ -550,39 +549,8 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .cols .air-list { display: flex; flex-direction: column; gap: 1px; }
 .cols .air-list > * { flex: none; }
 
-/* Tout : toutes les voies sur une rangée, en colonnes étroites. */
-.air-grid.all { gap: 8px; padding: 12px; }
-.air-grid.all .air-ch { width: 220px; }
-.air-ch.xs { padding: 8px; gap: 7px; }
-.air-ch.xs .air-head, .air-ch.xs .air-id { gap: 6px; }
-.air-ch.xs .air-letter { font-size: 24px; min-width: 15px; }
-.air-ch.xs .air-kind { padding: 5px 6px; }
-.air-ch.xs .air-kind .kw { display: none; }
-.air-ch.xs .air-head .air-ico { width: 18px; }
-.air-ch.xs.sel .air-letter { padding: 2px 5px 3px; margin: -2px 0 -3px -3px; }
-.air-ch.xs .air-pill { font-size: 9.5px; padding: 3px 7px; }
-.air-ch.xs .air-media { gap: 4px; }
-.air-ch.xs .air-meter, .air-ch.xs .air-hp { width: 20px; }
-.air-ch.xs .air-hp { height: 20px; }
-.air-ch.xs .air-meter .st-vu { --vu-w: 4px; }
-.air-ch.xs .air-tc .mono-small, .air-ch.xs .air-tc .small { font-size: 10.5px; }
-.air-ch.xs .air-tc .big { font-size: 16px; }
-.air-ch.xs .air-io button { height: 24px; font-size: 10px; padding: 0 5px; gap: 4px; }
-.air-ch.xs .air-io b { font-size: 9px; }
-.air-ch.xs .air-btn { height: 28px; }
-.air-ch.xs .air-btn.sq { width: 28px; }
-.air-ch.xs .air-btn.rec { font-size: 10.5px; }
-.air-ch.xs .air-pltabs { height: 28px; }
-.air-ch.xs .air-pltab { font-size: 11px; padding: 0 5px; }
-.air-ch.xs .air-row { min-height: 38px; padding: 5px 6px; gap: 6px; font-size: 11.5px; }
-.air-ch.xs .air-row .n { width: 11px; font-size: 10px; }
-.air-ch.xs .air-tag { font-size: 9px; }
-.air-ch.xs .air-row .d, .air-ch.xs .air-row .nf { font-size: 10px; }
-.air-ch.xs .rd-row { padding: 3px 2px; column-gap: 6px; }
-.air-ch.xs .rd-name { font-size: 11.5px; }
-.air-ch.xs .rd-bar { width: 16px; }
-.air-ch.xs .rd-chip { font-size: 9.5px; }
-.air-ch.xs .air-name { font-size: 11px; height: 24px; }
+/* Tout : toutes les voies sur une rangée, qui se partagent la largeur (320 px au moins). */
+.air-grid.all .air-ch { width: auto; flex: 1 0 320px; }
 
 /* Une voie en grand : l'image au milieu, l'écoute et le vumètre à sa droite. */
 .air-ch.large .air-media { justify-content: center; gap: 8px; }

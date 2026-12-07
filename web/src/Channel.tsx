@@ -39,8 +39,6 @@ interface Props {
   profiles?: Spec[];
   /** Les players montrés (où déplacer un élément). */
   players?: Channel[];
-  /** En colonne étroite (la page Tout). */
-  compact?: boolean;
 }
 
 /** L'élément glissé (d'une playlist à une autre, d'un player à un autre). */
@@ -151,7 +149,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose, compact }: Props) {
+export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -604,7 +602,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
 
   if (!player)
     return (
-      <section className={`air-ch rec${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}${compact ? ' xs' : ''}`} onMouseDown={onSelect} onContextMenu={recMenu}>
+      <section className={`air-ch rec${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect} onContextMenu={recMenu}>
         {header}
         {col(
           'air-bbody',
@@ -668,7 +666,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     );
 
   return (
-    <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}${compact ? ' xs' : ''}`} onMouseDown={onSelect}>
+    <section className={`air-ch${selected ? ' sel' : ''}${mineCh ? '' : ' locked'}${large ? ' large' : ''}`} onMouseDown={onSelect}>
       {large && header}
       {col(
         'air-bbody',
@@ -723,11 +721,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                 </div>
                 <div className="air-io">
                   <span className="g">
-                    {!compact && (
-                      <button type="button" className="go" aria-label={t('Go to IN')} title={onAir ? `${t('Go to IN')} · Alt` : t('Go to IN')} disabled={!a.play || !loaded} onClick={goTo('in')}>
-                        <ArrowLeftToLine size={large ? 17 : 13} />
-                      </button>
-                    )}
+                    <button type="button" className="go" aria-label={t('Go to IN')} title={onAir ? `${t('Go to IN')} · Alt` : t('Go to IN')} disabled={!a.play || !loaded} onClick={goTo('in')}>
+                      <ArrowLeftToLine size={large ? 17 : 13} />
+                    </button>
                     <button type="button" className="mk" title={t('IN here · right click: clear')} disabled={!a.play || !loaded} onClick={() => void cmd('in')} onContextMenu={clearMark('in')}>
                       <b className="in">IN</b>
                       <span className={play?.inMs == null ? 'unset' : ''}>{loaded ? tc(shownIn, fps) : '--:--:--:--'}</span>
@@ -738,11 +734,9 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                       <b className="out">OUT</b>
                       <span className={play?.outMs == null ? 'unset' : ''}>{loaded ? tc(shownOut, fps) : '--:--:--:--'}</span>
                     </button>
-                    {!compact && (
-                      <button type="button" className="go" aria-label={t('Go to OUT')} title={onAir ? `${t('Go to OUT')} · Alt` : t('Go to OUT')} disabled={!a.play || !loaded} onClick={goTo('out')}>
-                        <ArrowRightToLine size={large ? 17 : 13} />
-                      </button>
-                    )}
+                    <button type="button" className="go" aria-label={t('Go to OUT')} title={onAir ? `${t('Go to OUT')} · Alt` : t('Go to OUT')} disabled={!a.play || !loaded} onClick={goTo('out')}>
+                      <ArrowRightToLine size={large ? 17 : 13} />
+                    </button>
                   </span>
                 </div>
                 <div className="air-btns">
@@ -877,7 +871,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
                         <TriangleAlert size={14} />
                       </span>
                     ) : (
-                      !compact && <Thumb clip={it.missing ? '' : it.clip} />
+                      <Thumb clip={it.missing ? '' : it.clip} />
                     )}
                     {col(
                       'air-nm2',

@@ -1,5 +1,5 @@
-// La coquille d'Air : barre du haut (écoute, heure du serveur), une colonne de largeur fixe par
-// voie (players, puis recorders).
+// La coquille d'Air : barre du haut (écoute, heure du serveur), une colonne par voie (players,
+// puis recorders).
 import { useEffect, useRef, useState } from 'react';
 import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
@@ -173,11 +173,10 @@ function Main({ me }: { me: Me }) {
   const chans = visible(st?.channels ?? [], me.user.station);
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
-  const panel = (c: Channel, large = false, compact = false) => (
+  const panel = (c: Channel, large = false) => (
     <ChannelPanel
       key={c.id}
       large={large}
-      compact={compact}
       onExpand={large ? undefined : () => setBig(c.id)}
       onClose={large ? () => setBig(null) : undefined}
       ch={c}
@@ -233,10 +232,10 @@ function Main({ me }: { me: Me }) {
         {view === 'clips' ? (
           <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
         ) : (
-          // Une colonne de largeur fixe par voie ; Tout : toutes les voies, en colonnes étroites.
+          // Une colonne de 320 px par voie ; Tout : toutes les voies, qui se partagent la largeur (320 px au moins).
           <main className={`air-grid cols${view === 'all' ? ' all' : ''}`}>
-            {(view === 'recs' ? [] : players).map((c) => panel(c, false, view === 'all'))}
-            {(view === 'players' ? [] : recs).map((c) => panel(c, false, view === 'all'))}
+            {(view === 'recs' ? [] : players).map((c) => panel(c))}
+            {(view === 'players' ? [] : recs).map((c) => panel(c))}
           </main>
         )}
       </div>

@@ -1,8 +1,8 @@
 # Strata Air
 
 Les players et les recorders de production d'un serveur Strata : de 1 à 8 voies (A à H), chacune
-**player** ou **recorder**, chacune dans une colonne de largeur fixe (Players, Recorders ; Tout :
-toutes les voies sur une rangée, en colonnes étroites). Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
+**player** ou **recorder**, chacune dans une colonne (Players, Recorders : 320 px ; Tout :
+toutes les voies sur une rangée, qui se partagent la largeur, 320 px au moins). Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
 PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type, sa sortie ou
 sa source.
 
