@@ -832,6 +832,10 @@ async fn set_playlist(
         if i.id == 0 {
             next += 1;
             i.id = next;
+            // Une image qui entre : elle reste à l'écran (HOLD).
+            if s.clips.get(&i.clip).is_some_and(|c| c.is_still()) {
+                i.mode = crate::state::Mode::Hold;
+            }
         }
         i.label = i.label.trim().chars().take(120).collect();
         if let (Some(a), Some(b)) = (i.in_ms, i.out_ms) {

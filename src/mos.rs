@@ -251,11 +251,21 @@ impl Mos {
                                 )| {
                                     let iid = item_id(&r.ro, &r.story, &r.item);
                                     let prev = old.get(&iid);
+                                    // Une image : HOLD par défaut (aussi quand elle arrive après l'élément).
+                                    let still = !clip.is_empty()
+                                        && app.clips.get(clip).is_some_and(|c| c.is_still());
+                                    let kept = prev
+                                        .filter(|p| !still || !p.clip.is_empty())
+                                        .map(|p| p.mode);
                                     Item {
                                         id: iid,
                                         clip: clip.clone(),
                                         // La fin choisie dans la rédaction (CUE par défaut), sinon celle d'Air.
-                                        mode: mode.or(prev.map(|p| p.mode)).unwrap_or(Mode::Cue),
+                                        mode: mode.or(kept).unwrap_or(if still {
+                                            Mode::Hold
+                                        } else {
+                                            Mode::Cue
+                                        }),
                                         in_ms: in_ms.or(prev.and_then(|p| p.in_ms)),
                                         out_ms: out_ms.or(prev.and_then(|p| p.out_ms)),
                                         audio_in_ms: prev.and_then(|p| p.audio_in_ms),

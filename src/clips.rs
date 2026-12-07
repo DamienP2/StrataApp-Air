@@ -39,6 +39,19 @@ pub struct Clip {
     pub sends: Vec<crate::recdest::Sent>,
 }
 
+impl Clip {
+    /// Une image fixe (PNG, JPEG…) : sans durée, d'un codec d'image.
+    pub fn is_still(&self) -> bool {
+        const STILL: [&str; 6] = ["png", "mjpeg", "bmp", "tiff", "webp", "jpegls"];
+        !self.recording
+            && self.dur_ms == 0
+            && self
+                .format
+                .rsplit_once("· ")
+                .is_some_and(|(_, c)| STILL.contains(&c.trim()))
+    }
+}
+
 pub struct Library {
     pub dir: PathBuf,
     db: PathBuf,
