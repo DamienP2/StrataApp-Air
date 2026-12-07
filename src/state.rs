@@ -121,7 +121,8 @@ pub struct Channel {
     pub active: String,
 }
 
-/// Un onglet de playlist : un conducteur (`id` = son roID) ou la playlist à la main (`id` vide).
+/// Un onglet de playlist : un conducteur (`id` = son roID) ou une playlist à la main (`hand`, ou
+/// `id` vide : la première, « Playlist »).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tab {
@@ -131,13 +132,44 @@ pub struct Tab {
     /// Le conducteur n'envoie plus rien : l'onglet part quand le player ne le lit plus.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// Une playlist faite à la main.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hand: bool,
+}
+
+impl Tab {
+    /// Une playlist à la main (pas un conducteur).
+    pub fn is_hand(&self) -> bool {
+        self.hand || self.id.is_empty()
+    }
+}
+
+/// Un changement des playlists à la main d'un player.
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase", tag = "op")]
+pub enum TabOp {
+    /// Une nouvelle playlist, vide ou copiée d'un onglet (`from`).
+    Add {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        from: Option<String>,
+    },
+    Rename {
+        tab: String,
+        name: String,
+    },
+    Delete {
+        tab: String,
+    },
 }
 
 impl Channel {
-    /// Les onglets remis d'aplomb (« Playlist » toujours là, à la fin) et `playlist` recopiée de
-    /// l'onglet chargé. Une ancienne playlist devient « Playlist » (sans ses éléments de conducteur).
+    /// Les onglets remis d'aplomb (au moins une playlist à la main, les playlists à la main à la
+    /// fin) et `playlist` recopiée de l'onglet chargé. Une ancienne playlist devient « Playlist »
+    /// (sans ses éléments de conducteur).
     pub fn settle(&mut self) {
-        if !self.tabs.iter().any(|t| t.id.is_empty()) {
+        if !self.tabs.iter().any(Tab::is_hand) {
             let items = if self.tabs.is_empty() {
                 self.playlist
                     .iter()
@@ -152,14 +184,18 @@ impl Channel {
                 ..Tab::default()
             });
         }
-        if let Some(i) = self.tabs.iter().position(|t| t.id.is_empty()) {
-            if i + 1 != self.tabs.len() {
-                let t = self.tabs.remove(i);
-                self.tabs.push(t);
-            }
-        }
+        // Les conducteurs d'abord, les playlists à la main ensuite (chacun dans son ordre).
+        let (ros, hand): (Vec<Tab>, Vec<Tab>) = std::mem::take(&mut self.tabs)
+            .into_iter()
+            .partition(|t| !t.is_hand());
+        self.tabs = ros.into_iter().chain(hand).collect();
         if !self.tabs.iter().any(|t| t.id == self.active) {
-            self.active = String::new();
+            self.active = self
+                .tabs
+                .iter()
+                .find(|t| t.is_hand())
+                .map(|t| t.id.clone())
+                .unwrap_or_default();
         }
         self.playlist = self
             .tab(&self.active)
@@ -193,6 +229,67 @@ impl Channel {
         }
         t.items = items;
         Ok(())
+    }
+
+    /// Ajoute, renomme ou retire une playlist à la main ; rend l'onglet visé.
+    pub fn edit_tabs(&mut self, op: TabOp) -> Result<String, String> {
+        let clean = |n: &str| n.trim().chars().take(60).collect::<String>();
+        match op {
+            TabOp::Add { name, from } => {
+                let items: Vec<Item> = match from.as_deref() {
+                    Some(f) => self
+                        .tab(f)
+                        .ok_or("no such playlist")?
+                        .items
+                        .iter()
+                        // Une copie est à la main : plus d'élément de conducteur.
+                        .filter(|i| !i.clip.is_empty())
+                        .map(|i| Item {
+                            mos: None,
+                            ..i.clone()
+                        })
+                        .collect(),
+                    None => Vec::new(),
+                };
+                if self.tabs.len() >= 40 {
+                    return Err("too many playlists".into());
+                }
+                let mut n = crate::clips::now_ms();
+                while self.tabs.iter().any(|t| t.id == format!("pl-{n}")) {
+                    n += 1;
+                }
+                let id = format!("pl-{n}");
+                self.tabs.push(Tab {
+                    id: id.clone(),
+                    name: clean(&name),
+                    items,
+                    hand: true,
+                    ..Tab::default()
+                });
+                Ok(id)
+            }
+            TabOp::Rename { tab, name } => {
+                let t = self
+                    .tab_mut(&tab)
+                    .filter(|t| t.is_hand())
+                    .ok_or("no such playlist")?;
+                t.name = clean(&name);
+                Ok(tab)
+            }
+            TabOp::Delete { tab } => {
+                if !self.tab(&tab).is_some_and(Tab::is_hand) {
+                    return Err("no such playlist".into());
+                }
+                if tab == self.active {
+                    return Err("this playlist is loaded".into());
+                }
+                if self.tabs.iter().filter(|t| t.is_hand()).count() < 2 {
+                    return Err("the last playlist stays".into());
+                }
+                self.tabs.retain(|t| t.id != tab);
+                Ok(tab)
+            }
+        }
     }
 
     /// Les éléments de tous les onglets.
@@ -280,6 +377,71 @@ pub fn save(dir: &Path, chans: &[Channel]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_playlists() {
+        let mut c = Channel {
+            kind: Kind::Player,
+            ..Channel::default()
+        };
+        c.settle();
+        c.tabs.insert(
+            0,
+            Tab {
+                id: "RO".into(),
+                items: vec![Item {
+                    id: 3,
+                    clip: "x".into(),
+                    mos: Some(MosRef::default()),
+                    ..Item::default()
+                }],
+                ..Tab::default()
+            },
+        );
+        // Une copie d'un conducteur est à la main, au bout, sans élément de conducteur.
+        let a = c
+            .edit_tabs(TabOp::Add {
+                name: " Météo ".into(),
+                from: Some("RO".into()),
+            })
+            .unwrap();
+        c.settle();
+        let t = c.tabs.last().unwrap();
+        assert_eq!(
+            (t.id.as_str(), t.name.as_str(), t.hand),
+            (a.as_str(), "Météo", true)
+        );
+        assert!(t.items[0].mos.is_none());
+        assert_eq!(c.tabs[0].id, "RO");
+        // Un conducteur ne se renomme pas ; la playlist chargée et la dernière ne partent pas.
+        assert!(c
+            .edit_tabs(TabOp::Rename {
+                tab: "RO".into(),
+                name: "x".into()
+            })
+            .is_err());
+        assert!(c.edit_tabs(TabOp::Delete { tab: "".into() }).is_err());
+        c.edit_tabs(TabOp::Delete { tab: a.clone() }).unwrap();
+        assert!(c.edit_tabs(TabOp::Delete { tab: "".into() }).is_err());
+        // Un conducteur d'abord, les playlists à la main ensuite, même ajoutées après.
+        let b = c
+            .edit_tabs(TabOp::Add {
+                name: String::new(),
+                from: None,
+            })
+            .unwrap();
+        c.tabs.push(Tab {
+            id: "RO2".into(),
+            ..Tab::default()
+        });
+        c.settle();
+        let ids: Vec<&str> = c.tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["RO", "RO2", "", b.as_str()]);
+        // La playlist chargée partie (conducteur fini) : retour à la première à la main.
+        c.active = "gone".into();
+        c.settle();
+        assert_eq!(c.active, "");
+    }
 
     #[test]
     fn defaults_and_roundtrip() {

@@ -152,13 +152,13 @@ fn merge_tab(
         id,
         name,
         items,
-        gone: false,
+        ..Tab::default()
     }
 }
 
 /// Les onglets d'une voie d'après ses conducteurs (`ros` : id, nom, éléments). L'onglet d'un
-/// conducteur fini ou retiré reste tant que le player le lit (`keep`), puis part ; « Playlist »
-/// (`id` vide) ne bouge pas et reste au bout.
+/// conducteur fini ou retiré reste tant que le player le lit (`keep`), puis part ; les playlists
+/// à la main ne bougent pas et restent au bout.
 pub fn tabs_for(
     tabs: &[Tab],
     mut ros: Vec<(String, String, Vec<Item>)>,
@@ -168,7 +168,7 @@ pub fn tabs_for(
     let mut out = Vec::new();
     let mut hand = Vec::new();
     for t in tabs {
-        if t.id.is_empty() {
+        if t.is_hand() {
             hand.push(t.clone());
         } else if let Some(n) = ros.iter().position(|r| r.0 == t.id) {
             let (id, name, items) = ros.remove(n);

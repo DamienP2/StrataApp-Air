@@ -43,6 +43,8 @@ export interface Tab {
   items: Item[];
   /** Le conducteur est fini ou retiré : l'onglet part quand le player ne le lit plus. */
   gone: boolean;
+  /** Une playlist à la main (pas un conducteur). */
+  hand?: boolean;
 }
 
 export interface Play {

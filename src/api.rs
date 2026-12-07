@@ -34,6 +34,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/channels/{id}", put(set_channel))
         .route("/api/channels/{id}/cmd", post(command))
         .route("/api/channels/{id}/playlist", put(set_playlist))
+        .route("/api/channels/{id}/tabs", put(set_tabs))
         .route("/api/channels/{id}/preview.jpg", get(preview))
         .route(
             "/api/clips",
@@ -296,7 +297,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "codecs": c.codecs,
                     "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
-                    "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "items": items(&t.items, &all) })).collect::<Vec<_>>(),
+                    "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "hand": t.is_hand(), "items": items(&t.items, &all) })).collect::<Vec<_>>(),
                     "active": c.active,
                     "play": play,
                     "rec": rec, "specs": specs, "destinations": dests,
@@ -851,6 +852,28 @@ async fn set_playlist(
         })
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!(c)))
+}
+
+/// Les playlists à la main d'un player : ajouter, renommer, retirer.
+async fn set_tabs(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+    Json(op): Json<crate::state::TabOp>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.play")?;
+    need_ch(&s, &me, &id)?;
+    let mut tab = String::new();
+    let c = s
+        .update_channel(&id, |c| {
+            if c.kind != Kind::Player {
+                return Err("not a player".into());
+            }
+            tab = c.edit_tabs(op)?;
+            Ok(())
+        })
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(json!({ "tab": tab, "channel": c })))
 }
 
 async fn preview(State(s): State<Arc<App>>, UrlPath(id): UrlPath<String>, _me: User) -> Response {

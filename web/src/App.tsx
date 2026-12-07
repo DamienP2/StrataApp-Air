@@ -1,7 +1,7 @@
 // La coquille d'Air : barre du haut (écoute, disque restant, heure du serveur), les players en colonnes et
 // les recorders empilés.
 import { useEffect, useRef, useState } from 'react';
-import { Film, Headphones, LayoutDashboard, Moon, Sun } from 'lucide-react';
+import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun, X } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
@@ -37,13 +37,14 @@ export function SoloBar({ id, className = '' }: { id?: string | null; className?
   );
 }
 
-type View = 'channels' | 'clips';
+type View = 'all' | 'players' | 'recs' | 'clips';
 const VIEW_KEY = 'air.view';
 function viewNow(): View {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'clips' ? 'clips' : 'channels';
+    const v = localStorage.getItem(VIEW_KEY);
+    return v === 'players' || v === 'recs' || v === 'clips' ? v : 'all';
   } catch {
-    return 'channels';
+    return 'all';
   }
 }
 
@@ -82,6 +83,16 @@ function Main({ me }: { me: Me }) {
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
   const [sel, setSel] = useState<string | null>(null);
   const [view, setViewState] = useState<View>(viewNow);
+  // Une voie seule, en grand.
+  const [big, setBig] = useState<string | null>(null);
+  useEffect(() => {
+    if (!big) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('.st-modal')) setBig(null);
+    };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [big]);
   const setView = (v: View) => {
     setViewState(v);
     try {
@@ -160,9 +171,11 @@ function Main({ me }: { me: Me }) {
   const chans = visible(st?.channels ?? [], me.user.station);
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
-  const panel = (c: Channel) => (
+  const panel = (c: Channel, large = false) => (
     <ChannelPanel
       key={c.id}
+      large={large}
+      onExpand={large ? undefined : () => setBig(c.id)}
       ch={c}
       fps={st?.fps ?? 25}
       format={st?.format ?? ''}
@@ -198,22 +211,46 @@ function Main({ me }: { me: Me }) {
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
       <div className="air-shell">
         <nav className="air-rail">
-          <button type="button" className={view === 'channels' ? 'on' : ''} aria-label={t('Lanes')} title={t('Lanes')} onClick={() => setView('channels')}>
-            <LayoutDashboard size={18} />
-          </button>
-          <button type="button" className={view === 'clips' ? 'on' : ''} aria-label="Clips" title="Clips" onClick={() => setView('clips')}>
-            <Film size={18} />
-          </button>
+          {(
+            [
+              ['all', t('All'), LayoutDashboard],
+              ['players', t('Players'), SquarePlay],
+              ['recs', t('Recorders'), CircleDot],
+              ['clips', t('Extracts'), Film],
+            ] as const
+          ).map(([v, label, Icon]) => (
+            <button key={v} type="button" className={view === v ? 'on' : ''} aria-label={label} title={label} onClick={() => setView(v)}>
+              <Icon size={18} />
+            </button>
+          ))}
         </nav>
         {view === 'clips' ? (
           <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
         ) : (
-          <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, players.length + (recs.length ? 1 : 0))}, minmax(0, 1fr))` }}>
-            {players.map(panel)}
-            {recs.length > 0 && <div className={`air-recs${players.length ? '' : ' wide'}`}>{recs.map(panel)}</div>}
-          </main>
+          (() => {
+            const ps = view === 'recs' ? [] : players;
+            const rs = view === 'players' ? [] : recs;
+            // Recorders seuls : une colonne par recorder, comme les players.
+            const cols = view === 'recs' ? rs.length : ps.length + (rs.length ? 1 : 0);
+            return (
+              <main className="air-grid cols" style={{ gridTemplateColumns: `repeat(${Math.max(1, cols)}, minmax(0, 1fr))` }}>
+                {ps.map((c) => panel(c))}
+                {view === 'recs' ? rs.map((c) => panel(c)) : rs.length > 0 && <div className={`air-recs${ps.length ? '' : ' wide'}`}>{rs.map((c) => panel(c))}</div>}
+              </main>
+            );
+          })()
         )}
       </div>
+      {big && chans.some((c) => c.id === big) && (
+        <div className="air-big" onMouseDown={(e) => e.target === e.currentTarget && setBig(null)}>
+          <div className="air-big-box cols">
+            <button type="button" className="air-ico air-big-x" aria-label={t('Close')} title={t('Close')} onClick={() => setBig(null)}>
+              <X size={16} />
+            </button>
+            {panel(chans.find((c) => c.id === big)!, true)}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
