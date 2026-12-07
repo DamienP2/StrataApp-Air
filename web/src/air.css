@@ -349,6 +349,45 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-chk-prof { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .air-chk-prof small { font-size: 11px; color: var(--text-3); }
 .air-cl-side .pl:disabled { cursor: default; }
+/* Plusieurs clips cochés : la case au survol (sur toutes dès qu'une l'est), la barre, le résumé à côté */
+.air-cl .th .ck { position: absolute; top: 6px; left: 6px; z-index: 1; display: none; }
+.ck { width: 18px; height: 18px; border-radius: 5px; background: #0009; border: 1px solid #ffffff70; color: #fff; place-items: center; flex: none; padding: 0; cursor: pointer; }
+.air-cl-grid.picking .air-cl .th .ck, .air-cl:hover .th .ck { display: grid; }
+.ck svg { display: none; }
+.ck.on, .ck.mixed { background: var(--accent); border-color: #0000; color: var(--on-accent); }
+.ck.on .y, .ck.mixed .mi { display: block; }
+.air-cl.sel { background: var(--panel-3); border-color: var(--line-2); }
+.air-cl-bar.lot { height: 32px; }
+.air-cl-bar.lot .ck { background: var(--panel-3); border-color: var(--line-2); }
+.air-cl-bar.lot .ck.on, .air-cl-bar.lot .ck.mixed { background: var(--accent); border-color: #0000; }
+.air-cl-bar.lot .air-cl-n { margin-left: 0; }
+.air-cl-cnt { font-size: 13px; font-weight: 600; }
+.air-cl-bar .sp { flex: 1; }
+.air-cl-bar .st-btn.danger { color: var(--t-red); }
+.air-cl-bar .st-icon-btn { width: 32px; height: 32px; }
+.air-cl-bar .vsep { width: 1px; height: 20px; background: var(--line); margin: 0 2px; }
+.air-cl-stack { position: relative; aspect-ratio: 16 / 9; margin: 4px 0 2px; flex: none; }
+.air-cl-stack .c { position: absolute; border-radius: 6px; overflow: hidden; background: #000; border: 1px solid var(--line-2); }
+.air-cl-stack .c1 { left: 28px; right: 28px; top: 0; bottom: 24px; opacity: .55; }
+.air-cl-stack .c2 { left: 14px; right: 14px; top: 10px; bottom: 12px; opacity: .8; }
+.air-cl-stack .c3 { left: 0; right: 0; top: 22px; bottom: 0; box-shadow: 0 6px 18px #0008; }
+.air-cl-stack img, .air-cl-sl .t img, .air-del-list .t img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.air-cl-sl { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); padding-top: 10px; }
+.air-cl-sl .r { display: flex; align-items: center; gap: 10px; height: 40px; flex: none; padding: 0 4px; border-radius: 6px; }
+.air-cl-sl .r:hover { background: var(--panel-2); }
+.air-cl-sl .t { position: relative; width: 52px; aspect-ratio: 16 / 9; border-radius: 3px; overflow: hidden; background: #000; flex: none; }
+.air-cl-sl b { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.air-cl-sl .d { font: 11px var(--mono); color: var(--text-3); }
+.air-cl-sl button { width: 22px; height: 22px; display: grid; place-items: center; border: 0; background: none; color: var(--text-3); border-radius: 5px; cursor: pointer; padding: 0; }
+.air-cl-sl button:hover { background: var(--panel-3); color: var(--text); }
+.st-dialog-message:has(.air-del-list) { display: flex; flex-direction: column; gap: 14px; white-space: normal; line-height: normal; }
+.st-dialog .air-del-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.st-dialog .air-del-list li { display: flex; gap: 10px; align-items: center; }
+.st-dialog .air-del-list .t { position: relative; width: 44px; aspect-ratio: 16 / 9; border-radius: 3px; overflow: hidden; background: #000; flex: none; }
+.st-dialog .air-del-list b { flex: 1; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-dialog .air-del-list .d { font: 11px var(--mono); color: var(--text-3); }
+.st-dialog .air-del-tot { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--text-3); }
+.st-dialog .air-del-tot b { color: var(--text-2); font-weight: 500; }
 /* La copie légère en préparation. */
 .air-cl-side .pv.ld { display: grid; place-items: center; background: #05060a; }
 .air-cl-side .pv.ld span { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--text-3); font-family: var(--mono); font-size: 11px; }

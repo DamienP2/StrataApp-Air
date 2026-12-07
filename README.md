@@ -34,7 +34,10 @@ sa source.
   l'enregistrement, nom, source · heure, profil. À côté, le clip choisi : son image (la copie légère
   en préparation : son avancement), qui ouvre la **fenêtre de lecture** (celle du montage, en
   lecture seule : pistes, tête, transport, écoute), durée, date, source, profils, taille,
-  **Envoyer vers…** et supprimer (droit *gérer les clips*).
+  **Envoyer vers…** et supprimer (droit *gérer les clips*). Plusieurs clips cochés (case au
+  survol, Ctrl/Cmd + clic, Maj + clic, Ctrl + A sur le jour et la recherche ; Échap pour sortir ;
+  pas ceux qui s'enregistrent) : envoyés, téléchargés (un profil pour tous, un fichier par clip) ou
+  supprimés d'un coup (`POST /api/clips/delete`), leur résumé à côté.
 - **Tous les fichiers, tels quels** : un player lit ce que lit le ffmpeg du serveur (ProRes, DNxHR,
   XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
   la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit

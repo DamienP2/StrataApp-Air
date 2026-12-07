@@ -1,7 +1,7 @@
 //! Les voies d'Air (A à H ; le nombre utilisé est réglé dans le Core) : chacune player ou recorder,
 //! sa sortie ou sa source, sa playlist. Gardées dans `channels.json`.
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 pub const IDS: [&str; 8] = ["A", "B", "C", "D", "E", "F", "G", "H"];
 
@@ -295,6 +295,23 @@ impl Channel {
         }
     }
 
+    /// Des clips supprimés : leurs éléments retirés des onglets, sauf ceux d'un conducteur, qui
+    /// restent sans clip (« non fournie »). Vrai si quelque chose a changé.
+    pub fn drop_clips(&mut self, ids: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for t in self.tabs.iter_mut() {
+            let n = t.items.len();
+            t.items
+                .retain(|i| !ids.contains(&i.clip) || i.mos.is_some());
+            changed |= t.items.len() != n;
+            for i in t.items.iter_mut().filter(|i| ids.contains(&i.clip)) {
+                i.clip.clear();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Les éléments de tous les onglets.
     pub fn all_items(&self) -> impl Iterator<Item = &Item> {
         self.tabs.iter().flat_map(|t| t.items.iter())
@@ -444,6 +461,36 @@ mod tests {
         c.active = "gone".into();
         c.settle();
         assert_eq!(c.active, "");
+    }
+
+    #[test]
+    fn deleted_clips_leave_the_playlists() {
+        let it = |id, clip: &str, mos: bool| Item {
+            id,
+            clip: clip.into(),
+            mos: mos.then(MosRef::default),
+            ..Item::default()
+        };
+        let mut c = Channel {
+            tabs: vec![
+                Tab {
+                    id: "RO".into(),
+                    items: vec![it(1, "a", true), it(2, "k", true)],
+                    ..Tab::default()
+                },
+                Tab {
+                    items: vec![it(3, "a", false), it(4, "b", false), it(5, "k", false)],
+                    ..Tab::default()
+                },
+            ],
+            ..Channel::default()
+        };
+        let ids = HashSet::from(["a".to_string(), "b".to_string()]);
+        assert!(c.drop_clips(&ids));
+        // L'élément du conducteur reste, sans clip ; ceux à la main partent.
+        let l: Vec<(u64, &str)> = c.all_items().map(|i| (i.id, i.clip.as_str())).collect();
+        assert_eq!(l, [(1, ""), (2, "k"), (5, "k")]);
+        assert!(!c.drop_clips(&ids));
     }
 
     #[test]

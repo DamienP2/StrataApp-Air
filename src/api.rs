@@ -43,6 +43,7 @@ pub fn routes() -> Router<Arc<App>> {
                 .post(upload)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route("/api/clips/delete", post(delete_clips))
         .route("/api/clips/{id}", put(rename_clip).delete(delete_clip))
         .route("/api/clips/{id}/thumb.jpg", get(clip_thumb))
         .route("/api/clips/{id}/file", get(clip_file))
@@ -1158,27 +1159,66 @@ async fn delete_clip(
     if c.recording {
         return Err(bad(StatusCode::CONFLICT, "this clip is being recorded"));
     }
-    // Retiré des playlists d'abord (un player qui le lit s'arrête).
+    forget_clips(&s, &HashSet::from([id]));
+    tracing::info!("clip {} deleted by {}", c.file, me.name);
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Des clips supprimés : retirés des playlists d'abord (un player qui en lit un s'arrête), puis
+/// leurs fichiers et leurs copies légères, et les players prévenus une fois.
+fn forget_clips(s: &App, ids: &HashSet<String>) -> Vec<Clip> {
     for ch in s.channels() {
-        if ch.all_items().any(|i| i.clip == id) {
-            let id2 = id.clone();
-            let _ = s.update_channel(&ch.id, move |c| {
-                // Un élément de conducteur reste, sans son clip (« non fournie »).
-                for t in c.tabs.iter_mut() {
-                    t.items.retain(|i| i.clip != id2 || i.mos.is_some());
-                    for i in t.items.iter_mut().filter(|i| i.clip == id2) {
-                        i.clip.clear();
-                    }
-                }
+        if ch.all_items().any(|i| ids.contains(&i.clip)) {
+            let _ = s.update_channel(&ch.id, |c| {
+                c.drop_clips(ids);
                 Ok(())
             });
         }
     }
-    s.clips.remove(&id);
-    s.proxies.forget(&s, &id);
+    let gone = s.clips.remove_many(ids);
+    for c in &gone {
+        s.proxies.forget(s, &c.id);
+    }
     s.reload_players();
-    tracing::info!("clip {} deleted by {}", c.file, me.name);
-    Ok(Json(json!({ "ok": true })))
+    gone
+}
+
+#[derive(Deserialize)]
+struct Ids {
+    ids: Vec<String>,
+}
+
+/// Plusieurs clips supprimés d'un coup ; ceux qui s'enregistrent (ou partis) restent de côté.
+async fn delete_clips(
+    State(s): State<Arc<App>>,
+    me: User,
+    Json(b): Json<Ids>,
+) -> ApiResult<Json<Value>> {
+    need(&s, &me, "air.clips")?;
+    let v = blocking(move || {
+        let mut ids = HashSet::new();
+        let mut skipped = Vec::new();
+        for id in b.ids {
+            match s.clips.get(&id) {
+                Some(c) if !c.recording => {
+                    ids.insert(id);
+                }
+                _ => skipped.push(id),
+            }
+        }
+        let gone = if ids.is_empty() {
+            Vec::new()
+        } else {
+            forget_clips(&s, &ids)
+        };
+        for c in &gone {
+            tracing::info!("clip {} deleted by {}", c.file, me.name);
+        }
+        let deleted: Vec<&str> = gone.iter().map(|c| c.id.as_str()).collect();
+        json!({ "deleted": deleted, "skipped": skipped })
+    })
+    .await?;
+    Ok(Json(v))
 }
 
 /// Les sorties qu'Air peut utiliser, avec leur régie et le player qui les prend.

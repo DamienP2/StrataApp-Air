@@ -2,6 +2,7 @@
 //! `clips` que le Core donne (`STRATA_STORAGE_CLIPS`). La liste est gardée dans `clips.json`.
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -187,16 +188,29 @@ impl Library {
 
     /// Retire un clip et son fichier.
     pub fn remove(&self, id: &str) -> Option<Clip> {
-        let c = {
+        self.remove_many(&HashSet::from([id.to_string()])).pop()
+    }
+
+    /// Retire des clips et leurs fichiers (la liste écrite une fois).
+    pub fn remove_many(&self, ids: &HashSet<String>) -> Vec<Clip> {
+        let gone: Vec<Clip> = {
             let mut l = self.clips.lock().unwrap();
-            let i = l.iter().position(|c| c.id == id)?;
-            l.remove(i)
+            let (gone, keep) = std::mem::take(&mut *l)
+                .into_iter()
+                .partition(|c| ids.contains(&c.id));
+            *l = keep;
+            gone
         };
-        for f in std::iter::once(&c.file).chain(&c.alts) {
-            let _ = std::fs::remove_file(self.dir.join(f));
+        if gone.is_empty() {
+            return gone;
+        }
+        for c in &gone {
+            for f in std::iter::once(&c.file).chain(&c.alts) {
+                let _ = std::fs::remove_file(self.dir.join(f));
+            }
         }
         self.save();
-        Some(c)
+        gone
     }
 
     /// L'espace pris par les clips.
@@ -274,6 +288,22 @@ mod tests {
         );
         assert!(lib.remove(&id).is_some());
         assert!(lib.list().is_empty());
+        // Plusieurs d'un coup : ceux demandés seulement, et leurs fichiers.
+        for (id, f) in [("a", "a.ts"), ("b", "b.ts"), ("c", "c.ts")] {
+            std::fs::write(lib.dir.join(f), b"x").unwrap();
+            lib.add(Clip {
+                id: id.into(),
+                file: f.into(),
+                ..Clip::default()
+            });
+        }
+        let ids = HashSet::from(["a".to_string(), "c".to_string(), "z".to_string()]);
+        let mut gone: Vec<String> = lib.remove_many(&ids).into_iter().map(|c| c.id).collect();
+        gone.sort();
+        assert_eq!(gone, ["a", "c"]);
+        assert_eq!(lib.list().len(), 1);
+        assert!(!lib.dir.join("a.ts").exists() && lib.dir.join("b.ts").exists());
+        assert_eq!(Library::open(dir.join("clips"), &dir).list().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
