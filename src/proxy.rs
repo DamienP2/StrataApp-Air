@@ -154,7 +154,7 @@ impl Proxies {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let proc = media::spawn(&args, false, false)?;
+        let proc = media::spawn(&format!("Copie légère · {}", c.name), &args, false, false)?;
         // Basse priorité : les players passent avant.
         // SAFETY: setpriority sur le processus qu'on vient de lancer.
         unsafe {
@@ -210,7 +210,8 @@ impl Proxies {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        let mut proc = media::spawn(&args, true, false)?;
+        let name = app.clips.get(id).map(|c| c.name).unwrap_or_default();
+        let mut proc = media::spawn(&format!("Forme d'onde · {name}"), &args, true, false)?;
         let mut raw = Vec::new();
         proc.child
             .stdout

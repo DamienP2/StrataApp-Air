@@ -1224,7 +1224,7 @@ async fn clip_thumb(
             out.to_string_lossy().into_owned(),
         ]
         .to_vec();
-        let mut p = media::spawn(&args, false, false)?;
+        let mut p = media::spawn(&format!("Vignette · {}", c.name), &args, false, false)?;
         let _ = p.child.wait();
         std::fs::read(&out).map_err(|_| "no picture".to_string())
     })

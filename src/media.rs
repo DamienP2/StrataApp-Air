@@ -199,8 +199,11 @@ fn from_spawner<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R 
     out.recv().expect("spawner answer")
 }
 
-pub fn spawn(args: &[String], stdout: bool, fd3: bool) -> Result<Proc, String> {
+/// Lance ffmpeg pour `task`, que la vue d'ensemble du Core montre (`STRATA_TASK`, voir docs/APPLIS.md du
+/// Core) : « Player A · décodage h264 ».
+pub fn spawn(task: &str, args: &[String], stdout: bool, fd3: bool) -> Result<Proc, String> {
     let mut cmd = Command::new(ffmpeg());
+    cmd.env("STRATA_TASK", task);
     cmd.args(["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error"]);
     cmd.args(args);
     cmd.stdin(Stdio::null());

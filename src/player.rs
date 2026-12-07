@@ -106,6 +106,7 @@ struct Decoder {
 
 impl Decoder {
     fn start(
+        task: &str,
         path: &Path,
         from_ms: u64,
         fmt: Format,
@@ -177,7 +178,7 @@ impl Decoder {
                 "pipe:3".into(),
             ]);
         }
-        let mut proc = media::spawn(&a, true, audio)?;
+        let mut proc = media::spawn(task, &a, true, audio)?;
         let size = (w * h * 2) as usize;
         let (tx, video) = mpsc::sync_channel::<Vec<u8>>(4);
         let mut out = proc.child.stdout.take().ok_or("no ffmpeg output")?;
@@ -545,7 +546,11 @@ impl Engine {
                 let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 (size, c.clip.dur_ms)
             });
-            match Decoder::start(&path, ms, fmt, ch, c.clip.audio, growing) {
+            let codec = c.clip.format.rsplit(" · ").next().unwrap_or("").trim();
+            let task = format!("Player {} · décodage {codec}", self.ch)
+                .trim()
+                .to_string();
+            match Decoder::start(&task, &path, ms, fmt, ch, c.clip.audio, growing) {
                 Ok(d) => {
                     c.dec = Some(d);
                     self.error = None;

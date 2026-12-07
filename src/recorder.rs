@@ -506,7 +506,14 @@ impl Recorders {
             files.push(f);
         }
         let file = files.remove(0);
-        let proc = match media::spawn(&args, false, false) {
+        let task = format!(
+            "Recorder {ch} · enregistrement {}",
+            outs.iter()
+                .map(|o| label(&o.0, &format, &profiles).0)
+                .collect::<Vec<_>>()
+                .join(" + ")
+        );
+        let proc = match media::spawn(&task, &args, false, false) {
             Ok(p) => p,
             Err(e) => {
                 for f in std::iter::once(&file).chain(&files) {

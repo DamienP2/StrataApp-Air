@@ -322,7 +322,7 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
             .map(String::from),
         );
     }
-    let mut proc = media::spawn(&args, true, audio)?;
+    let mut proc = media::spawn(&format!("Aperçu {id} · {}", src.label), &args, true, audio)?;
     let tap = app.live.tap(id);
     if let Some(mut out) = proc.child.stdout.take() {
         let tap = tap.clone();
