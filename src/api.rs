@@ -1240,23 +1240,85 @@ async fn clip_thumb(
 }
 
 /// Le fichier d'un clip (avec ses plages : il se lit dans une page, la rédaction le montre).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FileQuery {
+    /// Le n° du fichier (0 : le premier, puis les autres codecs).
+    f: usize,
+    /// Téléchargé : en pièce jointe, sous le nom du clip.
+    dl: bool,
+}
+
 async fn clip_file(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
-    _me: User,
+    me: User,
+    Query(q): Query<FileQuery>,
     req: axum::extract::Request,
 ) -> Response {
     use tower::ServiceExt;
     let Some(c) = s.clips.get(&id) else {
         return (StatusCode::NOT_FOUND, "no such clip").into_response();
     };
-    match tower_http::services::ServeFile::new(s.clips.path(&c))
+    if q.dl {
+        if let Err(e) = need(&s, &me, "air.clips") {
+            return e.into_response();
+        }
+    }
+    let Some(file) = std::iter::once(&c.file).chain(&c.alts).nth(q.f) else {
+        return (StatusCode::NOT_FOUND, "no such file").into_response();
+    };
+    let mut r = match tower_http::services::ServeFile::new(s.clips.dir.join(file))
         .oneshot(req)
         .await
     {
         Ok(r) => r.into_response(),
         Err(e) => match e {},
+    };
+    if q.dl {
+        let ext = std::path::Path::new(file)
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let safe: String = c
+            .name
+            .chars()
+            .map(|ch| {
+                if ch.is_control() || "\"\\/:*?<>|".contains(ch) {
+                    '_'
+                } else {
+                    ch
+                }
+            })
+            .collect();
+        let tag = if q.f > 0 {
+            format!(" ({})", q.f + 1)
+        } else {
+            String::new()
+        };
+        let name = format!("{}{tag}{ext}", safe.trim());
+        let ascii: String = name
+            .chars()
+            .map(|ch| if ch.is_ascii() { ch } else { '_' })
+            .collect();
+        let enc: String = name
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
+        if let Ok(v) = axum::http::HeaderValue::from_str(&format!(
+            "attachment; filename=\"{ascii}\"; filename*=UTF-8''{enc}"
+        )) {
+            r.headers_mut()
+                .insert(axum::http::header::CONTENT_DISPOSITION, v);
+        }
     }
+    r
 }
 
 /// La copie légère d'un clip pour la fenêtre de montage : où elle en est (commencée au besoin).

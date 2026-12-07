@@ -1,11 +1,11 @@
 // Les clips : ceux des recorders et les importés, en grille (recherche, recorder, jour), et le
 // clip choisi à côté (sa copie légère à lire, ce qu'il est, l'envoyer, le supprimer).
 import { useEffect, useState } from 'react';
-import { CalendarDays, ChevronDown, Film, Play, Search, Send, Trash2 } from 'lucide-react';
+import { CalendarDays, ChevronDown, Download, Film, Play, Search, Send, Trash2 } from 'lucide-react';
 import { Empty, Segmented, confirmDialog, locale, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { friendly, report } from './errors';
-import { sendClip } from './send';
+import { downloadClip, sendClip } from './send';
 import { codecName } from './Setup';
 import { dur, tc, type Clip, type Me, type Spec } from './types';
 
@@ -203,6 +203,9 @@ export function ClipsView({ clips, me, fps, profiles = [] }: { clips: Clip[]; me
             <div className="air-cl-act">
               <button type="button" className="st-btn" disabled={cur.recording} onClick={(e) => void sendClip(e, cur)}>
                 <Send size={14} /> {t('Send to…')}
+              </button>
+              <button type="button" className="st-btn" disabled={cur.recording} onClick={(e) => downloadClip(e, cur, specs.map((x) => x.name))}>
+                <Download size={14} /> {t('Download')}
               </button>
               <button type="button" className="st-btn danger" aria-label={t('Delete')} title={t('Delete')} disabled={cur.recording} onClick={() => void remove(cur)}>
                 <Trash2 size={13} />

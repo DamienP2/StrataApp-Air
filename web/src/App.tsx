@@ -206,7 +206,9 @@ function Main({ me }: { me: Me }) {
             <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? t('Server administrator') : undefined} named onSignOut={() => (location.href = '/')} />
           </>
         }
-      />
+      >
+        <div className="air-title">{{ all: t('All'), players: t('Players'), recs: t('Recorders'), clips: t('Recordings') }[view]}</div>
+      </TopBar>
       <SentToasts sent={st?.sent} />
       {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
       <div className="air-shell">
@@ -216,7 +218,7 @@ function Main({ me }: { me: Me }) {
               ['all', t('All'), LayoutDashboard],
               ['players', t('Players'), SquarePlay],
               ['recs', t('Recorders'), CircleDot],
-              ['clips', t('Extracts'), Film],
+              ['clips', t('Recordings'), Film],
             ] as const
           ).map(([v, label, Icon]) => (
             <button key={v} type="button" className={view === v ? 'on' : ''} aria-label={label} title={label} onClick={() => setView(v)}>

@@ -30,3 +30,21 @@ export async function sendClip(at: { clientX: number; clientY: number }, c: Clip
   if (!entries.length) entries.push({ note: t('No storage server') });
   openContextMenu(at, entries);
 }
+
+/** Télécharger le fichier d'un clip (un menu quand il en a plusieurs, un par codec). */
+export function downloadClip(at: { clientX: number; clientY: number }, c: Clip, names: string[] = []) {
+  const get = (f: number) => {
+    const a = document.createElement('a');
+    a.href = `/api/clips/${encodeURIComponent(c.id)}/file?f=${f}&dl=true`;
+    a.download = '';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  };
+  const n = Math.max(1, c.codecs.length);
+  if (n < 2) return get(0);
+  openContextMenu(
+    at,
+    Array.from({ length: n }, (_, f) => ({ label: names[f] || `${t('File')} ${f + 1}`, onClick: () => get(f) })),
+  );
+}

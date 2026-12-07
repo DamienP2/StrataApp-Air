@@ -1,12 +1,12 @@
 // Une voie : grosse lettre, type et statut, réglages (fenêtre), l'image, les commandes, et la playlist
 // d'un player ; un recorder tient en une carte (les voies d'enregistrement sont empilées).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, GripVertical, Headphones, Link2, Maximize2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert } from 'lucide-react';
+import { CalendarClock, Check, GripVertical, Headphones, Link2, Maximize2, Plus, Settings, SkipBack, SkipForward, Square, Play, Pause, Trash2, TriangleAlert } from 'lucide-react';
 import { VuLive, confirmDialog, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
 import { ApiError, api } from './api';
 import { report } from './errors';
 import { ChannelSettings } from './Setup';
-import { sendClip } from './send';
+import { downloadClip, sendClip } from './send';
 import { levels, onFrame } from './live';
 import { AddDialog, MODE_LABEL, Schedule } from './Dialogs';
 import { Editor } from './Editor';
@@ -14,7 +14,7 @@ import { Ticker } from './clock';
 import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
 import { usePeek } from './scrub';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec, type Tab } from './types';
+import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Mode, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -413,9 +413,22 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const rowMenu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
     if (!r.play) return;
+    const at = { clientX: e.clientX, clientY: e.clientY };
+    const setMode = (m: Mode) => items[i].mode !== m && void savePlaylist(items.map((it, k) => (k === i ? { ...it, mode: m } : it)));
     openContextMenu(e, [
       { note: items[i].name || t('Missing clip') },
       { label: t('Edit…'), onClick: () => setEdit(items[i]) },
+      {
+        label: t('Playback mode'),
+        side: MODE_LABEL[items[i].mode],
+        onClick: () =>
+          setTimeout(() =>
+            openContextMenu(at, [
+              { note: t('Playback mode') },
+              ...MODES.map((m) => ({ label: MODE_LABEL[m], icon: m === items[i].mode ? <Check size={14} /> : <span className="air-noico" />, onClick: () => setMode(m) })),
+            ]),
+          ),
+      },
       // Une vidéo du conducteur ne se remplace ni ne s'enlève ici.
       ...(items[i].mos
         ? []
@@ -436,6 +449,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
     openContextMenu(at, [
       { note: c.name },
       { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void sendClip(at, c)) },
+      { label: t('Download'), disabled: c.recording, onClick: () => setTimeout(() => downloadClip(at, c)) },
       {
         label: t('Rename'),
         onClick: async () => {

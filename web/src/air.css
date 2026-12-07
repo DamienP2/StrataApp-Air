@@ -444,3 +444,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ch.large .air-letter { font-size: 38px; }
 @keyframes air-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .air-big { animation: none; } }
+.air-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.air-noico { display: inline-block; width: 14px; }
+.air .st-topbar { position: relative; }
