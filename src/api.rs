@@ -1404,7 +1404,7 @@ async fn clip_thumb(
     }
 }
 
-/// Le fichier d'un clip (avec ses plages : il se lit dans une page, la rédaction le montre).
+/// Le fichier d'un clip (avec ses plages), tel qu'enregistré ou importé.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct FileQuery {
@@ -1535,6 +1535,8 @@ async fn proxy_scrub(
     }
 }
 
+/// La copie légère d'un clip (la fenêtre de montage, la rédaction). Pas encore prête : elle est
+/// commencée (ou suivie) et la réponse dit où elle en est (503, à redemander), comme `/proxy`.
 async fn proxy_file(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -1542,9 +1544,30 @@ async fn proxy_file(
     req: axum::extract::Request,
 ) -> Response {
     use tower::ServiceExt;
+    if s.clips.get(&id).is_none() {
+        return (StatusCode::NOT_FOUND, "no such clip").into_response();
+    }
     let p = crate::proxy::Proxies::path(&s, &id);
-    if s.clips.get(&id).is_none() || !p.exists() {
-        return (StatusCode::NOT_FOUND, "no preview").into_response();
+    if !p.exists() {
+        let (s2, id2) = (s.clone(), id.clone());
+        return match blocking(move || s2.proxies.status(&s2, &id2)).await {
+            Ok(Ok(st)) if st.error.is_some() => (StatusCode::NOT_FOUND, Json(st)).into_response(),
+            Ok(Ok(st)) if !st.ready => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(axum::http::header::RETRY_AFTER, "2")],
+                Json(st),
+            )
+                .into_response(),
+            Ok(Ok(_)) if p.exists() => {
+                match tower_http::services::ServeFile::new(p).oneshot(req).await {
+                    Ok(r) => r.into_response(),
+                    Err(e) => match e {},
+                }
+            }
+            Ok(Ok(_)) => (StatusCode::NOT_FOUND, "no preview").into_response(),
+            Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
+            Err(e) => e.into_response(),
+        };
     }
     match tower_http::services::ServeFile::new(p).oneshot(req).await {
         Ok(r) => r.into_response(),

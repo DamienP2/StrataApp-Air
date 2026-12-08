@@ -56,7 +56,8 @@ async fn mos_objects(State(s): State<Arc<App>>) -> Json<Value> {
                 "objTB": 1000,
                 "objDur": c.dur_ms,
                 "description": c.source,
-                "proxy": format!("/api/clips/{}/file", c.id),
+                // Ce qui se lit dans une page : la copie légère (H.264 et AAC), faite en fond.
+                "proxy": format!("/api/clips/{}/proxy.mp4", c.id),
                 "thumb": format!("/api/clips/{}/thumb.jpg", c.id),
                 "ready": !c.recording,
             })

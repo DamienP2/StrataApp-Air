@@ -82,7 +82,9 @@ sa source.
   perte : le suivant démarre avant l'arrêt du précédent).
 - **Envoyer vers…** (clic droit sur un recorder, puis un de ses clips) : tous ses fichiers vers un serveur de
   stockage du Core. Les clips d'Air sont aussi des objets MOS (`air:<clip>`) : la rédaction les
-  met dans ses conducteurs, le MAM les montre.
+  met dans ses conducteurs, le MAM les montre. Ce qui s'en lit dans une page (`proxy` de l'objet)
+  est la copie légère (`/api/clips/<id>/proxy.mp4`) ; pas encore prête, elle est commencée et la
+  réponse le dit (503, `Retry-After`, son avancement), la page attend avec un loader.
 - **IN / OUT** sur la barre de lecture d'un player : deux crochets à glisser (clic droit : effacé),
   hachuré au-delà ; la tête de lecture reste entre les deux. Elle avance à chaque image de l'écran
   (position du player relue à chaque image, recalée en douceur) et se glisse au pointeur ; de même
