@@ -364,6 +364,24 @@ impl Recorders {
         self.map.lock().unwrap().contains_key(ch)
     }
 
+    /// Les enregistrements en cours : la voie, la source du Core, le nom du clip.
+    pub fn now(&self, app: &App) -> Vec<Value> {
+        let mut l: Vec<(String, String, String)> = self
+            .map
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(ch, r)| (ch.clone(), r.source.clone(), r.clip.clone()))
+            .collect();
+        l.sort();
+        l.into_iter()
+            .map(|(ch, source, clip)| {
+                let name = app.clips.get(&clip).map(|c| c.name).unwrap_or_default();
+                serde_json::json!({ "channel": ch, "source": source, "name": name })
+            })
+            .collect()
+    }
+
     pub fn status(&self, ch: &str) -> RecStatus {
         let m = self.map.lock().unwrap();
         match m.get(ch) {

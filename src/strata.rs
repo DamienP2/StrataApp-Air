@@ -1,6 +1,7 @@
 //! Ce qu'Air dit au Core : ses réglages (`GET/PUT /strata/settings` : le format des players, leur
 //! son, et ses sorties par régie, montrées dans Production › Régies), ses voies pour le MOS
-//! (`/strata/mos/channels`) et le Core qui dit que ses réglages pour Air ont changé.
+//! (`/strata/mos/channels`), ce que ses recorders enregistrent (`/strata/recording`, pour les
+//! plugins de la machine) et le Core qui dit que ses réglages pour Air ont changé.
 use axum::{
     extract::State,
     http::StatusCode,
@@ -19,6 +20,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/strata/changed", post(changed))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/objects", get(mos_objects))
+        .route("/strata/recording", get(recording))
 }
 
 async fn changed(State(s): State<Arc<App>>) -> StatusCode {
@@ -38,6 +40,12 @@ async fn mos_channels(State(s): State<Arc<App>>) -> Json<Value> {
         })
         .collect();
     Json(json!({ "channels": l }))
+}
+
+/// Les enregistrements en cours (`/strata/…` : la machine seule, le Core ne le relaie jamais) :
+/// Restream marque REC la source du Core enregistrée, avec le nom du clip.
+async fn recording(State(s): State<Arc<App>>) -> Json<Value> {
+    Json(json!({ "recording": s.recs.now(&s) }))
 }
 
 /// Les clips d'Air, que la rédaction peut mettre dans ses conducteurs (`air:<clip>`).
