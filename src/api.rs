@@ -119,7 +119,6 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
                 "missing": c.is_none(),
                 "mos": i.mos.is_some(),
                 "planMs": i.mos.as_ref().and_then(|m| m.plan_ms),
-                "mute": i.mos.as_ref().is_some_and(|m| m.mute),
             })
         })
         .collect()

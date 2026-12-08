@@ -168,8 +168,7 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 - Identifiant `air`, port 8105, release `air-<version>-linux-x86_64.tar.gz`.
 - ffmpeg et ffprobe du système (ou `STRATA_FFMPEG`, `STRATA_FFPROBE`).
 - Voies MOS (`/strata/mos/channels`, type `playout`) : les voies utilisées, avec leur type ; la fin d'un élément vient
-  de ses métadonnées `urn:strata:air` (`<end>CUE</end>`, CUE par défaut) ; `<audio>false</audio>` :
-  la vidéo passe sans son, à la sortie comme à l'écoute ; objets MOS
+  de ses métadonnées `urn:strata:air` (`<end>CUE</end>`, CUE par défaut) ; objets MOS
   (`/strata/mos/objects`) : les clips d'Air.
 
 ## Développer

@@ -265,10 +265,9 @@ impl Loaded {
             .or((!self.clip.recording && self.clip.dur_ms > 0).then_some(self.clip.dur_ms))
     }
 
-    /// Le son passe-t-il à cet instant du clip ? (Jamais pour une vidéo envoyée sans son.)
+    /// Le son passe-t-il à cet instant du clip ?
     fn audio_on(&self, at: u64) -> bool {
-        !self.item.mos.as_ref().is_some_and(|m| m.mute)
-            && self.item.audio_in_ms.is_none_or(|a| at >= a)
+        self.item.audio_in_ms.is_none_or(|a| at >= a)
             && self.item.audio_out_ms.is_none_or(|z| at < z)
     }
 }

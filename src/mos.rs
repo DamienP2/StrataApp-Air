@@ -41,19 +41,16 @@ fn item_id(ro: &str, story: &str, item: &str) -> u64 {
 /// Le schéma des métadonnées d'un élément pour Air (`<end>CUE</end>` : sa fin).
 pub const SCHEMA: &str = "urn:strata:air";
 
-/// Une balise des métadonnées d'Air d'un élément (`<end>`, `<audio>`).
-fn air_tag(it: &Value, name: &str) -> Option<String> {
+/// La fin choisie dans la rédaction (`mosExternalMetadata` d'Air), sinon aucune.
+fn end_of(it: &Value) -> Option<Mode> {
     let p = it["metadata"]
         .as_array()?
         .iter()
         .find(|m| m["schema"].as_str() == Some(SCHEMA))?["payload"]
         .as_str()?;
-    tag(p, name).map(str::to_ascii_lowercase)
-}
-
-/// La fin choisie dans la rédaction (`mosExternalMetadata` d'Air), sinon aucune.
-fn end_of(it: &Value) -> Option<Mode> {
-    match air_tag(it, "end")?.as_str() {
+    let a = p.find("<end>")? + 5;
+    let z = a + p[a..].find("</end>")?;
+    match p[a..z].trim().to_ascii_lowercase().as_str() {
         "next" => Some(Mode::Next),
         "loop" => Some(Mode::Loop),
         "cue" => Some(Mode::Cue),
@@ -139,7 +136,6 @@ pub fn items_for(ro: &Value, ch: &str) -> Vec<RoItem> {
                     obj: obj.to_string(),
                     slug: slug.unwrap_or("").to_string(),
                     plan_ms: plan,
-                    mute: air_tag(it, "audio").as_deref() == Some("false"),
                 },
                 in_ms: start.filter(|s| *s > 0),
                 out_ms: dur.map(|d| start.unwrap_or(0) + d),
@@ -501,32 +497,6 @@ mod tests {
         assert_eq!(item_id("a", "b", "c"), item_id("a", "b", "c"));
         assert_ne!(item_id("a", "b", "c"), item_id("a", "b", "d"));
         assert!(item_id("x", "y", "z") < (1 << 53));
-    }
-
-    #[test]
-    fn a_video_sent_without_sound_is_muted() {
-        let meta = |p: &str| json!([{"schema": "urn:strata:air", "payload": p}]);
-        let ro = json!({"id": "RO", "stories": [{"id": "S", "items": [
-            {"id": "1", "objId": "air:a", "channel": "A", "metadata": meta("<end>NEXT</end><audio>false</audio>")},
-            {"id": "2", "objId": "air:b", "channel": "A", "metadata": meta("<end>CUE</end>")},
-            {"id": "3", "objId": "air:c", "channel": "A", "metadata": meta("<audio>true</audio>")}]}]});
-        let l = items_for(&ro, "A");
-        assert_eq!(
-            l.iter().map(|i| (i.r.mute, i.mode)).collect::<Vec<_>>(),
-            vec![
-                (true, Some(Mode::Next)),
-                (false, Some(Mode::Cue)),
-                (false, None)
-            ]
-        );
-        // Gardé avec l'élément (enregistré, relu).
-        let back: MosRef = serde_json::from_value(serde_json::to_value(&l[0].r).unwrap()).unwrap();
-        assert!(back.mute);
-        assert!(!serde_json::to_value(&l[1].r)
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .contains_key("mute"));
     }
 
     fn it(id: u64, label: &str, mos: bool) -> Item {
