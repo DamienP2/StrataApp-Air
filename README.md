@@ -182,9 +182,6 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 - Voies MOS (`/strata/mos/channels`, type `playout`) : les voies utilisées, avec leur type ; la fin d'un élément vient
   de ses métadonnées `urn:strata:air` (`<end>CUE</end>`, CUE par défaut) ; objets MOS
   (`/strata/mos/objects`) : les clips d'Air.
-- Les enregistrements en cours (`GET /strata/recording`, depuis la machine) : pour chaque
-  recorder qui enregistre, sa voie, la source du Core et le nom du clip. Restream y lit quelles
-  sources marquer REC.
 
 ## Développer
 
