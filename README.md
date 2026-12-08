@@ -70,8 +70,8 @@ sa source.
   là (un élément sans objet, ou un objet pas prêt) est en pointillés, avec son titre et sa durée
   prévue (« Non fournie »), et se remplit toute seule. « + » ajoute une vidéo à l'onglet (marquée « + »,
   elle s'enlève). Remplacée dans le conducteur, une vidéo garde sa place ; retirée, elle sort
-  (à l'antenne : quand elle a fini). L'onglet d'un conducteur fini ou retiré reste tant que le
-  player le lit, puis part.
+  (à l'antenne : quand elle a fini). Un conducteur supprimé ou parti vers une autre régie : son
+  onglet part avec ses vidéos, même chargées ; seule celle à l'antenne reste, jusqu'à sa fin.
   Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
   Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
 - **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.

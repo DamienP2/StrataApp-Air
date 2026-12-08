@@ -20,7 +20,8 @@ use crate::{
 
 #[derive(Default)]
 pub struct Mos {
-    ros: Mutex<Vec<Value>>,
+    /// Les conducteurs du Core (`None` : pas encore lus ; les onglets attendent, pas vidés).
+    ros: Mutex<Option<Vec<Value>>>,
     /// Les objets en cours d'import (une fois chacun).
     importing: Mutex<HashSet<String>>,
     /// Le dernier état dit de chaque élément.
@@ -175,13 +176,14 @@ fn merge_tab(
 }
 
 /// Les onglets d'une voie d'après ses conducteurs (`ros` : id, nom, éléments). L'onglet d'un
-/// conducteur fini ou retiré reste tant que le player le lit (`keep`), puis part ; les playlists
-/// à la main ne bougent pas et restent au bout.
+/// conducteur supprimé ou parti vers une autre régie part avec ses éléments, sauf celui à
+/// l'antenne (`live`, de l'onglet chargé `active`) : il reste seul jusqu'à sa fin (un élément
+/// seulement prêt part). Les playlists à la main ne bougent pas et restent au bout.
 pub fn tabs_for(
     tabs: &[Tab],
     mut ros: Vec<(String, String, Vec<Item>)>,
     live: Option<u64>,
-    keep: Option<&str>,
+    active: &str,
 ) -> Vec<Tab> {
     let mut out = Vec::new();
     let mut hand = Vec::new();
@@ -191,11 +193,20 @@ pub fn tabs_for(
         } else if let Some(n) = ros.iter().position(|r| r.0 == t.id) {
             let (id, name, items) = ros.remove(n);
             out.push(merge_tab(Some(t), id, name, items, live));
-        } else if keep == Some(t.id.as_str()) {
-            out.push(Tab {
-                gone: true,
-                ..t.clone()
-            });
+        } else if t.id == active {
+            let items: Vec<Item> = t
+                .items
+                .iter()
+                .filter(|i| Some(i.id) == live)
+                .cloned()
+                .collect();
+            if !items.is_empty() {
+                out.push(Tab {
+                    gone: true,
+                    items,
+                    ..t.clone()
+                });
+            }
         }
     }
     for (id, name, items) in ros {
@@ -219,7 +230,10 @@ impl Mos {
 
     /// Les onglets des players, refaits d'après les conducteurs qui leur envoient des éléments.
     pub fn sync(&self, app: &Arc<App>) {
-        let ros = self.ros.lock().unwrap().clone();
+        // Au démarrage, avant la première réponse du Core : rien ne bouge.
+        let Some(ros) = self.ros.lock().unwrap().clone() else {
+            return;
+        };
         for c in app.channels() {
             if c.kind != Kind::Player {
                 continue;
@@ -247,12 +261,7 @@ impl Mos {
                     .map_or_else(|| id.clone(), str::to_string);
                 fresh.push((id, name, list));
             }
-            let st = app.players().get(&c.id).map(|p| p.status());
             let live = on_air(app, &c.id);
-            // L'onglet que le player lit encore (un élément chargé, pas arrêté).
-            let keep = st
-                .filter(|s| s.item.is_some() && !matches!(s.state, "idle" | "stopped"))
-                .map(|_| c.active.clone());
             let r = app.update_channel(&c.id, |ch| {
                 let old: HashMap<u64, &Item> = ch.all_items().map(|i| (i.id, i)).collect();
                 let ros: Vec<(String, String, Vec<Item>)> = fresh
@@ -300,7 +309,7 @@ impl Mos {
                         (id.clone(), name.clone(), items)
                     })
                     .collect();
-                let tabs = tabs_for(&ch.tabs, ros, live, keep.as_deref());
+                let tabs = tabs_for(&ch.tabs, ros, live, &ch.active);
                 if tabs == ch.tabs {
                     return Err(String::new());
                 }
@@ -407,7 +416,7 @@ impl Mos {
                     rev = v["rev"].as_u64();
                     if v["unchanged"] != true {
                         *app.mos.ros.lock().unwrap() =
-                            v["runningOrders"].as_array().cloned().unwrap_or_default();
+                            Some(v["runningOrders"].as_array().cloned().unwrap_or_default());
                         app.mos.sync(&app);
                     }
                 }
@@ -428,7 +437,7 @@ impl Mos {
         loop {
             tick += 1;
             std::thread::sleep(Duration::from_millis(500));
-            // Toutes les 5 s : l'onglet d'un conducteur fini part quand le player ne le lit plus.
+            // Toutes les 5 s : l'onglet d'un conducteur supprimé part quand son élément a fini.
             if tick.is_multiple_of(10) {
                 app.mos.sync(&app);
             }
@@ -535,7 +544,7 @@ mod tests {
                 ro("R2", vec![it(4, "Sport", true)]),
             ],
             None,
-            None,
+            "",
         );
         assert_eq!(
             t.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
@@ -566,7 +575,7 @@ mod tests {
                 ro("R2", vec![it(4, "Sport", true)]),
             ],
             None,
-            None,
+            "",
         );
         assert_eq!(ids(&t[0]), [1, 8, 2, 5]);
         assert_eq!(t[0].items[2].label, "Accident (v2)");
@@ -578,15 +587,15 @@ mod tests {
                 ro("R2", vec![it(4, "Sport", true)]),
             ],
             Some(5),
-            None,
+            "R1",
         );
         assert_eq!(ids(&t2[0]), [1, 8, 5]);
-        // Un conducteur fini : son onglet reste tant que le player le lit, puis part.
+        // Un conducteur fini : son onglet reste tant que son élément est à l'antenne, puis part.
         let gone = tabs_for(
             &t,
             vec![ro("R1", vec![it(1, "Météo", true)])],
-            None,
-            Some("R2"),
+            Some(4),
+            "R2",
         );
         assert_eq!(gone.len(), 3);
         assert!(gone[1].gone && ids(&gone[1]) == [4]);
@@ -594,19 +603,60 @@ mod tests {
             &gone,
             vec![ro("R1", vec![it(1, "Météo", true)])],
             None,
-            Some("R1"),
+            "R1",
         );
         assert_eq!(
             gone.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["R1", ""]
         );
         // Revenu : il n'est plus fini.
-        let back = tabs_for(
-            &gone,
-            vec![ro("R2", vec![it(4, "Sport", true)])],
-            None,
-            None,
-        );
+        let back = tabs_for(&gone, vec![ro("R2", vec![it(4, "Sport", true)])], None, "");
         assert!(back.iter().all(|t| !t.gone));
+    }
+
+    /// Un conducteur supprimé dans la rédaction (ou parti vers une autre régie) : ses éléments
+    /// quittent la playlist, même chargés ; seul celui à l'antenne reste, jusqu'à sa fin.
+    #[test]
+    fn a_deleted_rundown_leaves_the_playlist() {
+        let hand = Tab {
+            name: "Playlist".into(),
+            items: vec![it(9, "z", false)],
+            ..Tab::default()
+        };
+        let ro = |id: &str, l: Vec<Item>| (id.to_string(), format!("JT {id}"), l);
+        let both = vec![
+            ro(
+                "R1",
+                vec![it(1, "a", true), it(2, "b", true), it(3, "c", true)],
+            ),
+            ro("R2", vec![it(4, "d", true)]),
+        ];
+        let t = tabs_for(std::slice::from_ref(&hand), both, None, "");
+        let names = |t: &[Tab]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let mos = |t: &[Tab]| {
+            t.iter()
+                .flat_map(|t| &t.items)
+                .filter(|i| i.mos.is_some())
+                .count()
+        };
+        // R1 chargé, un élément prêt (pas à l'antenne) : R1 supprimé, ses éléments partent.
+        let r2 = || vec![ro("R2", vec![it(4, "d", true)])];
+        let cued = tabs_for(&t, r2(), None, "R1");
+        assert_eq!(names(&cued), ["R2", ""]);
+        assert_eq!(mos(&cued), 1);
+        // À l'antenne : il reste seul, jusqu'à sa fin ; puis l'onglet part.
+        let on = tabs_for(&t, r2(), Some(2), "R1");
+        assert_eq!(names(&on), ["R1", "R2", ""]);
+        assert!(on[0].gone && ids(&on[0]) == [2]);
+        let after = tabs_for(&on, r2(), None, "R1");
+        assert_eq!(names(&after), ["R2", ""]);
+        // Plus aucun conducteur : seules les playlists à la main restent.
+        let none = tabs_for(&after, Vec::new(), None, "R2");
+        assert_eq!(none, [hand]);
+        // Parti vers une autre régie : la voie n'a plus d'élément de lui, son onglet part aussi.
+        let elsewhere = json!({"id": "R1", "channels": {"air": ["B"]}, "stories": [{"id": "S", "items": [
+            {"id": "1", "objId": "air:c1", "channel": "A"}]}]});
+        assert!(items_for(&elsewhere, "A").is_empty());
+        assert_eq!(names(&tabs_for(&t, r2(), None, "")), ["R2", ""]);
     }
 }
