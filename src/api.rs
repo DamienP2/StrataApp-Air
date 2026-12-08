@@ -45,12 +45,20 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/api/clips/delete", post(delete_clips))
         .route("/api/clips/{id}", put(rename_clip).delete(delete_clip))
-        .route("/api/clips/{id}/thumb.jpg", get(clip_thumb))
         .route("/api/clips/{id}/file", get(clip_file))
         .route("/api/clips/{id}/proxy", get(proxy_status))
-        .route("/api/clips/{id}/proxy.mp4", get(proxy_file))
-        .route("/api/clips/{id}/wave", get(proxy_wave))
-        .route("/api/clips/{id}/scrub.pcm", get(proxy_scrub))
+        // Ce que lit une fenêtre de montage, aussi celle de la rédaction (une autre origine du
+        // même site) : lisible d'elle, en lecture seule.
+        .merge(
+            Router::new()
+                .route("/api/clips/{id}/thumb.jpg", get(clip_thumb))
+                .route("/api/clips/{id}/proxy.mp4", get(proxy_file))
+                .route("/api/clips/{id}/media", get(proxy_media))
+                .route("/api/clips/{id}/wave", get(proxy_wave))
+                .route("/api/clips/{id}/strip.jpg", get(proxy_strip))
+                .route("/api/clips/{id}/scrub.pcm", get(proxy_scrub))
+                .route_layer(axum::middleware::from_fn(same_site_reads)),
+        )
         .route("/api/clips/{id}/send", post(send_clip))
         .route("/api/sends", get(sends))
         .route("/api/sends/{job}", get(send_status))
@@ -1498,6 +1506,19 @@ async fn proxy_status(
     Ok(Json(r))
 }
 
+/// Ce qu'il faut à une fenêtre de montage, d'une requête : où en est la copie légère (commencée
+/// au besoin) et, prête, ses images par seconde, les crêtes du son et la bande des vignettes.
+async fn proxy_media(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    _me: User,
+) -> ApiResult<Response> {
+    let m = blocking(move || s.proxies.media(&s, &id))
+        .await?
+        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    Ok(([(header::CACHE_CONTROL, "no-cache")], Json(m)).into_response())
+}
+
 /// Les crêtes du son de la copie légère (les pistes de la fenêtre de montage).
 async fn proxy_wave(
     State(s): State<Arc<App>>,
@@ -1510,14 +1531,46 @@ async fn proxy_wave(
     Ok(Json(json!({ "peaks": w })))
 }
 
-/// Le son de la tête de lecture (fait avec les crêtes s'il manque), lu par morceaux (`Range`).
-async fn proxy_scrub(
+/// Un fichier de la copie servi tel quel, avec ses plages (`Range`).
+async fn serve(p: std::path::PathBuf, req: axum::extract::Request) -> Response {
+    use tower::ServiceExt;
+    match tower_http::services::ServeFile::new(p).oneshot(req).await {
+        Ok(r) => r.into_response(),
+        Err(e) => match e {},
+    }
+}
+
+/// La bande des vignettes de la piste image (`n` images côte à côte, voir `/media`).
+async fn proxy_strip(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
     _me: User,
     req: axum::extract::Request,
 ) -> Response {
-    use tower::ServiceExt;
+    let p = crate::proxy::Proxies::strip_path(&s, &id);
+    if s.clips.get(&id).is_none() || !p.exists() {
+        return (StatusCode::NOT_FOUND, "no strip").into_response();
+    }
+    serve(p, req).await
+}
+
+#[derive(Deserialize)]
+struct ScrubQuery {
+    /// Le premier échantillon et leur nombre : un morceau sans en-tête `Range` (lisible d'une autre
+    /// origine sans requête préalable).
+    from: Option<u64>,
+    n: Option<u64>,
+}
+
+/// Le son de la tête de lecture (fait avec les crêtes s'il manque), lu par morceaux : `?from=&n=`
+/// (en échantillons stéréo) ou `Range`.
+async fn proxy_scrub(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<ScrubQuery>,
+    _me: User,
+    req: axum::extract::Request,
+) -> Response {
     if s.clips.get(&id).is_none() {
         return (StatusCode::NOT_FOUND, "no preview").into_response();
     }
@@ -1529,50 +1582,145 @@ async fn proxy_scrub(
             return (StatusCode::NOT_FOUND, "no preview").into_response();
         }
     }
-    match tower_http::services::ServeFile::new(p).oneshot(req).await {
-        Ok(r) => r.into_response(),
-        Err(e) => match e {},
+    let Some(from) = q.from else {
+        return serve(p, req).await;
+    };
+    // Une seconde de son au plus par morceau.
+    let n =
+        q.n.unwrap_or(u64::from(crate::proxy::SCRUB_RATE))
+            .min(u64::from(crate::proxy::SCRUB_RATE) * 4);
+    let read = blocking(move || -> std::io::Result<Vec<u8>> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(&p)?;
+        f.seek(SeekFrom::Start(from * 4))?;
+        let mut out = Vec::with_capacity((n * 4) as usize);
+        f.take(n * 4).read_to_end(&mut out)?;
+        Ok(out)
+    })
+    .await;
+    match read {
+        Ok(Ok(b)) => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CACHE_CONTROL, "private, max-age=3600"),
+            ],
+            b,
+        )
+            .into_response(),
+        _ => (StatusCode::NOT_FOUND, "no preview").into_response(),
     }
 }
 
-/// La copie légère d'un clip (la fenêtre de montage, la rédaction). Pas encore prête : elle est
-/// commencée (ou suivie) et la réponse dit où elle en est (503, à redemander), comme `/proxy`.
+/// La copie légère d'un clip (la fenêtre de montage, la rédaction) ; celle d'avant tant que la
+/// nouvelle se fait. Pas encore prête : elle est commencée (ou suivie) et la réponse dit où elle
+/// en est (503, à redemander), comme `/proxy`.
 async fn proxy_file(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
     _me: User,
     req: axum::extract::Request,
 ) -> Response {
-    use tower::ServiceExt;
     if s.clips.get(&id).is_none() {
         return (StatusCode::NOT_FOUND, "no such clip").into_response();
     }
-    let p = crate::proxy::Proxies::path(&s, &id);
-    if !p.exists() {
-        let (s2, id2) = (s.clone(), id.clone());
-        return match blocking(move || s2.proxies.status(&s2, &id2)).await {
-            Ok(Ok(st)) if st.error.is_some() => (StatusCode::NOT_FOUND, Json(st)).into_response(),
-            Ok(Ok(st)) if !st.ready => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                [(axum::http::header::RETRY_AFTER, "2")],
-                Json(st),
-            )
-                .into_response(),
-            Ok(Ok(_)) if p.exists() => {
-                match tower_http::services::ServeFile::new(p).oneshot(req).await {
-                    Ok(r) => r.into_response(),
-                    Err(e) => match e {},
-                }
-            }
-            Ok(Ok(_)) => (StatusCode::NOT_FOUND, "no preview").into_response(),
-            Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
-            Err(e) => e.into_response(),
-        };
+    if let Some(p) = crate::proxy::Proxies::file(&s, &id) {
+        return serve(p, req).await;
     }
-    match tower_http::services::ServeFile::new(p).oneshot(req).await {
-        Ok(r) => r.into_response(),
-        Err(e) => match e {},
+    let (s2, id2) = (s.clone(), id.clone());
+    match blocking(move || s2.proxies.status(&s2, &id2)).await {
+        Ok(Ok(st)) if st.error.is_some() => (StatusCode::NOT_FOUND, Json(st)).into_response(),
+        Ok(Ok(st)) if !st.ready => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "2")],
+            Json(st),
+        )
+            .into_response(),
+        Ok(Ok(_)) => match crate::proxy::Proxies::file(&s, &id) {
+            Some(p) => serve(p, req).await,
+            None => (StatusCode::NOT_FOUND, "no preview").into_response(),
+        },
+        Ok(Err(e)) => (StatusCode::NOT_FOUND, e).into_response(),
+        Err(e) => e.into_response(),
     }
+}
+
+/// Les lectures d'une page du même site (la rédaction, sur son sous-domaine ou son port) : la
+/// réponse lui est permise, avec ses cookies (`Access-Control-Allow-Credentials`). Seules ces
+/// routes, en lecture (GET, HEAD) ; jamais une autre origine.
+async fn same_site_reads(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|o| same_site(req.headers(), o))
+        .and_then(|o| header::HeaderValue::from_str(o).ok());
+    let read = matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    );
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.append(header::VARY, header::HeaderValue::from_static("Origin"));
+    if let Some(o) = origin.filter(|_| read) {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            header::HeaderValue::from_static("true"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            header::HeaderValue::from_static("Content-Length, Content-Range, Accept-Ranges"),
+        );
+    }
+    res
+}
+
+/// `origin` est-elle du même site que la requête ? Ce que dit le navigateur (`Sec-Fetch-Site`),
+/// sinon l'adresse : le même nom sur un autre port (`10.0.0.20:18104`), ou un autre sous-domaine
+/// du même serveur (`newsroom.strata01.local` pour `air.strata01.local`).
+pub fn same_site(h: &axum::http::HeaderMap, origin: &str) -> bool {
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok());
+    if get("sec-fetch-site").is_some_and(|v| {
+        v.eq_ignore_ascii_case("same-site") || v.eq_ignore_ascii_case("same-origin")
+    }) {
+        return true;
+    }
+    if get("sec-fetch-site").is_some_and(|v| v.eq_ignore_ascii_case("cross-site")) {
+        return false;
+    }
+    let name = |hp: &str| -> String {
+        let hp = hp.trim().to_ascii_lowercase();
+        match hp.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+            None => hp.split(':').next().unwrap_or("").to_string(),
+        }
+    };
+    let Some(from) = origin
+        .split_once("://")
+        .map(|(_, rest)| name(rest.split('/').next().unwrap_or("")))
+    else {
+        return false;
+    };
+    let Some(here) = get("x-forwarded-host")
+        .map(|v| v.split(',').next().unwrap_or(""))
+        .or_else(|| get("host"))
+        .map(name)
+    else {
+        return false;
+    };
+    if from.is_empty() || here.is_empty() {
+        return false;
+    }
+    if from == here {
+        return true;
+    }
+    // Deux sous-domaines du même serveur : `<appli>.<serveur>` (le serveur a au moins un point).
+    let parent = |n: &str| {
+        n.split_once('.')
+            .map(|(_, p)| p.to_string())
+            .filter(|p| p.contains('.') && p.parse::<std::net::IpAddr>().is_err())
+    };
+    matches!((parent(&from), parent(&here)), (Some(a), Some(b)) if a == b)
 }
 
 /// Les serveurs de stockage où Air peut envoyer ses clips (Réglages › Air › Stockage du Core).
@@ -1664,5 +1812,55 @@ mod tests {
         assert_eq!(patch_rights(&p(json!({ "name": "x" }))).0, ["air.record"]);
         assert!(patch_rights(&p(json!({ "allowedDests": ["nas"] }))).1);
         assert!(!patch_rights(&p(json!({ "destinations": [] }))).1);
+    }
+
+    #[test]
+    fn same_site_origins() {
+        let h = |host: &str, fetch: Option<&str>| {
+            let mut m = axum::http::HeaderMap::new();
+            m.insert("host", host.parse().unwrap());
+            if let Some(f) = fetch {
+                m.insert("sec-fetch-site", f.parse().unwrap());
+            }
+            m
+        };
+        // Par sous-domaine du serveur, ou par port.
+        assert!(same_site(
+            &h("air.strata01.local", None),
+            "https://newsroom.strata01.local"
+        ));
+        assert!(same_site(
+            &h("air.strata01.local:8080", None),
+            "http://newsroom.strata01.local:8080"
+        ));
+        assert!(same_site(
+            &h("10.0.0.20:18105", None),
+            "http://10.0.0.20:18104"
+        ));
+        assert!(same_site(&h("[::1]:18105", None), "http://[::1]:18104"));
+        // Pas un autre serveur, ni une autre adresse.
+        assert!(!same_site(
+            &h("air.strata01.local", None),
+            "https://evil.example.com"
+        ));
+        assert!(!same_site(
+            &h("air.strata01.local", None),
+            "https://air.strata02.local"
+        ));
+        assert!(!same_site(
+            &h("10.0.0.20:18105", None),
+            "http://10.0.0.21:18104"
+        ));
+        assert!(!same_site(&h("air.local", None), "http://evil.local"));
+        assert!(!same_site(&h("air.strata01.local", None), "null"));
+        // Ce que dit le navigateur passe avant.
+        assert!(!same_site(
+            &h("10.0.0.20:18105", Some("cross-site")),
+            "http://10.0.0.20:18104"
+        ));
+        assert!(same_site(
+            &h("air.strata01.local", Some("same-site")),
+            "https://newsroom.strata01.local"
+        ));
     }
 }

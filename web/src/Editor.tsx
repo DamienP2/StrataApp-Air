@@ -13,15 +13,21 @@ import { Glide } from './playhead';
 import { seekVideo, useScrub } from './scrub';
 import { MODES, tc, type Clip, type Item, type Mode } from './types';
 
-interface Proxy {
+/** La copie légère et ce qui va avec (`/media`) : prête, ses images par seconde, les crêtes du son
+ *  et la bande des vignettes ; `version` 1 : une copie d'avant (refaite en fond). */
+interface Media {
   ready: boolean;
   progress: number;
   error: string | null;
   recording: boolean;
+  fps?: number | null;
+  peaks?: number[][] | null;
+  strip?: { n: number; every: number } | null;
+  version?: number;
 }
 
 /** Le son d'une <video> par Web Audio : crêtes des deux canaux et volume. */
-function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) {
+function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean, again = 0) {
   const [read, setRead] = useState<(() => number[]) | null>(null);
   const gain = useRef<GainNode | null>(null);
   // L'entrée commune du son de la vidéo et des grains de la tête de lecture.
@@ -65,11 +71,11 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean) 
       setRead(null);
       void ctx.close();
     };
-  }, [video, on]);
+  }, [video, on, again]);
   return { read, gain, mix };
 }
 
-export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave?: (i: Item) => void; onClose: () => void }) {
+export function Editor({ item, clip, fps: roomFps, onSave, onClose }: { item: Item; clip?: Clip; fps: number; onSave?: (i: Item) => void; onClose: () => void }) {
   const ro = !onSave;
   const [label, setLabel] = useState(item.label || item.clipName);
   const [inMs, setIn] = useState<number | null>(item.inMs);
@@ -79,7 +85,6 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const [linked, setLinked] = useState(item.audioInMs == null && item.audioOutMs == null);
   const [aIn, setAIn] = useState<number | null>(item.audioInMs ?? null);
   const [aOut, setAOut] = useState<number | null>(item.audioOutMs ?? null);
-  const [peaks, setPeaks] = useState<number[][] | null>(null);
   // L'écoute : prise aux voies à l'ouverture, rendue à la fermeture.
   const [listen, setListen] = useState(true);
   const [vol, setVol] = useState(phones());
@@ -91,7 +96,15 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       if (prev && solo() === null) setSolo(prev);
     };
   }, []);
-  const [px, setPx] = useState<Proxy | null>(null);
+  const [px, setPx] = useState<Media | null>(null);
+  // La vidéo demandée d'emblée (sans attendre `/media`) ; refaite quand la copie change.
+  const [vKey, setVKey] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const shown = useRef<number | null>(null);
+  const showVideo = px === null ? !failed : px.ready;
+  // Les images de la copie (celles du clip), sinon celles de la régie.
+  const fps = px?.fps && Math.abs(px.fps - Math.round(px.fps)) < 0.01 ? Math.round(px.fps) : roomFps;
+  const peaks = px?.peaks ?? null;
   // La position : `posRef` à chaque image (la tête et le temps sont dessinés hors de React) ;
   // `pos` pour le reste de la fenêtre, relu au plus 4 fois par seconde en lecture.
   const [pos, setPosState] = useState(0);
@@ -120,7 +133,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   }, []);
   const durMs = item.durMs || clip?.durMs || 0;
   const frame = 1000 / fps;
-  const meter = useMeter(video, !!px?.ready);
+  const meter = useMeter(video, showVideo, vKey);
   const grain = useScrub(item.clip, meter.mix);
   // Les points du son en vigueur.
   const audA = linked ? (inMs ?? 0) : (aIn ?? inMs ?? 0);
@@ -139,28 +152,23 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   );
   useEffect(() => gainAt(pos), [gainAt, pos, listen, vol, audA, audB, meter.read]);
 
-  // Les crêtes du son pour les pistes.
-  useEffect(() => {
-    if (!px?.ready) return;
-    let gone = false;
-    api<{ peaks: number[][] }>('GET', `/api/clips/${item.clip}/wave`)
-      .then((r) => !gone && setPeaks(r.peaks))
-      .catch(() => undefined);
-    return () => {
-      gone = true;
-    };
-  }, [px?.ready, item.clip]);
-
-  // La copie légère : demandée, puis suivie jusqu'à ce qu'elle soit prête.
+  // La copie légère, ses crêtes et sa bande, d'une requête : suivie jusqu'à ce qu'elle soit prête
+  // (une copie d'avant : jusqu'à ce que la nouvelle la remplace).
   useEffect(() => {
     let gone = false;
     let h = 0;
     const ask = () =>
-      api<Proxy>('GET', `/api/clips/${item.clip}/proxy`)
+      api<Media>('GET', `/api/clips/${item.clip}/media`)
         .then((p) => {
           if (gone) return;
           setPx(p);
+          if (p.ready && p.version != null) {
+            // La copie refaite pendant que la fenêtre est ouverte : relue là où on en est.
+            if (shown.current != null && shown.current !== p.version) setVKey((k) => k + 1);
+            shown.current = p.version;
+          }
           if (!p.ready && !p.error && !p.recording) h = window.setTimeout(ask, 700);
+          else if (p.ready && (p.version ?? 2) < 2) h = window.setTimeout(ask, 4000);
         })
         .catch((e) => !gone && setPx({ ready: false, progress: 0, error: friendly(e), recording: false }));
     void ask();
@@ -175,7 +183,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   outRef.current = outMs;
   useEffect(() => {
     const v = video.current as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: (n: number, m: { mediaTime: number }) => void) => number; cancelVideoFrameCallback?: (h: number) => void }) | null;
-    if (!v || !px?.ready) return;
+    if (!v || !showVideo) return;
     let h = 0;
     let raf = 0;
     // `sec` : l'image montrée à l'instant `shownAt` ; `now` : l'instant de l'appel.
@@ -220,7 +228,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       v.removeEventListener('play', onPlay);
       v.removeEventListener('pause', onPause);
     };
-  }, [px?.ready, frame, gainAt]);
+  }, [showVideo, vKey, frame, gainAt]);
 
   // La tête et le temps, à chaque image de l'écran (la tête glisse entre deux images de la vidéo ;
   // le temps est celui de l'image montrée).
@@ -250,8 +258,22 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   // pas son grain) ; `drop` : lâché, à l'image près et sans grain (aussi à l'ouverture : la première
   // image se montre sans faire entendre la tête de lecture).
   const lastAt = useRef<number | null>(null);
+  // La lecture en arrière (R) : image par image à intervalles (un navigateur ne lit pas à l'envers).
+  const back = useRef(0);
+  const rateRef = useRef(1);
+  const setRate = useCallback((r: number) => {
+    rateRef.current = r;
+  }, []);
+  const stopBack = useCallback(() => {
+    if (!back.current) return;
+    clearInterval(back.current);
+    back.current = 0;
+    setPlaying(false);
+  }, []);
+  useEffect(() => () => clearInterval(back.current), []);
   const seek = useCallback(
-    (ms: number, how?: 'drag' | 'drop') => {
+    (ms: number, how?: 'drag' | 'drop', keep?: boolean) => {
+      if (!keep) stopBack();
       const m = Math.min(Math.max(0, durMs - frame), Math.max(0, ms));
       // Au début de son image.
       const f = Math.floor((m * fps) / 1000 + 1e-6);
@@ -269,17 +291,69 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       }
       lastAt.current = at;
     },
-    [durMs, frame, fps, gainAt, grain],
+    [durMs, frame, fps, gainAt, grain, stopBack],
   );
+  /** Lit à cette vitesse (1 : normale), depuis le IN si on est au OUT. */
+  const play = useCallback(
+    (r = 1) => {
+      const v = video.current;
+      if (!v || !showVideo) return;
+      stopBack();
+      setRate(r);
+      v.playbackRate = r;
+      const pos = posRef.current;
+      if (outMs != null && pos >= outMs - frame) seekVideo(v, inMs ?? 0);
+      else if (pos >= durMs - frame) seekVideo(v, 0);
+      void v.play().catch(() => {});
+    },
+    [showVideo, stopBack, setRate, outMs, inMs, durMs, frame],
+  );
+  // Lecture / pause (K, Espace) ; en lecture rapide ou en arrière : la vitesse normale, comme LiveCut.
   const toggle = useCallback(() => {
     const v = video.current;
-    if (!v || !px?.ready) return;
-    const pos = posRef.current;
+    if (!v || !showVideo) return;
+    if (back.current || (!v.paused && rateRef.current !== 1)) return play(1);
     if (!v.paused) return seek(v.currentTime * 1000);
-    if (outMs != null && pos >= outMs - frame) seekVideo(v, inMs ?? 0);
-    else if (pos >= durMs - frame) seekVideo(v, 0);
-    void v.play().catch(() => {});
-  }, [px?.ready, seek, outMs, inMs, pos, durMs, frame]);
+    play(1);
+  }, [showVideo, seek, play]);
+  /** En avant (F) ou en arrière (R), plus vite à chaque appui : ×1,5, ×2, ×4. */
+  const fast = useCallback(
+    (dir: 1 | -1) => {
+      const v = video.current;
+      if (!v || !showVideo) return;
+      const playingNow = !!back.current || !v.paused;
+      const cur = playingNow ? rateRef.current : 1;
+      const now = Math.sign(cur) === dir ? Math.abs(cur) : 0;
+      const r = dir * FAST[(FAST.indexOf(now) + 1) % FAST.length];
+      if (r > 0) return play(r);
+      stopBack();
+      v.pause();
+      setRate(r);
+      const every = Math.max(40, 1000 / fps / -r);
+      const step = Math.max(1, Math.round((-r * fps * every) / 1000));
+      setPlaying(true);
+      back.current = window.setInterval(() => {
+        const to = posRef.current - step * frame;
+        const from = inMs ?? 0;
+        if (to <= from) {
+          seek(from);
+          return;
+        }
+        seek(to, undefined, true);
+      }, every);
+    },
+    [showVideo, play, stopBack, setRate, seek, fps, frame, inMs],
+  );
+  /** Des secondes en avant ou en arrière ; la lecture continue si elle était en cours. */
+  const jump = useCallback(
+    (sec: number) => {
+      const v = video.current;
+      const was = !!v && !v.paused;
+      seek(posRef.current + sec * 1000);
+      if (was) play(rateRef.current > 0 ? rateRef.current : 1);
+    },
+    [seek, play],
+  );
   const setInAt = useCallback(() => {
     const pos = posRef.current;
     if (outMs != null && pos >= outMs) return toast(t('The out point must be after the in point'), 'error');
@@ -318,11 +392,18 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       const pos = posRef.current;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const sec = 1000;
+      // Ceux de LiveCut : K / Espace, J L et ↓ ↑ (10 s), ← → (une image), F R (vite), M (son), I O,
+      // ⌫ (efface les points) ; et ceux d'Air : ⇧ ← → (1 s), Début / Fin (IN / OUT), ⇧ I O (le son).
       const act: Record<string, () => void> = {
         ' ': toggle,
         k: toggle,
-        l: toggle,
-        j: () => seek(pos - sec),
+        l: () => jump(10),
+        j: () => jump(-10),
+        ArrowUp: () => jump(10),
+        ArrowDown: () => jump(-10),
+        f: () => fast(1),
+        r: () => fast(-1),
+        m: () => setListen((x) => !x),
         ArrowLeft: () => seek(pos - (e.shiftKey ? sec : frame)),
         ArrowRight: () => seek(pos + (e.shiftKey ? sec : frame)),
         ',': () => seek(pos - frame),
@@ -333,6 +414,10 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
       if (!ro) {
         act.i = e.shiftKey ? setAInAt : setInAt;
         act.o = e.shiftKey ? setAOutAt : setOutAt;
+        act.Backspace = () => {
+          setIn(null);
+          setOut(null);
+        };
       }
       const f = act[k];
       if (!f) return;
@@ -342,7 +427,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     };
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
-  }, [toggle, seek, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt, ro]);
+  }, [toggle, seek, jump, fast, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt, ro]);
 
   // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points, et la tête les suit
   // (l'image et le son du point, comme un logiciel de montage) ; lâchée, à l'image près.
@@ -401,7 +486,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
   const pct = (ms: number) => `${durMs ? Math.min(100, Math.max(0, (ms / durMs) * 100)) : 0}%`;
   const lane = (kind: 'v' | 'a', a: number, b: number, set: (w: 'in' | 'out') => (ms: number, how?: 'drag' | 'drop') => void, wave?: number[]) => (
     <div className={`air-lane ${kind}`} onPointerDown={scrub}>
-      {kind === 'v' ? <span className="air-strip" /> : wave && <Wave peaks={wave} />}
+      {kind === 'v' ? <span className="air-strip">{px?.strip && <Strip url={`/api/clips/${item.clip}/strip.jpg?v=${px.version ?? 0}`} n={px.strip.n} every={px.strip.every} durMs={durMs} />}</span> : wave && <Wave peaks={wave} />}
       {!ro && (
         <>
           <span className="air-off" style={{ left: 0, width: pct(a) }} />
@@ -451,7 +536,22 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     >
       <div className="air-ed">
         <div ref={view} tabIndex={-1} className="air-ed-view" onClick={toggle}>
-          {px?.ready && <video ref={video} src={`/api/clips/${item.clip}/proxy.mp4`} preload="auto" playsInline onLoadedData={(e) => (seek(inMs ?? 0, 'drop'), ro && void e.currentTarget.play().catch(() => {}))} />}
+          {showVideo && (
+            <video
+              key={vKey}
+              ref={video}
+              src={`/api/clips/${item.clip}/proxy.mp4${vKey ? `?v=${shown.current}` : ''}`}
+              preload="auto"
+              playsInline
+              onError={() => setFailed(true)}
+              onLoadedData={(e) => {
+                // Relue (la copie refaite) : là où on en était ; sinon au IN.
+                if (vKey) return seek(posRef.current, 'drop');
+                seek(inMs ?? 0, 'drop');
+                if (ro) void e.currentTarget.play().catch(() => {});
+              }}
+            />
+          )}
           {px && !px.ready && <span className="air-ed-wait">{px.error ? px.error : px.recording ? t('Recording') : `${Math.round(px.progress * 100)} %`}</span>}
           <VuLive read={meter.read} names={['L', 'R']} overlay className="air-ed-vu" />
         </div>
@@ -485,7 +585,7 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
             <button type="button" className="st-icon-btn ghost" title="←" onClick={() => seek(posRef.current - frame)}>
               <StepBack size={16} />
             </button>
-            <button type="button" className="st-icon-btn" title={t('Play / pause')} onClick={toggle} disabled={!px?.ready}>
+            <button type="button" className="st-icon-btn" title={t('Play / pause')} onClick={toggle} disabled={!showVideo}>
               {playing ? <Pause size={16} /> : <Play size={16} />}
             </button>
             <button type="button" className="st-icon-btn ghost" title="→" onClick={() => seek(posRef.current + frame)}>
@@ -542,6 +642,44 @@ export function Editor({ item, clip, fps, onSave, onClose }: { item: Item; clip?
     </Modal>
   );
 }
+
+/** Les vitesses de F et R, à tour de rôle. */
+const FAST = [1.5, 2, 4];
+
+/** La bande des vignettes de la piste image : `n` images côte à côte dans une seule (une toutes
+ *  les `every` s), chacune à sa place, autant qu'il en tient. */
+export const Strip = memo(function Strip({ url, n, every, durMs }: { url: string; n: number; every: number; durMs: number }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [img, setImg] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = box.current?.parentElement;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    let gone = false;
+    const i = new Image();
+    i.onload = () => !gone && setImg({ w: i.naturalWidth / n, h: i.naturalHeight });
+    i.src = url;
+    return () => {
+      gone = true;
+    };
+  }, [url, n]);
+  const tiles: React.ReactNode[] = [];
+  if (img && size.w && size.h && durMs > 0) {
+    const tw = (size.h * img.w) / img.h;
+    const slots = Math.ceil(size.w / tw);
+    for (let j = 0; j < slots; j++) {
+      const at = (((j + 0.5) * tw) / size.w) * durMs;
+      const k = Math.min(n - 1, Math.floor(at / 1000 / every));
+      tiles.push(<i key={j} style={{ left: j * tw, width: tw, backgroundImage: `url("${url}")`, backgroundSize: `${n * tw}px ${size.h}px`, backgroundPosition: `${-k * tw}px 0` }} />);
+    }
+  }
+  return <span ref={box}>{tiles}</span>;
+});
 
 /** Les crêtes d'un canal de son (0 à 255). */
 const Wave = memo(function Wave({ peaks }: { peaks: number[] }) {

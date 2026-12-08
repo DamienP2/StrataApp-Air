@@ -58,11 +58,15 @@ sa source.
   plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
   à la fois, dans l'ordre choisi. La corbeille vide l'onglet (les vidéos d'un conducteur
   restent).
-- **Montage d'un élément** : pistes image (V) et son (A1, A2, avec leur forme d'onde), IN / OUT de
+- **Montage d'un élément** : pistes image (V, avec ses vignettes) et son (A1, A2, avec leur forme d'onde), IN / OUT de
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
   hors de ses points, à l'antenne comme à l'écoute) ; la tête de lecture fait entendre le son,
   à la souris comme image par image ; nom et fin de l'élément. La copie légère d'un clip (pour le
-  montage) se fait en tâche de fond dès qu'il est enregistré ou importé, en basse priorité.
+  montage) se fait en tâche de fond dès qu'il est enregistré ou importé, en basse priorité, une à
+  la fois, en une seule passe de ffmpeg : H.264 360p avec une image clé par seconde (la recherche
+  tombe vite partout), AAC, la bande des vignettes, le son de la tête de lecture et ses crêtes.
+  Celle d'un clip plus ancien (d'une version d'avant) sert encore et se refait dès qu'il est
+  ouvert.
 - **Conducteur** : la rédaction (MOS) envoie chaque vidéo au lecteur choisi parmi ceux de la régie
   du conducteur (sans choix : le premier de la régie), dans l'onglet du conducteur : par ordre
   alphabétique d'abord, puis l'ordre choisi à la main (glisser) reste ; une nouvelle va au bout.
@@ -84,7 +88,10 @@ sa source.
   stockage du Core. Les clips d'Air sont aussi des objets MOS (`air:<clip>`) : la rédaction les
   met dans ses conducteurs, le MAM les montre. Ce qui s'en lit dans une page (`proxy` de l'objet)
   est la copie légère (`/api/clips/<id>/proxy.mp4`) ; pas encore prête, elle est commencée et la
-  réponse le dit (503, `Retry-After`, son avancement), la page attend avec un loader.
+  réponse le dit (503, `Retry-After`, son avancement), la page attend avec un loader. La rédaction
+  lit aussi, avec la session, ce qu'il faut pour monter le clip comme dans Air (`media`,
+  `strip.jpg`, `scrub.pcm`, la copie et la vignette) : ces lectures seules (GET) répondent aux pages
+  du même site (CORS, sans requête préalable).
 - **IN / OUT** sur la barre de lecture d'un player : deux crochets à glisser (clic droit : effacé),
   hachuré au-delà ; la tête de lecture reste entre les deux. Elle avance à chaque image de l'écran
   (position du player relue à chaque image, recalée en douceur) et se glisse au pointeur ; de même
@@ -99,7 +106,10 @@ sa source.
 `1`…`8` (ou un clic) choisit la voie. Player : `Espace` lecture / pause, `←` `↑` précédent,
 `→` `↓` suivant, `J` −1 s, `K` pause, `L` lecture, `,` `.` une image, `I` `O` points d'entrée et de
 sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` arrêter. Toutes : `S`
-écoute seule. Montage : `I` `O` image, `Maj+I` `Maj+O` son.
+écoute seule. Montage (comme LiveCut) : `K` ou `Espace` lecture / pause, `J` `L` (ou `↓` `↑`)
+−10 s / +10 s, `←` `→` une image (`Maj` : 1 s), `F` `R` plus vite en avant / en arrière (×1,5,
+×2, ×4), `M` écoute, `Début` `Fin` aller au IN / OUT, `I` `O` image, `Maj+I` `Maj+O` son,
+`⌫` efface les points.
 
 ## Postes de travail
 

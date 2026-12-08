@@ -603,3 +603,5 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ch.large .air-meter, .air-ch.large .air-hp { width: 30px; }
 .air-ch.large .air-hp { height: 30px; }
 .air-ch.large .air-meter .st-vu { --vu-w: 8px; gap: 3px; }
+.air-strip { overflow: hidden; }
+.air-strip i { position: absolute; top: 0; bottom: 0; background-repeat: no-repeat; }

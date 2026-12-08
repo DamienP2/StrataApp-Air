@@ -272,6 +272,8 @@ pub struct Probed {
     pub audio: bool,
     /// « 1080i50 · h264 ».
     pub format: String,
+    /// Les images par seconde (25 pour du 1080i50) ; 0 sans image.
+    pub fps: f64,
 }
 
 /// Ce qu'Air dit d'un fichier qu'il ne lira pas (l'interface en fait un avertissement).
@@ -425,14 +427,17 @@ pub fn probe(path: &Path) -> Option<Probed> {
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
     let vs = streams.iter().find(|s| s["codec_type"] == "video");
     let audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let rate_of = |s: &serde_json::Value| {
+        s["r_frame_rate"]
+            .as_str()
+            .and_then(|r| r.split_once('/'))
+            .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?.max(1.0)))
+            .unwrap_or(0.0)
+    };
     let format = vs
         .map(|s| {
             let h = s["height"].as_u64().unwrap_or(0);
-            let rate = s["r_frame_rate"]
-                .as_str()
-                .and_then(|r| r.split_once('/'))
-                .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?.max(1.0)))
-                .unwrap_or(0.0);
+            let rate = rate_of(s);
             let fo = s["field_order"].as_str().unwrap_or("progressive");
             let i = fo != "progressive" && fo != "unknown";
             let r = if i { rate * 2.0 } else { rate };
@@ -446,6 +451,7 @@ pub fn probe(path: &Path) -> Option<Probed> {
         video: vs.is_some(),
         audio,
         format,
+        fps: vs.map(rate_of).unwrap_or(0.0),
     })
 }
 
