@@ -65,6 +65,9 @@ pub struct MosRef {
     /// La durée prévue dans la rédaction (ms).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_ms: Option<u64>,
+    /// Une vidéo à lire sans son (choisi dans la rédaction) : coupé à la sortie.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mute: bool,
 }
 
 /// Un enregistrement programmé.
