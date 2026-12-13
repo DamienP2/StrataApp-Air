@@ -47,7 +47,7 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
-/// Une régie : son nom et les sorties qui sont à elle.
+/// Une régie : son nom et les voies qui sont à elle.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Room {
@@ -65,7 +65,7 @@ pub struct Settings {
     pub audio_channels: u32,
     /// Le nombre de voies (1 à 8, A d'abord).
     pub count: u32,
-    /// Les sorties par régie.
+    /// Les voies par régie.
     pub rooms: Vec<Room>,
     /// La clé du contrôle externe (`/control/`).
     pub api_key: String,
@@ -272,72 +272,24 @@ impl App {
         self.can(u, &format!("air.ch.{}", ch.to_ascii_lowercase()))
     }
 
-    /// La sortie de chaque player qui en a une.
+    /// Chaque player et sa sortie d'avant les canaux du Core (vide : aucune).
     pub fn player_outputs(&self) -> Vec<(String, String)> {
         self.channels()
             .into_iter()
-            .filter(|c| c.kind == state::Kind::Player && !c.output.is_empty())
+            .filter(|c| c.kind == state::Kind::Player)
             .map(|c| (c.id, c.output))
             .collect()
     }
 
-    /// Les régies telles qu'elles se montrent : un player autorisé y amène sa sortie.
-    pub fn rooms_view(&self) -> Vec<Room> {
-        let outs = self.player_outputs();
-        let mut rooms = self.settings().rooms;
-        for r in &mut rooms {
-            let linked: Vec<String> = outs
-                .iter()
-                .filter(|(p, _)| r.items.contains(p))
-                .map(|(_, o)| o.clone())
-                .collect();
-            for o in linked {
-                if !r.items.contains(&o) {
-                    r.items.push(o);
-                }
-            }
-        }
-        rooms
-    }
-
-    /// Les régies à garder : sans les sorties amenées par leurs players (elles les suivent).
-    pub fn rooms_to_keep(&self, mut rooms: Vec<Room>) -> Vec<Room> {
-        let outs = self.player_outputs();
-        for r in &mut rooms {
-            let linked: Vec<String> = outs
-                .iter()
-                .filter(|(p, _)| r.items.contains(p))
-                .map(|(_, o)| o.clone())
-                .collect();
-            r.items.retain(|i| !linked.contains(i));
-        }
-        rooms
-    }
-
-    /// La régie d'une sortie : celle qui la liste, sinon celle du player qui la prend.
-    pub fn room_of_output(&self, dest: &str) -> Option<String> {
-        self.rooms_view()
-            .into_iter()
-            .find(|r| r.items.iter().any(|i| i == dest))
-            .map(|r| r.name)
-    }
-
-    /// Les régies d'une voie : celles qui la listent et, pour un player, celle de sa sortie.
+    /// Les régies d'une voie : celles qui la listent et, pour un player, celles d'une de ses
+    /// sorties (cochées dans une régie avant que les sorties suivent leur player).
     pub fn rooms_of(&self, ch: &str) -> Vec<String> {
         let set = self.settings();
-        let out = self
-            .channel(ch)
-            .filter(|c| c.kind == state::Kind::Player)
-            .map(|c| c.output)
-            .unwrap_or_default();
+        let outs = self.dests.outputs_of(ch);
         let mut l: Vec<String> = set
             .rooms
             .iter()
-            .filter(|r| {
-                r.items
-                    .iter()
-                    .any(|i| i == ch || (!out.is_empty() && *i == out))
-            })
+            .filter(|r| r.items.iter().any(|i| i == ch || outs.contains(i)))
             .map(|r| r.name.clone())
             .collect();
         l.dedup();

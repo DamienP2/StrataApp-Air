@@ -15,7 +15,7 @@ import { RecDests } from './RecDest';
 import { useSmooth } from './playhead';
 import { usePeek } from './scrub';
 import { RowMenu, type SubEntry } from './menu';
-import { MODES, dur, tc, type Channel, type Clip, type Dest, type Item, type Me, type Sched, type Source, type Spec, type Tab } from './types';
+import { MODES, dur, tc, type Channel, type Clip, type Item, type Me, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -28,7 +28,6 @@ interface Props {
   fps: number;
   format: string;
   me: Me;
-  dests: Dest[];
   sources: Source[];
   clips: Clip[];
   selected: boolean;
@@ -108,7 +107,7 @@ export function statusOf(ch: Channel): [string, string] {
   const p = ch.play;
   switch (p?.state) {
     case 'playing':
-      return p.starved ? ['WAITING', 'paused'] : ch.output && p.output ? ['ON AIR', 'onair'] : ['PLAYING', 'playing'];
+      return p.starved ? ['WAITING', 'paused'] : p.output ? ['ON AIR', 'onair'] : ['PLAYING', 'playing'];
     case 'paused':
       return ['PAUSED', 'paused'];
     case 'held':
@@ -149,7 +148,7 @@ function Thumb({ clip }: { clip: string }) {
   return <span className="air-th">{clip && !bad && <img src={`/api/clips/${clip}/thumb.jpg`} alt="" loading="lazy" onError={() => setBad(true)} />}</span>;
 }
 
-export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose }: Props) {
+export function ChannelPanel({ ch, fps, format, me, sources, clips, solo, onSolo, selected, onSelect, profiles, players = [], large, onExpand, onClose }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -159,7 +158,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
   const play = ch.play;
   const rec = ch.rec;
   const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
-  const set = (patch: Partial<Pick<Channel, 'kind' | 'output' | 'source' | 'name' | 'codecs' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
+  const set = (patch: Partial<Pick<Channel, 'kind' | 'source' | 'name' | 'codecs' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
   // Onglets : celui qu'on regarde (par défaut celui que le player a chargé).
   const tabs = ch.tabs ?? [];
@@ -661,7 +660,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
           </>,
         )}
         {plan && <Schedule id={ch.id} list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
-        {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+        {cfg && <ChannelSettings ch={ch} sources={sources} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       </section>
     );
 
@@ -933,7 +932,7 @@ export function ChannelPanel({ ch, fps, format, me, dests, sources, clips, solo,
         </>,
       )}
       {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
-      {cfg && <ChannelSettings ch={ch} dests={dests} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+      {cfg && <ChannelSettings ch={ch} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       {rowAt && rowIt && (
         <RowMenu
           x={rowAt.x}

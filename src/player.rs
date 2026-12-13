@@ -407,10 +407,6 @@ impl Engine {
             self.shown = self.black.clone();
         }
         self.active = active;
-        if cfg.output.is_empty() {
-            self.out = None;
-            self.out_failed = false;
-        }
         // L'élément en cours, retrouvé dans la playlist changée.
         if let Some(c) = &mut self.cur {
             match cfg.playlist.iter().position(|i| i.id == c.item.id) {
@@ -434,14 +430,14 @@ impl Engine {
         self.publish();
     }
 
+    /// Ouvre ses flux MXL quand le Core lui a donné une sortie ; les ferme quand il n'en a plus.
     fn open_out(&mut self) {
-        if self.out.is_some() || self.out_failed {
+        if !self.app.dests.has(&self.ch) {
+            self.out = None;
+            self.out_failed = false;
             return;
         }
-        let Some(cfg) = self.app.channel(&self.ch) else {
-            return;
-        };
-        if cfg.output.is_empty() {
+        if self.out.is_some() || self.out_failed {
             return;
         }
         let Some(mxl) = self.app.mxl() else {

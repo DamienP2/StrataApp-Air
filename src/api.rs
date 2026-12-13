@@ -304,9 +304,9 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     Vec::new()
                 };
                 json!({
-                    "id": c.id, "kind": c.kind, "output": c.output, "source": c.source, "name": c.name,
+                    "id": c.id, "kind": c.kind, "source": c.source, "name": c.name,
                     "codecs": c.codecs,
-                    "allowedOutputs": c.allowed_outputs, "allowedCodecs": c.allowed_codecs,
+                    "allowedCodecs": c.allowed_codecs,
                     "playlist": items(&c.playlist, &all),
                     "tabs": c.tabs.iter().map(|t| json!({ "id": t.id, "name": t.name, "gone": t.gone, "hand": t.is_hand(), "items": items(&t.items, &all) })).collect::<Vec<_>>(),
                     "active": c.active,
@@ -403,11 +403,9 @@ async fn put_setup(
 #[serde(rename_all = "camelCase", default)]
 struct ChannelPatch {
     kind: Option<Kind>,
-    output: Option<String>,
     source: Option<String>,
     name: Option<String>,
     codecs: Option<Vec<String>>,
-    allowed_outputs: Option<Vec<String>>,
     allowed_codecs: Option<Vec<String>>,
     gang: Option<bool>,
     split: Option<u32>,
@@ -421,7 +419,7 @@ struct ChannelPatch {
 /// permis à une voie se règle dans le Core).
 fn patch_rights(p: &ChannelPatch) -> (Vec<&'static str>, bool) {
     let mut r = Vec::new();
-    if p.kind.is_some() || p.output.is_some() || p.source.is_some() {
+    if p.kind.is_some() || p.source.is_some() {
         r.push("air.setup");
     }
     if p.name.is_some() || p.split.is_some() || p.schedule.is_some() {
@@ -434,8 +432,7 @@ fn patch_rights(p: &ChannelPatch) -> (Vec<&'static str>, bool) {
     if p.gang.is_some() {
         r.push("air.play");
     }
-    let admin =
-        p.allowed_outputs.is_some() || p.allowed_codecs.is_some() || p.allowed_dests.is_some();
+    let admin = p.allowed_codecs.is_some() || p.allowed_dests.is_some();
     (r, admin)
 }
 
@@ -473,14 +470,6 @@ async fn set_channel(
         return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
     }
     if let Some(cur) = s.channel(&id) {
-        if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
-            if !cur.allowed_outputs.is_empty() && !cur.allowed_outputs.iter().any(|x| x == o) {
-                return Err(bad(
-                    StatusCode::FORBIDDEN,
-                    "this output is not allowed for this channel",
-                ));
-            }
-        }
         if let Some(l) = &p.codecs {
             if !cur.allowed_codecs.is_empty() && l.iter().any(|c| !cur.allowed_codecs.contains(c)) {
                 return Err(bad(
@@ -528,25 +517,10 @@ async fn set_channel(
         }
         None => None,
     };
-    if let Some(o) = p.output.as_deref().filter(|o| !o.is_empty()) {
-        if let Some(c) = s
-            .channels()
-            .iter()
-            .find(|c| c.id != id && c.kind == Kind::Player && c.output == o)
-        {
-            return Err(bad(
-                StatusCode::CONFLICT,
-                format!("this output is used by player {}", c.id),
-            ));
-        }
-    }
     let c = s
         .update_channel(&id, |c| {
             if let Some(k) = p.kind {
                 c.kind = k;
-            }
-            if let Some(o) = p.output {
-                c.output = o;
             }
             if let Some(src) = p.source {
                 c.source = src;
@@ -556,12 +530,6 @@ async fn set_channel(
             }
             if let Some(g) = p.gang {
                 c.gang = g;
-            }
-            if let Some(l) = p.allowed_outputs {
-                c.allowed_outputs = l.into_iter().filter(|x| !x.is_empty()).take(64).collect();
-                if !c.allowed_outputs.is_empty() && !c.allowed_outputs.contains(&c.output) {
-                    c.output.clear();
-                }
             }
             if let Some(l) = p.allowed_codecs {
                 c.allowed_codecs = crate::recorder::codecs_of(&l);
@@ -1229,24 +1197,20 @@ async fn delete_clips(
     Ok(Json(v))
 }
 
-/// Les sorties qu'Air peut utiliser, avec leur régie et le player qui les prend.
+/// Les sorties d'Air, avec le player qui les prend (donné dans le Core).
 async fn destinations(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
-        let chans = s.channels();
+        let players = s.player_outputs();
         s.core.destinations().map(|l| {
+            let by = crate::dests::held(&l, &players);
             l.iter()
                 .filter_map(|d| {
                     let id = d["id"].as_str()?;
-                    let by = chans
-                        .iter()
-                        .find(|c| c.kind == Kind::Player && c.output == id)
-                        .map(|c| c.id.clone());
                     Some(json!({
                         "id": id,
                         "name": d["name"].as_str().unwrap_or(id),
                         "kind": crate::strata::kind_label(d["kind"].as_str().unwrap_or("")),
-                        "room": s.room_of_output(id),
-                        "usedBy": by,
+                        "usedBy": by.get(id),
                         "enabled": d["enabled"].as_bool().unwrap_or(true),
                     }))
                 })

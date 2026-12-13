@@ -1,6 +1,6 @@
-// Le réglage des voies : la fenêtre d'une voie (type, sortie ou source, codecs, parmi ce qui lui
-// est permis) et la page « Canaux » des réglages du Core (le nombre de voies, le format et le son des
-// players, puis l'image de chaque voie et ce qui lui est permis : ses sorties, ses codecs).
+// Le réglage des voies : la fenêtre d'une voie (type, source) et la page « Canaux » des réglages du
+// Core (le nombre de voies, le format et le son des players, puis l'image de chaque voie, ses sorties
+// données dans le Core et ce qui lui est permis : ses codecs, ses serveurs).
 import { useEffect, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
@@ -23,21 +23,7 @@ export const codecName = (id: string) => t(CODECS.find((c) => c[0] === id)?.[1] 
 /** Les profils vidéo du Core puis les codecs : id, nom. */
 const choices = (profiles: Spec[] = []): [string, string][] => [...profiles.map((p): [string, string] => [p.id ?? '', p.name]), ...CODECS.map(([id]): [string, string] => [id, codecName(id)])];
 
-const destLabel = (d: Dest) => (d.room ? `${d.room} · ${d.name}` : d.name);
 const kindLabel = (k: string) => (k === 'sdi' ? 'SDI' : k === 'ndi' ? 'NDI' : k === '2110' ? 'ST 2110' : k === 'stream' ? t('Streams') : k.toUpperCase());
-
-/** Les sorties qu'une voie peut prendre, rangées par régie. */
-function outputOptions(dests: Dest[], ch: Channel): DropOption[] {
-  const ok = (d: Dest) => !ch.allowedOutputs?.length || ch.allowedOutputs.includes(d.id);
-  const list = dests.filter(ok).sort((a, b) => (a.room ?? '￿').localeCompare(b.room ?? '￿') || a.name.localeCompare(b.name));
-  return [
-    { value: '', label: '—' },
-    ...list.map((d) => {
-      const other = !!d.usedBy && d.usedBy !== ch.id;
-      return { value: d.id, label: d.name, group: d.room || t('Other outputs'), note: d.kind, disabled: other, sub: other ? `Player ${d.usedBy}` : undefined };
-    }),
-  ];
-}
 
 function sourceOptions(sources: Source[], cur: string): DropOption[] {
   const gone = cur && !sources.some((s) => s.key === cur) ? [{ value: cur, label: cur }] : [];
@@ -60,14 +46,12 @@ function Pills({ list, on, onFlip, disabled }: { list: [string, string][]; on: s
 /** La fenêtre de réglage d'une voie. */
 export function ChannelSettings({
   ch,
-  dests,
   sources,
   canSetup,
   busy,
   onClose,
 }: {
   ch: Channel;
-  dests: Dest[];
   sources: Source[];
   profiles?: Spec[];
   canSetup: boolean;
@@ -76,13 +60,11 @@ export function ChannelSettings({
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>(ch.kind);
-  const [output, setOutput] = useState(ch.output);
   const [source, setSource] = useState(ch.source);
   const player = kind === 'player';
   const save = async () => {
     const patch: Record<string, unknown> = {};
     if (kind !== ch.kind) patch.kind = kind;
-    if (player && output !== ch.output) patch.output = output;
     if (!player && source !== ch.source) patch.source = source;
     try {
       if (Object.keys(patch).length) await api('PUT', `/api/channels/${ch.id}`, patch);
@@ -119,18 +101,11 @@ export function ChannelSettings({
             ]}
           />
         </div>
-        {player ? (
+        {!player && (
           <div>
-            <span className="st-field-label">{t('Output')}</span>
-            <Dropdown value={output} options={outputOptions(dests, ch)} onChange={setOutput} disabled={!canSetup} />
+            <span className="st-field-label">{t('Source')}</span>
+            <Dropdown value={source} options={sourceOptions(sources, ch.source)} onChange={setSource} disabled={!canSetup || busy} />
           </div>
-        ) : (
-          <>
-            <div>
-              <span className="st-field-label">{t('Source')}</span>
-              <Dropdown value={source} options={sourceOptions(sources, ch.source)} onChange={setSource} disabled={!canSetup || busy} />
-            </div>
-          </>
         )}
       </div>
     </Modal>
@@ -243,7 +218,6 @@ export function ChannelsPage() {
         const playing = player ? !!p && ['playing', 'paused', 'held'].includes(p.state) : ch.rec.active;
         const src = sources.find((s) => s.key === ch.source);
         const caption = player ? (p?.item != null ? (ch.playlist.find((i) => i.id === p.item)?.name ?? '') : '') : (src?.label ?? '');
-        const allDests = dests.map((d) => d.id);
         const all = choices(st?.profiles);
         const allCodecs = all.map((c) => c[0]);
         // Les serveurs de stockage permis à Air.
@@ -266,16 +240,12 @@ export function ChannelsPage() {
               ]}
             />
             {player ? (
-              <Dropdown value={ch.output} options={outputOptions(dests, ch)} onChange={(v) => void put(ch, { output: v })} />
+              <span>{dests.filter((d) => d.usedBy === ch.id).map((d) => d.name).join(', ') || '—'}</span>
             ) : (
               <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={playing} />
             )}
             {player ? (
-              dests.length ? (
-                <Pills list={dests.map((d) => [d.id, destLabel(d)])} on={ch.allowedOutputs?.length ? ch.allowedOutputs : allDests} onFlip={(id) => void put(ch, { allowedOutputs: flip(ch.allowedOutputs ?? [], allDests, id) })} />
-              ) : (
-                <span className="st-muted">{t('No output: give Air outputs in its Access tab of the Core')}</span>
-              )
+              <span />
             ) : (
               <div className="air-allow">
                 <Pills list={all} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />

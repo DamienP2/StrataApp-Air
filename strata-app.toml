@@ -7,13 +7,14 @@ access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.104, <1"
+core = ">=0.5.131, <1"
 
 [run]
 command = "bin/strata-air"
 
 [outputs]
 name = "Sorties"
+channels = "/strata/outputs"
 
 [mos]
 kind = "playout"
@@ -180,7 +181,7 @@ name = "Choisir les destinations et les profils"
 [[rights]]
 id = "air.setup"
 group = "Air"
-name = "Changer le type, la sortie et la source"
+name = "Changer le type et la source"
 
 [[rights]]
 id = "air.clips"

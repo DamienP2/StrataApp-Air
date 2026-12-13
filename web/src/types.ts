@@ -71,11 +71,9 @@ export interface Rec {
 export interface Channel {
   id: string;
   kind: Kind;
-  output: string;
   source: string;
   name: string;
   codecs: string[];
-  allowedOutputs: string[];
   allowedCodecs: string[];
   gang: boolean;
   split: number;
@@ -178,7 +176,7 @@ export interface Dest {
   id: string;
   name: string;
   kind: string;
-  room: string | null;
+  /** Le player qui la prend (donné dans le Core). */
   usedBy: string | null;
   enabled: boolean;
 }

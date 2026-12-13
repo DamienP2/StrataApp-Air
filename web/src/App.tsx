@@ -12,7 +12,7 @@ import { ChannelsPage } from './Setup';
 import { ClipsView } from './Clips';
 import { SentToasts } from './RecDest';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
-import type { AirState, Channel, Clip, Dest, Me, Source, Station } from './types';
+import type { AirState, Channel, Clip, Me, Source, Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
 function visible(all: Channel[], st?: Station): Channel[] {
@@ -72,7 +72,6 @@ function Embedded({ me }: { me: Me }) {
 function Main({ me }: { me: Me }) {
   useLang();
   const st = usePoll<AirState>('/api/state', 250);
-  const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
   const clips = usePoll<{ clips: Clip[] }>('/api/clips', 2000)?.clips ?? [];
   const [sel, setSel] = useState<string | null>(null);
@@ -183,7 +182,6 @@ function Main({ me }: { me: Me }) {
       fps={st?.fps ?? 25}
       format={st?.format ?? ''}
       me={me}
-      dests={dests}
       sources={sources}
       clips={clips}
       profiles={st?.profiles}

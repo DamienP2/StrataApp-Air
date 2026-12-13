@@ -1,6 +1,7 @@
 //! Ce qu'Air dit au Core : ses réglages (`GET/PUT /strata/settings` : le format des players, leur
-//! son, et ses sorties par régie, montrées dans Production › Régies), ses voies pour le MOS
-//! (`/strata/mos/channels`) et le Core qui dit que ses réglages pour Air ont changé.
+//! son, et ses voies par régie, montrées dans Production › Régies), ses players à qui le Core donne
+//! leurs sorties (`/strata/outputs`), ses voies pour le MOS (`/strata/mos/channels`) et le Core qui
+//! dit que ses réglages pour Air ont changé.
 use axum::{
     extract::State,
     http::StatusCode,
@@ -11,12 +12,13 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
-use crate::{blocking, state, user::User, ApiResult, App, Room};
+use crate::{state, user::User, ApiResult, App, Room};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
+        .route("/strata/outputs", get(outputs))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/objects", get(mos_objects))
 }
@@ -25,6 +27,20 @@ async fn changed(State(s): State<Arc<App>>) -> StatusCode {
     s.core.forget();
     s.dests.poke();
     StatusCode::NO_CONTENT
+}
+
+/// Les players, à qui le Core donne leurs sorties (une chacun) ; `outputs` : la sortie d'avant les
+/// canaux, reprise par le Core.
+async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
+    let l: Vec<Value> = s
+        .player_outputs()
+        .into_iter()
+        .map(|(id, o)| {
+            let outputs: Vec<String> = if o.is_empty() { vec![] } else { vec![o] };
+            json!({ "id": id, "name": format!("Player {id}"), "many": false, "outputs": outputs })
+        })
+        .collect();
+    Json(json!({ "channels": l }))
 }
 
 /// Les voies, que les régies et les conducteurs peuvent choisir.
@@ -77,29 +93,18 @@ pub fn kind_label(kind: &str) -> String {
     }
 }
 
-fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
+fn doc(s: &App, fr: bool) -> Value {
     let w = |en: &'static str, f: &'static str| if fr { f } else { en };
     let c = s.settings();
-    // Les voies d'abord (même id que leur canal MOS), puis les sorties.
-    // Un player amène sa sortie dans la régie qui l'autorise (`with`).
-    let voies = s.channels().into_iter().map(|c| {
-        let player = c.kind == state::Kind::Player;
-        let with: Vec<&str> = if player && !c.output.is_empty() {
-            vec![c.output.as_str()]
-        } else {
-            vec![]
-        };
-        json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
-            "kind": if player { "player" } else { "recorder" }, "with": with })
-    });
-    let options: Vec<Value> = voies
-        .chain(dests.iter().filter_map(|d| {
-            let id = d["id"].as_str()?;
-            Some(
-                json!({ "value": id, "label": d["name"].as_str().unwrap_or(id),
-                "group": kind_label(d["kind"].as_str().unwrap_or("")), "kind": "output" }),
-            )
-        }))
+    // Les voies (même id que leur canal MOS) ; les sorties d'un player le suivent (le Core).
+    let options: Vec<Value> = s
+        .channels()
+        .into_iter()
+        .map(|c| {
+            let player = c.kind == state::Kind::Player;
+            json!({ "value": c.id, "label": format!("Air {}", c.id), "group": "Air",
+                "kind": if player { "player" } else { "recorder" } })
+        })
         .collect();
     json!({ "sections": [
         {
@@ -143,7 +148,7 @@ fn doc(s: &App, fr: bool, dests: &[Value]) -> Value {
                 "title": "Air",
                 "icon": "monitor-play",
                 "fields": [
-                    { "key": "rooms", "type": "sets", "label": "", "value": s.rooms_view(), "options": options, "placeholder": w("Control room A", "Régie A") },
+                    { "key": "rooms", "type": "sets", "label": "", "value": c.rooms, "options": options, "placeholder": w("Control room A", "Régie A") },
                 ],
             }],
         },
@@ -179,17 +184,9 @@ fn admin(me: &User) -> ApiResult<()> {
     }
 }
 
-async fn dests(s: &Arc<App>) -> Vec<Value> {
-    let s = s.clone();
-    blocking(move || s.core.destinations().unwrap_or_default())
-        .await
-        .unwrap_or_default()
-}
-
 async fn get_settings(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     admin(&me)?;
-    let d = dests(&s).await;
-    Ok(Json(doc(&s, speaks_french(&me), &d)))
+    Ok(Json(doc(&s, speaks_french(&me))))
 }
 
 #[derive(Deserialize)]
@@ -216,14 +213,12 @@ async fn put_settings(
             }
             "apiKey" => c.api_key = v.as_str().unwrap_or("").to_string(),
             "rooms" => {
-                c.rooms = s.rooms_to_keep(serde_json::from_value::<Vec<Room>>(v.clone()).map_err(
-                    |e| {
-                        (
-                            StatusCode::BAD_REQUEST,
-                            json!({ "error": e.to_string() }).to_string(),
-                        )
-                    },
-                )?)
+                c.rooms = serde_json::from_value::<Vec<Room>>(v.clone()).map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        json!({ "error": e.to_string() }).to_string(),
+                    )
+                })?
             }
             _ => {}
         }
@@ -231,6 +226,5 @@ async fn put_settings(
     s.set_settings(c)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     tracing::info!("settings changed by {} (in the Core)", me.name);
-    let d = dests(&s).await;
-    Ok(Json(doc(&s, speaks_french(&me), &d)))
+    Ok(Json(doc(&s, speaks_french(&me))))
 }

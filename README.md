@@ -3,11 +3,11 @@
 Les players et les recorders de production d'un serveur Strata : de 1 à 8 voies (A à H), chacune
 **player** ou **recorder**, chacune dans une colonne (Players, Recorders : 320 px ; Tout :
 toutes les voies sur une rangée, qui se partagent la largeur, 320 px au moins). Chaque voie montre sa lettre, son type (PLAYER / RECORDER) et son statut (ON AIR, PLAYING,
-PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type, sa sortie ou
-sa source.
+PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type ou sa
+source.
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
-  choisie parmi celles données à Air et rangées par régie. Pour chaque élément : point d'entrée et
+  donnée au player dans le Core (*Réglages › Air › Sorties*). Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
 - **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
@@ -115,8 +115,8 @@ sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` 
 
 L'antenne (lecture, pause, stop, suivant, précédent, chargement, recherche, IN / OUT en lecture,
 gang, REC, arrêt) ne part que d'un poste de travail déclaré dans Core › Régies, et
-seulement sur les voies de ses régies : celles qui listent la voie et, pour un player, celle de sa
-sortie. Le Core le dit par `X-Strata-Station`, `X-Strata-Station-Name` et
+seulement sur les voies de ses régies : celles qui listent la voie et, pour un player, celles de
+ses sorties. Le Core le dit par `X-Strata-Station`, `X-Strata-Station-Name` et
 `X-Strata-Station-Rooms`. Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
 refuse l'antenne (403). Sur un poste, Air ne montre que les voies de ses régies. Le MOS, les
 programmations et le contrôle externe ne passent pas par un poste.
@@ -152,23 +152,25 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
   enregistre), le format des players (1080i50 par défaut) et leurs canaux de son ; puis l'image de
-  chaque voie, son type, sa sortie ou sa source, et ce qui lui est permis (les sorties d'un player,
-  les profils et codecs d'un recorder, ses serveurs de stockage). Sur un poste, Air montre les voies des régies du poste.
+  chaque voie, son type, ses sorties (lues) ou sa source, et ce qui est permis à un recorder (ses
+  profils et codecs, ses serveurs de stockage). Sur un poste, Air montre les voies des régies du poste.
   Air y déclare les profils de ses recorders (champ `profile`) : *Production › Profils* les dit
   « Utilisé par » Air.
-- *Réglages › Air › Accès* : les sorties et les sources qu'Air peut utiliser ; les droits
-  (piloter les players, enregistrer, choisir les destinations et les profils, changer le type, la
-  sortie et la source, gérer les clips, et chaque voie).
+- *Réglages › Air › Sorties* : la sortie de chaque player (`/strata/outputs` : un canal par
+  player, `Player A`…). Celle qu'un player avait avant est reprise par le Core.
+- *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
+  enregistrer, choisir les destinations et les profils, changer le type et la source, gérer les
+  clips, et chaque voie).
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
 - *Réglages › Air › Stockage* : le disque des clips et sa limite ; les serveurs où envoyer les
   clips.
-- *Production › Régies* : les sorties d'Air de chaque régie (le choix de la sortie d'un player les
-  range ainsi).
+- *Production › Régies* : les voies d'Air de chaque régie ; les sorties suivent leur player.
 
 ## Ce que fait le Core
 
-- Il envoie vers la sortie choisie les flux MXL que chaque player écrit (`air/<voie>`, et son son
-  `air/<voie>/audio`) ; une sortie prise par Air lui est réservée.
+- Il envoie vers les sorties d'un player (`channel` dans `/api/apps/air/destinations`) les flux
+  MXL qu'il écrit (`air/<voie>`, et son son `air/<voie>/audio`) ; une sortie prise par Air lui est
+  réservée.
 - Il sert le relais de chaque source (MPEG-TS) que les recorders copient.
 - Il donne le dossier des clips (`STRATA_STORAGE_CLIPS`).
 - Il sert l'aperçu de chaque source (`proxy`) que montrent les recorders.
