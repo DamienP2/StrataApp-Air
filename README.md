@@ -7,7 +7,7 @@ PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle 
 source.
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
-  donnée au player dans le Core (*Réglages › Air › Sorties*). Pour chaque élément : point d'entrée et
+  donnée au player dans le Core (*Réglages › Air › Flux*). Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
 - **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
@@ -156,8 +156,10 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   profils et codecs, ses serveurs de stockage). Sur un poste, Air montre les voies des régies du poste.
   Air y déclare les profils de ses recorders (champ `profile`) : *Production › Profils* les dit
   « Utilisé par » Air.
-- *Réglages › Air › Sorties* : la sortie de chaque player (`/strata/outputs` : un canal par
-  player, `Player A`…). Celle qu'un player avait avant est reprise par le Core.
+- *Réglages › Air › Flux* : en haut la source de chaque recorder (`/strata/inputs` : une entrée
+  par recorder, `Recorder E`… ; la même que dans sa fenêtre, grisée pendant qu'il enregistre), en
+  dessous la sortie de chaque player (`/strata/outputs` : un canal par player, `Player A`…). Celle
+  qu'un player avait avant est reprise par le Core.
 - *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
   enregistrer, choisir les destinations et les profils, changer le type et la source, gérer les
   clips, et chaque voie).

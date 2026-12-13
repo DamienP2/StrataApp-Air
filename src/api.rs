@@ -447,7 +447,7 @@ fn server_ids(runtime: &Value) -> Vec<String> {
 }
 
 /// La voie ne lit ni n'enregistre rien.
-fn idle(s: &App, id: &str) -> bool {
+pub(crate) fn idle(s: &App, id: &str) -> bool {
     let playing = s
         .players()
         .get(id)

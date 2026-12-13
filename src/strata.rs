@@ -1,11 +1,12 @@
 //! Ce qu'Air dit au Core : ses réglages (`GET/PUT /strata/settings` : le format des players, leur
 //! son, et ses voies par régie, montrées dans Production › Régies), ses players à qui le Core donne
-//! leurs sorties (`/strata/outputs`), ses voies pour le MOS (`/strata/mos/channels`) et le Core qui
+//! leurs sorties (`/strata/outputs`), ses recorders à qui le Core fait changer de source
+//! (`/strata/inputs`), ses voies pour le MOS (`/strata/mos/channels`) et le Core qui
 //! dit que ses réglages pour Air ont changé.
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -19,6 +20,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
         .route("/strata/outputs", get(outputs))
+        .route("/strata/inputs", get(inputs))
+        .route("/strata/inputs/{id}", put(set_input))
         .route("/strata/mos/channels", get(mos_channels))
         .route("/strata/mos/objects", get(mos_objects))
 }
@@ -41,6 +44,57 @@ async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
         })
         .collect();
     Json(json!({ "channels": l }))
+}
+
+/// Les recorders, chacun avec sa source du Core (la même que dans la fenêtre de la voie) : le Core
+/// la montre et la change (Réglages › Air › Flux). Une voie qui enregistre ne change pas de source.
+async fn inputs(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    admin(&me)?;
+    let l: Vec<Value> = s
+        .channels()
+        .iter()
+        .filter(|c| c.kind == state::Kind::Recorder)
+        .map(|c| {
+            json!({ "id": c.id, "name": format!("Recorder {}", c.id), "source": c.source,
+                "relay": true, "locked": !crate::api::idle(&s, &c.id) })
+        })
+        .collect();
+    Ok(Json(json!({ "inputs": l })))
+}
+
+#[derive(Deserialize)]
+struct InputPut {
+    #[serde(default)]
+    source: String,
+}
+
+/// Le Core change la source d'un recorder (comme sa fenêtre : la voie arrêtée).
+async fn set_input(
+    State(s): State<Arc<App>>,
+    Path(id): Path<String>,
+    me: User,
+    Json(b): Json<InputPut>,
+) -> ApiResult<StatusCode> {
+    admin(&me)?;
+    if s.channel(&id)
+        .is_none_or(|c| c.kind != state::Kind::Recorder)
+    {
+        return Err((StatusCode::NOT_FOUND, format!("no such input: {id}")));
+    }
+    if !crate::api::idle(&s, &id) {
+        return Err((StatusCode::CONFLICT, "stop the channel first".into()));
+    }
+    let src = b.source.trim().to_string();
+    s.update_channel(&id, |c| {
+        c.source = src.clone();
+        Ok(())
+    })
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    tracing::info!(
+        "recorder {id}: source {src:?} (set in the Core by {})",
+        me.name
+    );
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Les voies, que les régies et les conducteurs peuvent choisir.
