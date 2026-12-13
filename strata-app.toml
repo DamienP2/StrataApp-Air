@@ -26,6 +26,130 @@ name = "Envois de clips"
 [relay]
 public = ["/control/"]
 
+
+# API, montrée par le Core (Réglages › Air › API). Pas de [control] : Air n'écoute ni OSC ni TCP.
+[api]
+http = "/control"
+
+[[api.commands]]
+id = "play"
+group = "Lecture"
+name = "Lecture"
+description = "Lance la voie."
+http = "POST /{channel}/play"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "pause"
+group = "Lecture"
+name = "Pause"
+description = "Met la voie en pause."
+http = "POST /{channel}/pause"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "stop"
+group = "Lecture"
+name = "Stop"
+description = "Arrête la voie."
+http = "POST /{channel}/stop"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "next"
+group = "Lecture"
+name = "Suivant"
+description = "Passe à l'élément suivant."
+http = "POST /{channel}/next"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "prev"
+group = "Lecture"
+name = "Précédent"
+description = "Revient à l'élément précédent."
+http = "POST /{channel}/prev"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "load"
+group = "Lecture"
+name = "Charger"
+description = "Charge un élément de la playlist."
+http = "POST /{channel}/load?index={index}"
+response = '{"ok": true}'
+params = [
+  { id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" },
+  { id = "index", name = "Élément", type = "number", description = "position dans la playlist (0 : le premier)", example = "0" },
+]
+
+[[api.commands]]
+id = "seek"
+group = "Lecture"
+name = "Aller à"
+description = "Place la lecture à un temps."
+http = "POST /{channel}/seek?ms={ms}"
+response = '{"ok": true}'
+params = [
+  { id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" },
+  { id = "ms", name = "Temps", type = "number", description = "ms", example = "12000" },
+]
+
+[[api.commands]]
+id = "unload"
+group = "Lecture"
+name = "Décharger"
+description = "Vide la voie."
+http = "POST /{channel}/unload"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "in"
+group = "Points"
+name = "Entrée"
+description = "Met le point d'entrée à la position."
+http = "POST /{channel}/in"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "out"
+group = "Points"
+name = "Sortie"
+description = "Met le point de sortie à la position."
+http = "POST /{channel}/out"
+response = '{"ok": true}'
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "rec"
+group = "Enregistrement"
+name = "REC"
+description = "Enregistre la voie."
+http = "POST /{channel}/rec"
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "rec-stop"
+group = "Enregistrement"
+name = "Arrêter"
+description = "Arrête l'enregistrement de la voie."
+http = "POST /{channel}/recStop"
+params = [{ id = "channel", name = "Voie", description = "sa lettre (A, B…)", example = "A" }]
+
+[[api.commands]]
+id = "state"
+group = "État"
+name = "Lire l'état"
+description = "Chaque voie : état, clip, position, temps restant, enregistrement."
+http = "GET /state"
+
 [[storage]]
 id = "clips"
 name = "Clips"
