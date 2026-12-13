@@ -55,30 +55,25 @@ async function run(p: Promise<unknown>) {
 export function Screen({ id, over, children }: { id: string; over?: ReactNode; children?: ReactNode }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [ok, setOk] = useState(false);
-  useEffect(() => {
-    let n = 0;
-    return onFrame(id, (img) => {
-      const c = canvas.current;
-      if (!c) return;
-      if (!img) {
-        setOk(false);
-        return;
-      }
-      const k = ++n;
-      void createImageBitmap(img)
-        .then((bmp) => {
-          if (k !== n) return bmp.close();
-          if (c.width !== bmp.width || c.height !== bmp.height) {
-            c.width = bmp.width;
-            c.height = bmp.height;
-          }
-          c.getContext('2d')?.drawImage(bmp, 0, 0);
-          bmp.close();
-          setOk(true);
-        })
-        .catch(() => undefined);
-    });
-  }, [id]);
+  useEffect(
+    () =>
+      // Déjà décodée, à son heure (live.ts) : dessinée aussitôt.
+      onFrame(id, (img) => {
+        const c = canvas.current;
+        if (!c) return;
+        if (!img) {
+          setOk(false);
+          return;
+        }
+        if (c.width !== img.width || c.height !== img.height) {
+          c.width = img.width;
+          c.height = img.height;
+        }
+        c.getContext('2d')?.drawImage(img, 0, 0);
+        setOk(true);
+      }),
+    [id],
+  );
   return (
     <div className="air-screen">
       <canvas ref={canvas} style={{ visibility: ok ? 'visible' : 'hidden' }} />

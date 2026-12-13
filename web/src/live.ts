@@ -1,11 +1,26 @@
 // Le direct des voies (WebSocket `/api/live`) : les images de chaque voie, ses niveaux de son, et
-// le son de la voie écoutée seule, joué dans le navigateur. Les images et le son d'un recorder
-// sont datés : écouté seul, son image attend que le son de son instant s'entende.
+// le son de la voie écoutée seule, joué dans le navigateur. Chaque image est décodée dès son
+// arrivée et montrée à l'affichage suivant (requestAnimationFrame) quand vient son heure : celles
+// d'un recorder sont datées, et montrées au rythme de leur date (25 par seconde régulières, même
+// arrivées par paquets) ; écouté seul, son image attend que le son de son instant s'entende.
 
-type FrameCb = (img: Blob | null) => void;
+type FrameCb = (img: ImageBitmap | null) => void;
+
+/** Une image reçue : décodée hors du fil principal, montrée à son heure ou sautée. */
+type Item = { bmp: ImageBitmap | null; gone: boolean; at: { run: number; ms: number } | null; got: number };
+
+/** Les images d'une voie : en attente, et celle montrée. */
+type Lane = {
+  q: Item[];
+  shown: Item | null;
+  /** La lecture des dates suivies, et leur retard à l'arrivée (ms) : récents, et celui gardé. */
+  run: number;
+  seen: { got: number; d: number }[];
+  late: number;
+};
 
 const subs = new Map<string, Set<FrameCb>>();
-const last = new Map<string, Blob | null>();
+const lanes = new Map<string, Lane>();
 /** Les crêtes (linéaires) de chaque voie, à jour 25 fois par seconde. */
 export const levels: Record<string, number[]> = {};
 
@@ -14,6 +29,18 @@ let want: { solo: string | null; big: string | null } = { solo: null, big: null 
 
 function send() {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(want));
+}
+
+function lane(id: string): Lane {
+  let l = lanes.get(id);
+  if (!l) lanes.set(id, (l = { q: [], shown: null, run: -1, seen: [], late: 0 }));
+  return l;
+}
+
+function drop(it: Item) {
+  it.gone = true;
+  it.bmp?.close();
+  it.bmp = null;
 }
 
 function connect() {
@@ -42,33 +69,116 @@ function connect() {
     if (timed && u.length < 7) return;
     const at = timed ? { run: u[2], ms: new DataView(u.buffer, 3, 4).getUint32(0, true) } : null;
     const body = u.subarray(timed ? 7 : 2);
-    if (u[0] === 1 || u[0] === 3) {
-      const img = body.length ? new Blob([body], { type: 'image/jpeg' }) : null;
-      if (at && img && id === want.solo) {
-        // Arrivée après son son (l'image vient plus lentement que lui) : le son attend d'autant.
-        const h = heard();
-        if (h && h.run === at.run && h.ms > at.ms) wait(h.ms - at.ms);
-        queue.push({ ...at, img, got: performance.now() });
-        if (queue.length > 100) show(id, queue.splice(0, queue.length - 50).pop()!.img);
-      } else {
-        if (id === want.solo) queue.length = 0;
-        show(id, img);
-      }
-    } else if ((u[0] === 2 || u[0] === 4) && id === want.solo) {
-      push(new Int16Array(body.slice().buffer), at);
-    }
+    if (u[0] === 1 || u[0] === 3) frame(id, body, at);
+    else if ((u[0] === 2 || u[0] === 4) && id === want.solo) push(new Int16Array(body.slice().buffer), at);
   };
 }
 
-function show(id: string, img: Blob | null) {
-  last.set(id, img);
-  subs.get(id)?.forEach((cb) => cb(img));
+/** Une image reçue (vide : plus d'image). */
+function frame(id: string, body: Uint8Array<ArrayBuffer>, at: Item['at']) {
+  const l = lane(id);
+  if (!body.length) {
+    l.q.forEach(drop);
+    l.q.length = 0;
+    show(id, null);
+    return;
+  }
+  const now = performance.now();
+  const it: Item = { bmp: null, gone: false, at, got: now };
+  createImageBitmap(new Blob([body], { type: 'image/jpeg' })).then(
+    (b) => {
+      if (it.gone) b.close();
+      else {
+        it.bmp = b;
+        kick();
+      }
+    },
+    () => (it.gone = true),
+  );
+  if (at) {
+    if (id === want.solo) {
+      // Arrivée après son son (l'image vient plus lentement que lui) : le son attend d'autant.
+      const h = heard();
+      if (h && h.run === at.run && h.ms > at.ms) wait(h.ms - at.ms);
+    }
+    pace(l, at, now);
+  }
+  l.q.push(it);
+  // Rien de montré depuis longtemps (onglet caché) : seulement les plus récentes.
+  if (l.q.length > 50) l.q.splice(0, l.q.length - 25).forEach(drop);
 }
+
+/** Le retard gardé d'une voie (ms) : sur le plus grand des dernières images (aucune n'arrive après
+ * son heure), redescendu doucement (6 ms par seconde), jamais plus de 200 ms au-dessus du plus
+ * petit des 2 dernières secondes (une image très en retard est montrée en retard, pas les autres). */
+function pace(l: Lane, at: { run: number; ms: number }, now: number) {
+  const d = now - at.ms;
+  if (l.run !== at.run) {
+    l.run = at.run;
+    l.seen = [];
+    l.late = d;
+  }
+  l.seen.push({ got: now, d });
+  while (l.seen[0].got < now - 2000) l.seen.shift();
+  const lo = Math.min(...l.seen.map((s) => s.d));
+  l.late = Math.min(Math.max(d, l.late - 0.25), lo + 200);
+}
+
+function show(id: string, it: Item | null) {
+  const l = lane(id);
+  const old = l.shown;
+  l.shown = it;
+  subs.get(id)?.forEach((cb) => cb(it?.bmp ?? null));
+  if (old && old !== it) drop(old);
+}
+
+/** À chaque affichage : pour chaque voie, la plus récente des images dont l'heure est venue ; les
+ * plus anciennes sont sautées. */
+function tick() {
+  ticking = false;
+  const now = performance.now();
+  const h = heard();
+  let more = false;
+  for (const [id, l] of lanes) {
+    while (l.q.length && l.q[0].gone) l.q.shift();
+    let pick = -1;
+    for (let i = 0; i < l.q.length; i++) {
+      const f = l.q[i];
+      if (f.gone) continue;
+      let due: boolean;
+      if (!f.at) due = true;
+      else if (id === want.solo)
+        // Pas de son pour elle (autre lecture, son coupé) : montrée après 1 s au plus.
+        due = h && h.run === f.at.run && f.at.ms - h.ms < 3000 ? f.at.ms <= h.ms : now - f.got > 1000;
+      else due = f.at.run !== l.run || f.at.ms + l.late <= now;
+      if (due) pick = i;
+    }
+    // La dernière venue n'est pas encore décodée : à l'affichage suivant.
+    if (pick >= 0 && l.q[pick].bmp) {
+      const it = l.q[pick];
+      l.q.splice(0, pick + 1).forEach((f) => f !== it && drop(f));
+      show(id, it);
+    }
+    if (l.q.length) more = true;
+  }
+  if (more) kick();
+}
+
+let ticking = false;
+function kick() {
+  if (ticking) return;
+  ticking = true;
+  // Onglet caché : pas d'affichage, mais les images ne s'entassent pas.
+  if (document.hidden) setTimeout(tick, 100);
+  else requestAnimationFrame(tick);
+}
+document.addEventListener('visibilitychange', () => {
+  ticking = false;
+  kick();
+});
 
 // ---------- L'image calée sur le son (voie écoutée seule) ----------
 
-/** Les images datées de la voie écoutée, en attente de leur son. */
-const queue: { run: number; ms: number; img: Blob; got: number }[] = [];
 /** La date du son au bout de ce qui est reçu (fin du dernier morceau). */
 let clock: { run: number; ms: number } | null = null;
 
@@ -91,28 +201,14 @@ function wait(ms: number) {
   hold += Math.round((add / 1000) * RATE) * 2;
 }
 
-setInterval(() => {
-  const id = want.solo;
-  if (!id || !queue.length) return;
-  const h = heard();
-  const now = performance.now();
-  let pick = -1;
-  for (let i = 0; i < queue.length; i++) {
-    const f = queue[i];
-    // Pas de son pour elle (autre lecture, son coupé) : montrée après 1 s au plus.
-    const due = h && h.run === f.run && f.ms - h.ms < 3000 ? f.ms <= h.ms : now - f.got > 1000;
-    if (due) pick = i;
-  }
-  if (pick >= 0) show(id, queue.splice(0, pick + 1).pop()!.img);
-}, 15);
-
-/** Les images de la voie `id` (la dernière tout de suite). */
+/** Les images de la voie `id` (la dernière tout de suite), à dessiner aussitôt (fermées ensuite). */
 export function onFrame(id: string, cb: FrameCb): () => void {
   if (!ws) connect();
   let s = subs.get(id);
   if (!s) subs.set(id, (s = new Set()));
   s.add(cb);
-  if (last.has(id)) cb(last.get(id) ?? null);
+  const l = lanes.get(id);
+  if (l?.shown?.bmp) cb(l.shown.bmp);
   return () => s.delete(cb);
 }
 
@@ -185,8 +281,6 @@ function push(s: Int16Array, at: { run: number; ms: number } | null = null) {
 export function setSolo(id: string | null) {
   soloNow = id;
   soloSubs.forEach((cb) => cb(id));
-  if (want.solo && queue.length) show(want.solo, queue[queue.length - 1].img);
-  queue.length = 0;
   clock = null;
   want = { ...want, solo: id };
   send();

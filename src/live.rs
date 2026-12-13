@@ -1,5 +1,5 @@
 //! Le direct des voies pour l'interface, sur un WebSocket (`/api/live`) : l'image de chaque voie
-//! (JPEG, 25 par seconde), ses niveaux de son (crêtes par canal), et le son de la voie écoutée
+//! (JPEG, 25 par seconde, envoyée dès qu'elle est faite), ses niveaux de son (crêtes par canal), et le son de la voie écoutée
 //! seule (PCM 16 bits stéréo, 48 kHz). Les players donnent l'image qu'ils écrivent et leur son ;
 //! les recorders, leur source lue par un ffmpeg (l'aperçu du Core, sinon le relais) tant que
 //! quelqu'un regarde.
@@ -27,7 +27,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::{media, state::Kind, user::User, App};
 
@@ -41,6 +41,11 @@ struct Levels {
     at: Instant,
     last: Instant,
 }
+
+/// Une image nouvelle sur une voie : les interfaces l'envoient aussitôt. Attendre un tour de
+/// 20 ms décalait les images d'autant (saccades) et jetait la première de deux arrivées ensemble.
+static FRAMES: std::sync::LazyLock<watch::Sender<()>> =
+    std::sync::LazyLock::new(|| watch::channel(()).0);
 
 /// Une date dans la lecture d'une source : son n° et le temps (ms) dans celle-ci.
 pub type Stamp = Option<(u8, u32)>;
@@ -85,6 +90,8 @@ impl Tap {
         g.0 += 1;
         g.1 = Arc::new(j);
         g.2 = at;
+        drop(g);
+        FRAMES.send_replace(());
     }
 
     /// Plus d'image (la voie a changé).
@@ -94,6 +101,8 @@ impl Tap {
             g.0 += 1;
             g.1 = Arc::new(Vec::new());
             g.2 = None;
+            drop(g);
+            FRAMES.send_replace(());
         }
     }
 
@@ -242,6 +251,8 @@ pub fn run_players(app: Arc<App>) {
 
 struct Monitor {
     source: String,
+    /// La largeur de ses images (`BIG` si une interface la montre en grand).
+    width: u32,
     proc: media::Proc,
     audio: bool,
     started: Instant,
@@ -257,7 +268,13 @@ pub fn with_timeout(url: &str) -> String {
     }
 }
 
-fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Monitor, String> {
+fn start_monitor(
+    app: &App,
+    id: &str,
+    source: &str,
+    width: u32,
+    audio_ok: bool,
+) -> Result<Monitor, String> {
     let src = app.core.source(source)?;
     if src.disconnected || src.settling {
         return Err("not ready".into());
@@ -269,10 +286,13 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
     };
     // L'image et le son partent du même zéro (le début de la lecture) : l'image n à n × 40 ms,
     // l'échantillon k à k / 48 kHz ; le navigateur les cale l'un sur l'autre.
+    // Réduite comme celle des players (l'aperçu du Core fait 960 de large : quatre fois plus à
+    // envoyer à chaque interface pour une vignette).
+    let scale = format!("fps=25:start_time=0,scale='min({width},iw)':-2");
     let vf = if decoded {
-        format!("yadif,scale={BIG}:-2,fps=25:start_time=0")
+        format!("yadif,{scale}")
     } else {
-        "fps=25:start_time=0".into()
+        scale
     };
     let run = RUN.fetch_add(1, Ordering::Relaxed) as u8;
     let mut args: Vec<String> = [
@@ -373,6 +393,7 @@ fn start_monitor(app: &App, id: &str, source: &str, audio_ok: bool) -> Result<Mo
     }
     Ok(Monitor {
         source: source.to_string(),
+        width,
         proc,
         audio,
         started: Instant::now(),
@@ -399,7 +420,14 @@ pub fn run_monitors(app: Arc<App>) {
         };
         for c in app.channels() {
             let want = keep && c.kind == Kind::Recorder && !c.source.is_empty();
+            let width = if app.live.tap(&c.id).big.load(Ordering::Relaxed) > 0 {
+                BIG
+            } else {
+                SMALL
+            };
             let mut gone = false;
+            // Montrée en grand ou plus : relue à l'autre largeur, l'image d'avant gardée d'ici là.
+            let mut resized = false;
             if let Some(m) = mons.get_mut(&c.id) {
                 let ended = matches!(m.proc.child.try_wait(), Ok(Some(_)));
                 if ended && m.audio && m.started.elapsed() < Duration::from_secs(5) {
@@ -411,6 +439,9 @@ pub fn run_monitors(app: Arc<App>) {
                     if ended {
                         retry.insert(c.id.clone(), Instant::now() + Duration::from_secs(3));
                     }
+                } else if m.width != width {
+                    gone = true;
+                    resized = true;
                 } else if m.kept.elapsed() > Duration::from_secs(15) {
                     m.kept = Instant::now();
                     let _ = app.core.status(&c.source);
@@ -420,13 +451,15 @@ pub fn run_monitors(app: Arc<App>) {
                 if let Some(mut m) = mons.remove(&c.id) {
                     m.proc.stop(Duration::from_millis(300));
                 }
-                app.live.tap(&c.id).clear();
+                if !resized {
+                    app.live.tap(&c.id).clear();
+                }
             }
             if want
                 && !mons.contains_key(&c.id)
                 && retry.get(&c.id).is_none_or(|t| Instant::now() >= *t)
             {
-                match start_monitor(&app, &c.id, &c.source, !silent.contains(&c.source)) {
+                match start_monitor(&app, &c.id, &c.source, width, !silent.contains(&c.source)) {
                     Ok(m) => {
                         mons.insert(c.id.clone(), m);
                     }
@@ -504,9 +537,12 @@ async fn client(app: Arc<App>, sock: WebSocket) {
     let (mut tx, mut rx) = sock.split();
     let mut solo: Option<(String, broadcast::Receiver<Arc<Pcm>>)> = None;
     let mut sent: HashMap<&'static str, u64> = HashMap::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    // Les niveaux, 25 fois par seconde ; les images, dès qu'il y en a (les dernières seulement si
+    // l'envoi a pris du retard : une image en retard est sautée, pas mise en file).
+    let mut tick = tokio::time::interval(Duration::from_millis(40));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut n = 0u32;
+    let mut frames = FRAMES.subscribe();
+    frames.mark_changed();
     loop {
         tokio::select! {
             m = rx.next() => match m {
@@ -540,8 +576,11 @@ async fn client(app: Arc<App>, sock: WebSocket) {
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => solo = None,
             },
-            _ = tick.tick() => {
-                n += 1;
+            r = frames.changed() => {
+                if r.is_err() {
+                    break;
+                }
+                frames.borrow_and_update();
                 for id in crate::state::IDS {
                     let (seq, j, at) = app.live.tap(id).jpeg();
                     if sent.get(id) != Some(&seq) {
@@ -553,16 +592,16 @@ async fn client(app: Arc<App>, sock: WebSocket) {
                         }
                     }
                 }
-                if n.is_multiple_of(2) {
-                    let mut l = serde_json::Map::new();
-                    for id in crate::state::IDS {
-                        let v: Vec<f32> = app.live.tap(id).levels().iter().map(|x| (x * 1000.0).round() / 1000.0).collect();
-                        l.insert(id.to_string(), serde_json::json!(v));
-                    }
-                    let msg = serde_json::json!({ "l": l }).to_string();
-                    if tx.send(Message::Text(msg.into())).await.is_err() {
-                        break;
-                    }
+            }
+            _ = tick.tick() => {
+                let mut l = serde_json::Map::new();
+                for id in crate::state::IDS {
+                    let v: Vec<f32> = app.live.tap(id).levels().iter().map(|x| (x * 1000.0).round() / 1000.0).collect();
+                    l.insert(id.to_string(), serde_json::json!(v));
+                }
+                let msg = serde_json::json!({ "l": l }).to_string();
+                if tx.send(Message::Text(msg.into())).await.is_err() {
+                    break;
                 }
             }
         }
