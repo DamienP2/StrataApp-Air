@@ -163,6 +163,12 @@ impl Core {
         Ok(v)
     }
 
+    /// `runtime` relu tout de suite (pas celui gardé).
+    pub fn fresh_runtime(&self) -> Result<Arc<Value>, String> {
+        self.cache.lock().unwrap().runtime = None;
+        self.runtime()
+    }
+
     /// Oublie ce qui est gardé (le Core a changé les réglages d'Air).
     pub fn forget(&self) {
         let mut c = self.cache.lock().unwrap();

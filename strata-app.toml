@@ -1,13 +1,13 @@
 id = "air"
 name = "Strata Air"
-version = "0.5.5"
+version = "0.5.33"
 icon = "recplay"
 port = 8105
 access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.140, <1"
+core = ">=0.5.145, <1"
 
 [run]
 command = "bin/strata-air"
@@ -159,6 +159,7 @@ id = "clips"
 name = "Clips"
 description = "Les enregistrements et les clips des players."
 local = true
+full = "/strata/storage/full"
 
 [[rights]]
 id = "air.access"

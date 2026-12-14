@@ -391,6 +391,11 @@ impl Recorders {
         let (rec, clip) = self.spawn(app, ch, name)?;
         self.errors.lock().unwrap().remove(ch);
         self.map.lock().unwrap().insert(ch.to_string(), rec);
+        // Plein pendant qu'il partait : arrêté comme les autres.
+        if app.full.is() {
+            self.stop(app, ch);
+            return Err(crate::full::FULL.into());
+        }
         Ok(clip)
     }
 
@@ -431,6 +436,7 @@ impl Recorders {
         if cfg.source.is_empty() {
             return Err("choose a source first".into());
         }
+        app.full.check()?;
         if let Some(why) = app.core.guard() {
             return Err(why);
         }
@@ -582,6 +588,12 @@ impl Recorders {
                         Ok(_) => {
                             self.planned.lock().unwrap().insert(c.id.clone(), x.id);
                         }
+                        // Plein : pas lancé, ni plus tard dans le même créneau (rien ne repart
+                        // de lui-même quand il y a de nouveau de la place).
+                        Err(e) if e == crate::full::FULL => {
+                            tracing::warn!("recorder {}: scheduled recording: {e}", c.id);
+                            self.planned.lock().unwrap().insert(c.id.clone(), x.id);
+                        }
                         Err(e) => {
                             tracing::warn!("recorder {}: scheduled recording: {e}", c.id);
                         }
@@ -659,6 +671,34 @@ impl Recorders {
         for ch in ids {
             self.stop(app, &ch);
         }
+    }
+}
+
+#[cfg(test)]
+impl Recorders {
+    /// Un enregistrement en cours pour les essais : `proc` à la place de ffmpeg ; rend son clip.
+    pub fn fake(&self, app: &App, ch: &str, proc: media::Proc) -> String {
+        let file = app.clips.new_file(ch, "ts");
+        std::fs::File::create(app.clips.dir.join(&file)).unwrap();
+        let clip = Clip {
+            id: app.clips.new_id(),
+            name: ch.to_string(),
+            file,
+            recording: true,
+            created: now_ms(),
+            channel: ch.to_string(),
+            ..Clip::default()
+        };
+        app.clips.add(clip.clone());
+        let rec = Recording {
+            proc,
+            clip: clip.id.clone(),
+            source: String::new(),
+            started: Instant::now(),
+            kept: Instant::now(),
+        };
+        self.map.lock().unwrap().insert(ch.to_string(), rec);
+        clip.id
     }
 }
 

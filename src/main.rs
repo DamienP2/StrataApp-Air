@@ -8,6 +8,7 @@ mod clips;
 mod control;
 mod core;
 mod dests;
+mod full;
 mod live;
 mod mam;
 mod media;
@@ -136,6 +137,8 @@ pub struct App {
     chans: Mutex<Vec<state::Channel>>,
     players: OnceLock<HashMap<String, player::Player>>,
     pub recs: recorder::Recorders,
+    /// L'espace des clips plein (dit par le Core) : plus rien ne s'y écrit.
+    pub full: full::Full,
     pub dests: dests::Dests,
     pub live: live::Live,
     pub mam: mam::Mam,
@@ -387,6 +390,38 @@ async fn access() -> Json<Value> {
     Json(json!({ "access": true }))
 }
 
+/// Un Air pour les essais : ses données dans un dossier neuf, le Core à `core` ; sans players.
+#[cfg(test)]
+pub fn test_app(core: &str) -> Arc<App> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "strata-air-test-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Arc::new(App {
+        app_id: "air".into(),
+        data_dir: dir.clone(),
+        core: core::Core::new(core),
+        clips: clips::Library::open(dir.join("clips"), &dir),
+        settings: RwLock::new(Settings::load(&dir)),
+        chans: Mutex::new(state::load(&dir)),
+        players: OnceLock::new(),
+        recs: recorder::Recorders::default(),
+        full: full::Full::default(),
+        dests: dests::Dests::default(),
+        live: live::Live::default(),
+        mam: mam::Mam::default(),
+        proxies: proxy::Proxies::default(),
+        mos: mos::Mos::default(),
+        mxl: Mutex::new(None),
+        failed: Mutex::new(None),
+    })
+}
+
 /// Le dossier des clips : celui que donne le Core, sinon `<données>/clips`.
 fn clips_dir(core: &core::Core, data: &Path) -> PathBuf {
     if let Some(d) = std::env::var_os("STRATA_STORAGE_CLIPS").filter(|d| !d.is_empty()) {
@@ -430,6 +465,7 @@ async fn main() {
         chans: Mutex::new(state::load(&data_dir)),
         players: OnceLock::new(),
         recs: recorder::Recorders::default(),
+        full: full::Full::default(),
         dests: dests::Dests::default(),
         live: live::Live::default(),
         mam: mam::Mam::default(),
@@ -443,6 +479,7 @@ async fn main() {
         .map(|id| (id.to_string(), player::Player::start(&app, id)))
         .collect();
     let _ = app.players.set(players);
+    full::load(&app);
     tracing::info!(
         "Strata Air {} on {bind}, Core {core_url}, clips in {}",
         env!("CARGO_PKG_VERSION"),
@@ -468,6 +505,7 @@ async fn main() {
         let a = app.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
+            full::watch(&a);
             a.recs.watch(&a);
             a.recs.plan(&a);
         });
@@ -476,6 +514,7 @@ async fn main() {
         .route("/strata/access", get(access))
         .route("/api/me", get(me))
         .merge(strata::routes())
+        .merge(full::routes())
         .merge(api::routes())
         .merge(control::routes())
         .fallback(web)

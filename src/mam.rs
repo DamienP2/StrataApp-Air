@@ -257,7 +257,11 @@ impl Mam {
             let file = lib.new_file(&o.name, &ext_of(src));
             let path = lib.dir.join(&file);
             let r = (|| -> Result<u64, String> {
-                let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+                // Arrêtée si le disque des clips se remplit pendant la copie.
+                let mut out = crate::full::Guarded {
+                    w: std::fs::File::create(&path).map_err(|e| e.to_string())?,
+                    full: &app.full,
+                };
                 if src == local && Path::new(src).is_file() {
                     let mut f = std::fs::File::open(src).map_err(|e| e.to_string())?;
                     return std::io::copy(&mut f, &mut out).map_err(|e| e.to_string());

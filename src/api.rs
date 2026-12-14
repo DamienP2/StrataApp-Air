@@ -70,6 +70,15 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/sources", get(sources))
 }
 
+/// Une écriture refusée : le disque des clips est plein (507), sinon `code`.
+fn refused(code: StatusCode, e: String) -> (StatusCode, String) {
+    if e == crate::full::FULL {
+        bad(StatusCode::INSUFFICIENT_STORAGE, e)
+    } else {
+        bad(code, e)
+    }
+}
+
 fn bad(code: StatusCode, m: impl Into<String>) -> (StatusCode, String) {
     (code, m.into())
 }
@@ -136,7 +145,7 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
 fn disk(s: &App) -> Value {
     let (left, _) = space(s);
     let secs = left.map(|b| b * 8 / s.clips.bitrate());
-    json!({ "bytes": left, "seconds": secs })
+    json!({ "bytes": left, "seconds": secs, "full": s.full.is() })
 }
 
 /// La place des clips : ce qui reste et le tout (la limite donnée par le Core, sinon le disque).
@@ -266,6 +275,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .collect();
         let local = space(&s);
         let copy = s.clips.bitrate();
+        let full = s.full.is();
         let chans: Vec<Value> = s
             .channels()
             .iter()
@@ -312,6 +322,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "active": c.active,
                     "play": play,
                     "rec": rec, "specs": specs, "destinations": dests,
+                    "full": c.kind == Kind::Recorder && full,
                     "allowedDests": c.allowed_dests,
                     "gang": c.gang, "split": c.split, "schedule": c.schedule,
                     "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
@@ -650,7 +661,7 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
                 match s.recs.start(s, &i, None) {
                     Ok(c) if i == id => first = Some(c),
                     Ok(_) => {}
-                    Err(e) if i == id => return Err(bad(StatusCode::CONFLICT, e)),
+                    Err(e) if i == id => return Err(refused(StatusCode::CONFLICT, e)),
                     Err(e) => tracing::warn!("recorder {i}: {e}"),
                 }
             }
@@ -1028,6 +1039,9 @@ async fn upload(
     body: Body,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    s.full
+        .check()
+        .map_err(|e| refused(StatusCode::CONFLICT, e))?;
     let full = q.name.trim().to_string();
     let (stem, ext) = match full.rsplit_once('.') {
         Some((a, b))
@@ -1053,6 +1067,12 @@ async fn upload(
                 return Err(bad(StatusCode::BAD_REQUEST, e.to_string()));
             }
         };
+        // Plein pendant l'import : arrêté, l'import pas fini n'est pas gardé.
+        if let Err(e) = s.full.check() {
+            drop(f);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(refused(StatusCode::CONFLICT, e));
+        }
         size += chunk.len() as u64;
         f.write_all(&chunk).await.map_err(err)?;
     }
@@ -1286,6 +1306,9 @@ async fn mam_import(
     Json(b): Json<MamImport>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    s.full
+        .check()
+        .map_err(|e| refused(StatusCode::CONFLICT, e))?;
     let clip = blocking(move || -> Result<Clip, String> {
         let o = s.mam.get(&s, &b.id)?;
         if !o.ready {
@@ -1320,7 +1343,7 @@ async fn mam_import(
         } else {
             StatusCode::BAD_GATEWAY
         };
-        bad(code, e)
+        refused(code, e)
     })?;
     Ok(Json(json!(clip)))
 }

@@ -213,6 +213,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-pill.cued { background: color-mix(in srgb, var(--accent-2) 18%, transparent); color: var(--accent-2); }
 .air-pill.ready { background: var(--panel-3); color: var(--text); }
 .air-pill.idle { background: var(--panel-2); color: var(--text-3); }
+.air-pill.full { background: color-mix(in srgb, var(--t-red) 16%, transparent); color: var(--t-red); }
 @keyframes air-blink { 50% { opacity: .25; } }
 .air-chid { gap: 8px; }
 .air-chid .grow { display: none; }

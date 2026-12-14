@@ -175,6 +175,10 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   réservée.
 - Il sert le relais de chaque source (MPEG-TS) que les recorders copient.
 - Il donne le dossier des clips (`STRATA_STORAGE_CLIPS`).
+- Il dit quand le disque des clips est plein (`POST /strata/storage/full`, redit chaque minute ;
+  `storage.clips.full` de `runtime` au démarrage) : les enregistrements en cours s'arrêtent comme
+  par un opérateur, REC et les imports sont refusés (« disque plein », HTTP 507) jusqu'à ce qu'il
+  dise le contraire ; rien n'est effacé, rien ne repart de lui-même.
 - Il sert l'aperçu de chaque source (`proxy`) que montrent les recorders.
 - Son MOS donne les objets des plugins (`mosReqAll` sur le port bas, en local) : le MAM d'Air. Le
   fichier est lu chez le plugin qui le donne, sur son port local, au nom de la personne.

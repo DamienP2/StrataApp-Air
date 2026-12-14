@@ -94,6 +94,8 @@ export interface Channel {
   specs?: Spec[];
   /** Un recorder : Air puis les serveurs de stockage permis à Air. */
   destinations?: RecDest[];
+  /** Un recorder : le disque des clips est plein (rien ne s'enregistre). */
+  full?: boolean;
   allowedDests?: string[];
 }
 
@@ -137,7 +139,7 @@ export interface AirState {
   format: string;
   fps: number;
   mxl: boolean;
-  disk: { bytes: number | null; seconds: number | null };
+  disk: { bytes: number | null; seconds: number | null; full?: boolean };
   /** Les profils vidéo du Core. */
   profiles?: Spec[];
   channels: Channel[];

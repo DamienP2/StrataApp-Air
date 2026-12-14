@@ -104,6 +104,8 @@ export const fr: Record<string, string> = {
   'This channel is a player': 'Cette voie est un player',
   'Choose a source first': 'Choisissez d’abord une source',
   'Already recording': 'Enregistrement déjà en cours',
+  'Disk full': 'Disque plein',
+  'DISK FULL': 'DISQUE PLEIN',
   'The source is not connected': 'La source n’est pas connectée',
   'The source is not ready yet': 'La source n’est pas encore prête',
   'This source cannot be recorded (no relay)': 'Cette source ne peut pas être enregistrée (pas de relais)',

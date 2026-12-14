@@ -360,7 +360,11 @@ impl Mos {
             admin: true,
             ..User::default()
         };
-        if obj.starts_with("air:") || !self.importing.lock().unwrap().insert(obj.to_string()) {
+        // Le disque des clips plein : rien n'est copié (redemandé à la revue suivante).
+        if obj.starts_with("air:")
+            || app.full.is()
+            || !self.importing.lock().unwrap().insert(obj.to_string())
+        {
             return;
         }
         let (app, obj) = (app.clone(), obj.to_string());

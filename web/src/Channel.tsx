@@ -98,7 +98,7 @@ function Meter({ id, solo, onSolo }: { id: string; solo: boolean; onSolo: () => 
 
 /** Le statut d'une voie, en anglais : [texte, classe]. */
 export function statusOf(ch: Channel): [string, string] {
-  if (ch.kind === 'recorder') return ch.rec.active ? ['REC', 'rec'] : ch.source ? ['READY', 'ready'] : ['STANDBY', 'idle'];
+  if (ch.kind === 'recorder') return ch.rec.active ? ['REC', 'rec'] : ch.full ? [t('DISK FULL'), 'full'] : ch.source ? ['READY', 'ready'] : ['STANDBY', 'idle'];
   const p = ch.play;
   switch (p?.state) {
     case 'playing':
@@ -580,7 +580,7 @@ export function ChannelPanel({ ch, fps, format, me, sources, clips, solo, onSolo
   );
   const recBtns = (
     <div className="air-btns">
-      <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} disabled={!a.record || rec.active || !ch.source} onClick={() => void cmd('rec')}>
+      <button type="button" className={`air-btn rec${rec.active ? ' on' : ''}`} title={ch.full ? t('Disk full') : undefined} disabled={!a.record || rec.active || !ch.source || ch.full} onClick={() => void cmd('rec')}>
         <i />
         REC
       </button>
