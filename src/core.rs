@@ -214,7 +214,7 @@ impl Core {
         )
     }
 
-    /// Donne au player `channel` exactement ces sorties (une au plus), les autres libérées.
+    /// Donne au player `channel` exactement ces sorties, les autres libérées.
     pub fn set_outputs(&self, channel: &str, outputs: &[String]) -> Result<(), String> {
         let body = serde_json::json!({ "channel": channel, "outputs": outputs, "force": true });
         self.call(

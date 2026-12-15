@@ -1,6 +1,6 @@
 //! Un player : sa playlist lue par ffmpeg (image UYVY sur stdout, son float sur fd 3), écrite au
 //! rythme des images dans ses flux MXL (`air/<voie>`, `air/<voie>/audio`), que le Core envoie vers
-//! la sortie choisie. Un clip en cours d'enregistrement se lit pendant qu'il grandit.
+//! les sorties choisies (le même flux vers chacune). Un clip en cours d'enregistrement se lit pendant qu'il grandit.
 //!
 //! **Le format suit le clip** : chaque élément chargé fait sortir le player au format standard le
 //! plus proche de son fichier (`Format::of_file` : taille, cadence, entrelacement) et avec ses

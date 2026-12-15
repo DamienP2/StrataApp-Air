@@ -6,8 +6,8 @@ toutes les voies sur une rangée, qui se partagent la largeur, 320 px au moins).
 PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle son type ou sa
 source.
 
-- **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
-  donnée au player dans *Réglages › Air › Canaux*. Pour chaque élément : point d'entrée et
+- **Player** : une playlist de clips lue vers ses sorties du Core (SDI, ST 2110, NDI, flux réseau ;
+  plusieurs à la fois), données au player dans *Réglages › Air › Canaux*. Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
 - **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
@@ -158,11 +158,12 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
   enregistre) ; puis l'image de chaque voie, son type, et :
-  - un player : **sa sortie**, une seule, parmi celles du serveur qu'Air sait alimenter, libres et
-    en marche (celles d'une autre appli, d'un autre player ou où le Core envoie une source ne sont
-    pas proposées). Air la fait prendre par le Core (`PUT /api/apps/air/outputs` depuis la
-    machine) ; une sortie ne va qu'à un player. Un Core qui ne le permet pas : la sortie est
-    seulement montrée (elle se règle dans son onglet Flux) ;
+  - un player : **ses sorties**, plusieurs à la fois (SDI, NDI, ST 2110…, le même flux vers
+    chacune), à cocher parmi celles du serveur qu'Air sait alimenter, libres et en marche (celles
+    d'une autre appli, d'un autre player ou où le Core envoie une source ne sont pas proposées).
+    Air les fait prendre par le Core (`PUT /api/apps/air/outputs` depuis la machine) ; une sortie
+    ne va qu'à un player. Un Core qui ne le permet pas : les sorties sont seulement montrées
+    (elles se règlent dans son onglet Flux) ;
   - un recorder : **sa source**, parmi celles que le Core encode (les autres ne sont pas
     proposées) ; plusieurs recorders peuvent prendre la même ; et ce qui lui est **permis** : ses
     profils et codecs, ses serveurs de stockage (deux listes à cocher, au moins un de chaque).

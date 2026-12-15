@@ -32,7 +32,8 @@ async fn changed(State(s): State<Arc<App>>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// Les players, à qui le Core donne leurs sorties (une chacun) ; `outputs` : la sortie d'avant les
+/// Les players, à qui le Core donne leurs sorties (plusieurs chacun : SDI, NDI, ST 2110… le même
+/// flux part vers toutes ; une sortie ne va qu'à un player) ; `outputs` : la sortie d'avant les
 /// canaux, reprise par le Core.
 async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
     let l: Vec<Value> = s
@@ -40,7 +41,7 @@ async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
         .into_iter()
         .map(|(id, o)| {
             let outputs: Vec<String> = if o.is_empty() { vec![] } else { vec![o] };
-            json!({ "id": id, "name": format!("Player {id}"), "many": false, "outputs": outputs })
+            json!({ "id": id, "name": format!("Player {id}"), "many": true, "outputs": outputs })
         })
         .collect();
     Json(json!({ "channels": l }))

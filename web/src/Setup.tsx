@@ -1,6 +1,6 @@
 // Le réglage des voies : la fenêtre d'une voie (type, source) et la page « Canaux » des réglages du
-// Core (le nombre de voies, puis l'image de chaque voie, la sortie d'un player (une seule, prise
-// dans le Core) ou les sources d'un recorder, et ce qui lui est permis : ses codecs, ses serveurs).
+// Core (le nombre de voies, puis l'image de chaque voie, les sorties d'un player (plusieurs, prises
+// dans le Core ; une sortie ne va qu'à un player) ou la source d'un recorder, et ce qui lui est permis : ses codecs, ses serveurs).
 // Le format et le son d'un player suivent ses clips. Rien ne change pendant la lecture ou
 // l'enregistrement ; ce qui n'est pas disponible n'est pas proposé.
 import { useEffect, useRef, useState } from 'react';
@@ -39,8 +39,9 @@ function sourceOptions(sources: Source[], cur: string): DropOption[] {
 }
 
 /** Plusieurs choix à cocher dans une liste déroulante : le bouton dit ce qui est coché (au moins
- * un). Coché tout de suite, envoyé ensuite (`onChange` : tout ce qui est coché). */
-function MultiPick({ icon, groups, value, onChange, disabled }: { icon: React.ReactNode; groups: { name?: string; list: [string, string][] }[]; value: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
+ * `min`), « Tout » quand tout l'est (`all`). Coché tout de suite, envoyé ensuite (`onChange` :
+ * tout ce qui est coché). */
+function MultiPick({ icon, groups, value, onChange, disabled, min = 1, all: sayAll = true }: { icon?: React.ReactNode; groups: { name?: string; list: [string, string][] }[]; value: string[]; onChange: (next: string[]) => void; disabled?: boolean; min?: number; all?: boolean }) {
   const [on, setOn] = useState(value);
   const seen = JSON.stringify(value);
   useEffect(() => setOn(value), [seen]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,7 +77,7 @@ function MultiPick({ icon, groups, value, onChange, disabled }: { icon: React.Re
   }, [disabled]);
   const all = groups.flatMap((g) => g.list);
   const names = all.filter(([id]) => on.includes(id)).map(([, n]) => n);
-  const label = names.length === all.length ? t('All') : names.join(', ');
+  const label = !names.length ? '—' : sayAll && names.length === all.length ? t('All') : names.join(', ');
   const open = () => {
     const r = btn.current?.getBoundingClientRect();
     if (!r || at) return setAt(null);
@@ -89,7 +90,7 @@ function MultiPick({ icon, groups, value, onChange, disabled }: { icon: React.Re
   return (
     <>
       <button ref={btn} type="button" className={`st-dd-btn air-multi${at ? ' open' : ''}`} disabled={disabled} onClick={open} title={names.join(', ')}>
-        <span className="st-dd-icon">{icon}</span>
+        {icon && <span className="st-dd-icon">{icon}</span>}
         <span className="st-dd-label">{label}</span>
         <ChevronDown size={14} />
       </button>
@@ -100,8 +101,8 @@ function MultiPick({ icon, groups, value, onChange, disabled }: { icon: React.Re
               {g.name && <div className="st-dd-group">{g.name}</div>}
               {g.list.map(([id, name]) => {
                 const checked = on.includes(id);
-                // Toujours au moins un.
-                const last = checked && on.length === 1;
+                // Toujours au moins `min`.
+                const last = checked && on.length <= min;
                 return (
                   <div key={id} className={`st-dd-opt${checked ? ' on' : ''}${last ? ' off' : ''}`} onClick={() => !last && onFlip(id)}>
                     <span className="st-dd-check">{checked && <Check size={13} />}</span>
@@ -234,10 +235,11 @@ interface Output {
   enabled: boolean;
 }
 
-/** Les sorties qu'un player peut prendre : libres et en marche, ou la sienne. */
-function outputOptions(outs: Output[], ch: string): DropOption[] {
+/** Les sorties qu'un player peut prendre, par type : libres et en marche, ou les siennes. */
+function outputGroups(outs: Output[], ch: string): { name: string; list: [string, string][] }[] {
   const mine = outs.filter((o) => o.channel === ch || (!o.channel && o.enabled));
-  return [{ value: '', label: '—' }, ...mine.map((o) => ({ value: o.id, label: o.name, group: kindLabel(o.kind) }))];
+  const kinds = [...new Set(mine.map((o) => o.kind))];
+  return kinds.map((k) => ({ name: kindLabel(k), list: mine.filter((o) => o.kind === k).map((o): [string, string] => [o.id, o.name]) }));
 }
 
 /** La page « Canaux » (dans les réglages du Core) : le nombre de voies, puis chaque voie. */
@@ -258,16 +260,16 @@ export function ChannelsPage() {
   const loadOuts = () => api<{ managed: boolean; outputs: Output[] }>('GET', '/api/outputs').then(setOuts);
   useRepeat('outputs', 3000, loadOuts);
   const put = (ch: Channel, patch: object) => api('PUT', `/api/channels/${ch.id}`, patch).catch(report);
-  const setOutput = (ch: Channel, output: string) =>
-    api('PUT', `/api/channels/${ch.id}/output`, { output })
+  const setOutputs = (ch: Channel, outputs: string[]) =>
+    api('PUT', `/api/channels/${ch.id}/output`, { outputs })
       .catch(report)
       .finally(() => void loadOuts().catch(() => undefined));
   // Tout permis : rien à retenir.
   const allowed = (next: string[], all: string[]) => (all.every((x) => next.includes(x)) ? [] : all.filter((x) => next.includes(x)));
   // Les changements de ce qui est permis partent l'un après l'autre (cochés vite, dans l'ordre).
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const putInOrder = (ch: Channel, patch: object) => {
-    queue.current = queue.current.then(() => put(ch, patch));
+  const putInOrder = <T,>(ch: Channel, v: T, send: (ch: Channel, v: T) => Promise<unknown> = put as (ch: Channel, v: T) => Promise<unknown>) => {
+    queue.current = queue.current.then(() => send(ch, v));
   };
   const profiles: [string, string][] = (st?.profiles ?? []).map((p) => [p.id ?? '', p.name]);
   const codecs: [string, string][] = CODECS.map(([id]) => [id, codecName(id)]);
@@ -310,7 +312,7 @@ export function ChannelsPage() {
         // Les serveurs de stockage permis à Air.
         const servers = (ch.destinations ?? []).filter((d) => d.kind !== 'air');
         const allServers = servers.map((d) => d.id);
-        const output = outs?.outputs.find((o) => o.channel === ch.id)?.id ?? '';
+        const mine = outs?.outputs.filter((o) => o.channel === ch.id).map((o) => o.id) ?? [];
         return (
           <section key={ch.id} className={`air-chline${busy ? ' busy' : ''}`}>
             <div className="air-chcap">
@@ -329,7 +331,7 @@ export function ChannelsPage() {
             />
             {player ? (
               outs?.managed ? (
-                <Dropdown value={output} options={outputOptions(outs.outputs, ch.id)} onChange={(v) => v !== output && void setOutput(ch, v)} disabled={busy} />
+                <MultiPick groups={outputGroups(outs.outputs, ch.id)} value={mine} min={0} all={false} onChange={(next) => putInOrder(ch, next, setOutputs)} disabled={busy} />
               ) : (
                 <span>{dests.filter((d) => d.usedBy === ch.id).map((d) => d.name).join(', ') || '—'}</span>
               )

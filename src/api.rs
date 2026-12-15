@@ -1278,11 +1278,13 @@ fn available_outputs(v: &Value, app: &str) -> Vec<Value> {
 
 #[derive(Deserialize)]
 struct OutputPut {
+    /// Les sorties du player (vide : aucune).
     #[serde(default)]
-    output: String,
+    outputs: Vec<String>,
 }
 
-/// La sortie d'un player (une seule ; vide : aucune), donnée par le Core. Pas pendant la lecture.
+/// Les sorties d'un player (plusieurs à la fois : le même flux vers chacune ; vide : aucune),
+/// données par le Core. Une sortie ne va qu'à un player. Pas pendant la lecture.
 async fn set_output(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -1298,28 +1300,25 @@ async fn set_output(
     if !idle(&s, &id) {
         return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
     }
-    let out = b.output.trim().to_string();
-    let s2 = s.clone();
-    let id2 = id.clone();
-    blocking(move || {
-        let list: Vec<String> = if out.is_empty() { vec![] } else { vec![out] };
-        s2.core.set_outputs(&id2, &list)
-    })
-    .await?
-    .map_err(|e| {
-        let code = e
-            .get(..3)
-            .and_then(|c| c.parse::<u16>().ok())
-            .and_then(|c| StatusCode::from_u16(c).ok())
-            .filter(|c| c.is_client_error())
-            .unwrap_or(StatusCode::BAD_GATEWAY);
-        bad(code, e.get(4..).unwrap_or(&e).to_string())
-    })?;
-    tracing::info!(
-        "player {id}: output {:?} (set by {})",
-        b.output.trim(),
-        me.name
-    );
+    let mut list: Vec<String> = Vec::new();
+    for o in b.outputs.iter().map(|o| o.trim()).filter(|o| !o.is_empty()) {
+        if !list.iter().any(|x| x == o) {
+            list.push(o.to_string());
+        }
+    }
+    let (s2, id2, l2) = (s.clone(), id.clone(), list.clone());
+    blocking(move || s2.core.set_outputs(&id2, &l2))
+        .await?
+        .map_err(|e| {
+            let code = e
+                .get(..3)
+                .and_then(|c| c.parse::<u16>().ok())
+                .and_then(|c| StatusCode::from_u16(c).ok())
+                .filter(|c| c.is_client_error())
+                .unwrap_or(StatusCode::BAD_GATEWAY);
+            bad(code, e.get(4..).unwrap_or(&e).to_string())
+        })?;
+    tracing::info!("player {id}: outputs {list:?} (set by {})", me.name);
     s.core.forget();
     s.dests.poke();
     Ok(Json(json!({ "ok": true })))
