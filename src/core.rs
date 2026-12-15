@@ -204,6 +204,61 @@ impl Core {
             .map(|_| ())
     }
 
+    /// Les canaux d'Air et toutes les sorties du serveur, avec qui s'en sert (pour la page
+    /// Canaux : Air y règle les sorties de ses players, avec l'identité de l'administrateur).
+    pub fn outputs(&self) -> Result<Value, String> {
+        self.call(
+            "GET",
+            &format!("/api/apps/{}/outputs", encode(app_id())),
+            None,
+        )
+    }
+
+    /// Donne au player `channel` exactement ces sorties (une au plus), les autres libérées.
+    pub fn set_outputs(&self, channel: &str, outputs: &[String]) -> Result<(), String> {
+        let body = serde_json::json!({ "channel": channel, "outputs": outputs, "force": true });
+        self.call(
+            "PUT",
+            &format!("/api/apps/{}/outputs", encode(app_id())),
+            Some(&body),
+        )
+        .map(|_| ())
+    }
+
+    /// Une requête dont l'erreur dit ce que répond le Core (son texte, ou `error`).
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let url = format!("{}{path}", self.base);
+        let res = match (method, body) {
+            ("PUT", Some(b)) => self
+                .agent
+                .put(&url)
+                .config()
+                .http_status_as_error(false)
+                .build()
+                .header(APP_HEADER, app_id())
+                .send_json(b),
+            _ => self
+                .agent
+                .get(&url)
+                .config()
+                .http_status_as_error(false)
+                .build()
+                .header(APP_HEADER, app_id())
+                .call(),
+        };
+        let mut res = res.map_err(|e| format!("Core {path}: {e}"))?;
+        let status = res.status().as_u16();
+        let text = res.body_mut().read_to_string().unwrap_or_default();
+        if status >= 400 {
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .unwrap_or(text);
+            return Err(format!("{status} {}", msg.trim()));
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
     /// Le garde-fou des ressources : None si rien ne s'y oppose, sinon la raison.
     pub fn guard(&self) -> Option<String> {
         let v = self.get("/api/guard").ok()?;

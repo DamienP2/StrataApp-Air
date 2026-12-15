@@ -18,7 +18,7 @@ pub struct Format {
     pub interlaced: bool,
 }
 
-pub const FORMATS: [&str; 9] = [
+pub const FORMATS: [&str; 12] = [
     "1080i50",
     "1080p25",
     "1080p50",
@@ -27,8 +27,14 @@ pub const FORMATS: [&str; 9] = [
     "2160p50",
     "1080i59.94",
     "1080p29.97",
+    "1080p59.94",
     "720p59.94",
+    "2160p29.97",
+    "2160p59.94",
 ];
+
+/// Le format d'un player avant tout clip.
+pub const DEFAULT_FORMAT: &str = "1080i50";
 
 impl Format {
     /// « 1080i50 », « 720p59.94 » (en entrelacé : des trames par seconde).
@@ -38,18 +44,14 @@ impl Format {
         let h: u32 = s[..at].parse().unwrap_or(1080);
         let interlaced = &s[at..at + 1] == "i";
         let r = &s[at + 1..];
-        let (mut num, mut den) = match r {
-            "59.94" => (60000, 1001),
-            "29.97" => (30000, 1001),
-            _ => (r.parse().unwrap_or(25), 1),
+        // En entrelacé, la cadence des images (la moitié de celle des trames), en fraction
+        // réduite : MXL n'accepte que 25/1 et 30000/1001, NDI la veut telle quelle.
+        let (num, den) = match (r, interlaced) {
+            ("59.94", false) => (60000, 1001),
+            ("59.94", true) | ("29.97", _) => (30000, 1001),
+            (_, false) => (r.parse().unwrap_or(25), 1),
+            (_, true) => (r.parse::<u32>().unwrap_or(50) / 2, 1),
         };
-        if interlaced {
-            if den == 1 {
-                num /= 2;
-            } else {
-                den *= 2;
-            }
-        }
         let w = match h {
             720 => 1280,
             2160 => 3840,
@@ -62,6 +64,61 @@ impl Format {
             den,
             interlaced,
         }
+    }
+
+    /// Le format standard le plus proche d'un fichier, pour le sortir tel quel : sa taille
+    /// (d'après son petit côté : 2160, 1080, 720 ; plus petit, la SD : 1080), sa cadence (25,
+    /// 29,97, 50 ou 59,94 : la plus proche ; 720 n'existe qu'en 50 et 59,94) et son entrelacement
+    /// (en 1080 seulement). `rate` : ses images par seconde (en entrelacé, des images, pas des trames).
+    pub fn of_file(w: u32, h: u32, rate: f64, interlaced: bool) -> Format {
+        let side = w.min(h);
+        let height = if side >= 1440 {
+            2160
+        } else if !(650..900).contains(&side) || interlaced {
+            1080
+        } else {
+            720
+        };
+        // Une cadence de trames donnée pour un fichier entrelacé : celle des images.
+        let rate = if interlaced && rate > 35.0 {
+            rate / 2.0
+        } else {
+            rate
+        };
+        let rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            25.0
+        };
+        let rate = if rate > 75.0 { rate / 2.0 } else { rate };
+        let near = [25.0, 29.97, 50.0, 59.94]
+            .into_iter()
+            .min_by(|a, b| (a - rate).abs().total_cmp(&(b - rate).abs()))
+            .unwrap_or(25.0);
+        let name = if interlaced && near < 40.0 {
+            format!("1080i{}", if near == 25.0 { "50" } else { "59.94" })
+        } else if interlaced {
+            format!("1080i{}", if near == 50.0 { "50" } else { "59.94" })
+        } else {
+            let near = match (height, near) {
+                (720, n) if n < 40.0 => n * 2.0,
+                (_, n) => n,
+            };
+            format!("{height}p{near}")
+        };
+        Format::parse(&name)
+    }
+
+    /// « 1080i50 », « 720p59.94 ».
+    pub fn name(&self) -> String {
+        let field = if self.interlaced { 2 } else { 1 };
+        let r = self.num as f64 * field as f64 / self.den.max(1) as f64;
+        let r = if self.den == 1 {
+            format!("{}", self.num * field)
+        } else {
+            format!("{:.2}", (r * 100.0).floor() / 100.0)
+        };
+        format!("{}{}{r}", self.h, if self.interlaced { 'i' } else { 'p' })
     }
 
     /// Les images par seconde, arrondies (le compte du timecode).
@@ -340,9 +397,66 @@ pub fn check(path: &Path) -> Result<Probed, String> {
     probe(path).ok_or_else(|| NOT_VIDEO.to_string())
 }
 
-/// Les voies de chaque piste son d'un fichier, dans l'ordre (gardé par fichier et date).
-pub fn audio_tracks(path: &Path) -> Vec<u32> {
-    type Cache = Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Vec<u32>)>>;
+/// L'image et le son d'un fichier : de quoi choisir le format et le son d'un player.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// La première image : taille, images par seconde, entrelacée ; `video` faux : aucune.
+    pub video: bool,
+    pub w: u32,
+    pub h: u32,
+    pub rate: f64,
+    pub interlaced: bool,
+    /// Les voies de chaque piste son, dans l'ordre.
+    pub tracks: Vec<u32>,
+}
+
+impl Layout {
+    /// Le format de sortie du fichier (None : pas d'image).
+    pub fn format(&self) -> Option<Format> {
+        self.video
+            .then(|| Format::of_file(self.w, self.h, self.rate, self.interlaced))
+    }
+
+    /// Les canaux de son à sortir : ceux du fichier, en nombre pair, de 2 à 16 (None : sans son).
+    pub fn channels(&self) -> Option<u32> {
+        let n: u32 = self.tracks.iter().sum();
+        (n > 0).then(|| n.div_ceil(2).clamp(1, 8) * 2)
+    }
+
+    fn of(v: &serde_json::Value) -> Layout {
+        let streams = v["streams"].as_array().cloned().unwrap_or_default();
+        let vs = streams.iter().find(|s| s["codec_type"] == "video");
+        let rate = |s: &serde_json::Value, k: &str| {
+            s[k].as_str()
+                .and_then(|r| r.split_once('/'))
+                .and_then(|(a, b)| {
+                    let (a, b) = (a.parse::<f64>().ok()?, b.parse::<f64>().ok()?);
+                    (a > 0.0 && b > 0.0).then_some(a / b)
+                })
+        };
+        Layout {
+            video: vs.is_some(),
+            w: vs.and_then(|s| s["width"].as_u64()).unwrap_or(0) as u32,
+            h: vs.and_then(|s| s["height"].as_u64()).unwrap_or(0) as u32,
+            rate: vs
+                .and_then(|s| rate(s, "avg_frame_rate").or_else(|| rate(s, "r_frame_rate")))
+                .unwrap_or(0.0),
+            interlaced: vs.is_some_and(|s| {
+                let fo = s["field_order"].as_str().unwrap_or("progressive");
+                fo != "progressive" && fo != "unknown"
+            }),
+            tracks: streams
+                .iter()
+                .filter(|s| s["codec_type"] == "audio")
+                .map(|s| s["channels"].as_u64().unwrap_or(1).clamp(1, 64) as u32)
+                .collect(),
+        }
+    }
+}
+
+/// L'image et le son d'un fichier (gardés par fichier et date).
+pub fn layout(path: &Path) -> Layout {
+    type Cache = Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Layout)>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let when = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let cache = CACHE.get_or_init(Default::default);
@@ -351,14 +465,12 @@ pub fn audio_tracks(path: &Path) -> Vec<u32> {
             return l.clone();
         }
     }
-    let l: Vec<u32> = Command::new(ffprobe())
+    let l = Command::new(ffprobe())
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "a",
             "-show_entries",
-            "stream=channels",
+            "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,field_order,channels",
             "-of",
             "json",
         ])
@@ -368,18 +480,19 @@ pub fn audio_tracks(path: &Path) -> Vec<u32> {
         .output()
         .ok()
         .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
-        .and_then(|v| v["streams"].as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .map(|s| s["channels"].as_u64().unwrap_or(1).clamp(1, 64) as u32)
-        .collect();
+        .map(|v| Layout::of(&v))
+        .unwrap_or_default();
     if let Some(t) = when {
-        cache
-            .lock()
-            .unwrap()
-            .insert(path.to_path_buf(), (t, l.clone()));
+        let mut c = cache.lock().unwrap();
+        c.retain(|p, _| p.exists());
+        c.insert(path.to_path_buf(), (t, l.clone()));
     }
     l
+}
+
+/// Les voies de chaque piste son d'un fichier, dans l'ordre.
+pub fn audio_tracks(path: &Path) -> Vec<u32> {
+    layout(path).tracks
 }
 
 /// Le filtre qui met toutes les pistes son, voie pour voie, sur les `out` voies de sortie (sans
@@ -527,7 +640,8 @@ mod tests {
         assert_eq!(f.fps(), 25);
         assert_eq!(f.samples(0), 1920);
         let f = Format::parse("1080i59.94");
-        assert_eq!((f.num, f.den), (60000, 2002));
+        assert_eq!((f.num, f.den), (30000, 1001));
+        assert_eq!(f.video().rate, (30000, 1001));
         assert_eq!(f.fps(), 30);
         assert_eq!((0..5).map(|n| f.samples(n)).sum::<usize>(), 8008);
         let f = Format::parse("720p59.94");
@@ -538,6 +652,65 @@ mod tests {
         assert_eq!(Format::parse("x"), Format::parse("1080i50"));
         assert_eq!(Format::parse("2160p50").w, 3840);
         assert_eq!(Format::parse("1080p25").ms_of(25), 1000);
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for n in FORMATS {
+            assert_eq!(Format::parse(n).name(), n);
+        }
+    }
+
+    #[test]
+    fn the_format_of_a_file() {
+        let of = |w, h, r, i| Format::of_file(w, h, r, i).name();
+        assert_eq!(of(1920, 1080, 25.0, true), "1080i50");
+        // Une cadence de trames donnée pour de l'entrelacé (H.264 PAFF).
+        assert_eq!(of(1920, 1080, 50.0, true), "1080i50");
+        assert_eq!(of(1920, 1080, 29.97, true), "1080i59.94");
+        assert_eq!(of(1920, 1080, 25.0, false), "1080p25");
+        assert_eq!(of(1920, 1080, 50.0, false), "1080p50");
+        assert_eq!(of(1920, 1080, 59.94, false), "1080p59.94");
+        assert_eq!(of(1920, 1080, 60.0, false), "1080p59.94");
+        assert_eq!(of(1920, 1080, 23.976, false), "1080p25");
+        assert_eq!(of(1920, 1080, 30.0, false), "1080p29.97");
+        assert_eq!(of(1280, 720, 50.0, false), "720p50");
+        assert_eq!(of(1280, 720, 25.0, false), "720p50");
+        assert_eq!(of(1280, 720, 29.97, false), "720p59.94");
+        assert_eq!(of(3840, 2160, 50.0, false), "2160p50");
+        assert_eq!(of(4096, 2160, 25.0, false), "2160p25");
+        // Vertical, SD, inconnu.
+        assert_eq!(of(1080, 1920, 30.0, false), "1080p29.97");
+        assert_eq!(of(720, 576, 25.0, true), "1080i50");
+        assert_eq!(of(720, 576, 25.0, false), "1080p25");
+        assert_eq!(of(0, 0, 0.0, false), "1080p25");
+        assert_eq!(of(1920, 1080, 120.0, false), "1080p59.94");
+    }
+
+    #[test]
+    fn layout_from_ffprobe() {
+        let v = serde_json::json!({ "streams": [
+            { "codec_type": "video", "width": 1920, "height": 1080, "avg_frame_rate": "25/1",
+              "r_frame_rate": "50/1", "field_order": "tt" },
+            { "codec_type": "audio", "channels": 1 },
+            { "codec_type": "audio", "channels": 2 },
+        ]});
+        let l = Layout::of(&v);
+        assert_eq!(l.format().unwrap().name(), "1080i50");
+        assert_eq!(l.tracks, [1, 2]);
+        assert_eq!(l.channels(), Some(4));
+        let l = Layout::of(&serde_json::json!({ "streams": [
+            { "codec_type": "video", "width": 1280, "height": 720, "avg_frame_rate": "0/0",
+              "r_frame_rate": "60000/1001", "field_order": "progressive" },
+        ]}));
+        assert_eq!(l.format().unwrap().name(), "720p59.94");
+        assert_eq!(l.channels(), None);
+        assert_eq!(Layout::of(&serde_json::json!({})).format(), None);
+        let l = Layout {
+            tracks: vec![16, 8],
+            ..Layout::default()
+        };
+        assert_eq!(l.channels(), Some(16));
     }
 
     #[test]

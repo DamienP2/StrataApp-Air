@@ -67,6 +67,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/mam/thumb.jpg", get(mam_thumb))
         .route("/api/mam/import", post(mam_import))
         .route("/api/destinations", get(destinations))
+        .route("/api/outputs", get(outputs))
+        .route("/api/channels/{id}/output", put(set_output))
         .route("/api/sources", get(sources))
 }
 
@@ -256,8 +258,6 @@ fn sent(all: &HashMap<String, Clip>, servers: &[Value]) -> Vec<Value> {
 
 async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
-        let fmt = s.format();
-        let set_format = s.settings().format;
         let rt = s.core.runtime().ok();
         let profiles = rt
             .as_ref()
@@ -288,7 +288,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     let format = clip
                         .map(|x| x.format.as_str())
                         .filter(|f| !f.is_empty())
-                        .unwrap_or(&set_format);
+                        .unwrap_or("");
                     let codecs = clip
                         .filter(|x| !x.codecs.is_empty())
                         .map_or(&c.codecs, |x| &x.codecs);
@@ -330,8 +330,8 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             })
             .collect();
         json!({
-            "format": s.settings().format,
-            "fps": fmt.fps(),
+            // Les clips et les recorders : 25 images par seconde ; un player dit les siennes.
+            "fps": 25,
             "mxl": s.mxl().is_some(),
             "disk": disk(&s),
             "profiles": profiles.iter().map(|p| {
@@ -347,14 +347,11 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     Ok(Json(v))
 }
 
-/// Le réglage des voies (la page Canaux, dans le Core) : leur nombre, le format et le son des players.
+/// Le réglage des voies (la page Canaux, dans le Core) : leur nombre (le format et le son d'un
+/// player suivent ses clips).
 fn setup_view(s: &App) -> Value {
     let c = s.settings();
-    json!({
-        "count": c.count, "max": crate::state::IDS.len(),
-        "format": c.format, "formats": media::FORMATS,
-        "audioChannels": c.audio_channels, "audioOptions": [2, 4, 8, 16],
-    })
+    json!({ "count": c.count, "max": crate::state::IDS.len() })
 }
 
 async fn get_setup(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
@@ -366,8 +363,6 @@ async fn get_setup(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>
 #[serde(rename_all = "camelCase", default)]
 struct SetupPatch {
     count: Option<u32>,
-    format: Option<String>,
-    audio_channels: Option<u32>,
 }
 
 async fn put_setup(
@@ -394,12 +389,6 @@ async fn put_setup(
             ));
         }
         c.count = n;
-    }
-    if let Some(f) = p.format {
-        c.format = f;
-    }
-    if let Some(a) = p.audio_channels {
-        c.audio_channels = a;
     }
     s.set_settings(c)
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -1242,6 +1231,100 @@ async fn destinations(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Va
     Ok(Json(json!({ "destinations": v })))
 }
 
+/// Les sorties du serveur qu'un player d'Air peut prendre (la page Canaux) : celles qu'Air sait
+/// alimenter, libres ou déjà à Air (`channel` : le player qui la tient, vide : aucun). Celles
+/// d'une autre appli ou où le Core envoie une source n'y sont pas. `managed` faux : le Core ne
+/// laisse pas Air les régler (un Core d'avant) : elles se règlent dans le Core.
+async fn outputs(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
+    if !me.admin {
+        return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
+    }
+    let v = blocking(move || match s.core.outputs() {
+        Ok(v) => json!({ "managed": true, "outputs": available_outputs(&v, &s.app_id) }),
+        Err(e) => {
+            tracing::debug!("outputs of the Core: {e}");
+            json!({ "managed": false, "outputs": [] })
+        }
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Ce que `GET /api/apps/<id>/outputs` du Core propose aux players d'Air.
+fn available_outputs(v: &Value, app: &str) -> Vec<Value> {
+    v["outputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["fits"].as_bool() != Some(false))
+        .filter_map(|o| {
+            let user = &o["user"];
+            let mine = o["plugin"].as_str() == Some(app);
+            // Libre (ni appli ni source), ou déjà à Air.
+            if !(mine || (user.is_null() && o["plugin"].as_str().unwrap_or("").is_empty())) {
+                return None;
+            }
+            let id = o["id"].as_str()?;
+            Some(json!({
+                "id": id,
+                "name": o["name"].as_str().unwrap_or(id),
+                "kind": o["kind"].as_str().unwrap_or(""),
+                "channel": if mine { o["channel"].as_str().unwrap_or("") } else { "" },
+                "enabled": o["enabled"].as_bool().unwrap_or(true),
+            }))
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct OutputPut {
+    #[serde(default)]
+    output: String,
+}
+
+/// La sortie d'un player (une seule ; vide : aucune), donnée par le Core. Pas pendant la lecture.
+async fn set_output(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+    Json(b): Json<OutputPut>,
+) -> ApiResult<Json<Value>> {
+    if !me.admin {
+        return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
+    }
+    if s.channel(&id).is_none_or(|c| c.kind != Kind::Player) {
+        return Err(bad(StatusCode::NOT_FOUND, "no such player"));
+    }
+    if !idle(&s, &id) {
+        return Err(bad(StatusCode::CONFLICT, "stop the channel first"));
+    }
+    let out = b.output.trim().to_string();
+    let s2 = s.clone();
+    let id2 = id.clone();
+    blocking(move || {
+        let list: Vec<String> = if out.is_empty() { vec![] } else { vec![out] };
+        s2.core.set_outputs(&id2, &list)
+    })
+    .await?
+    .map_err(|e| {
+        let code = e
+            .get(..3)
+            .and_then(|c| c.parse::<u16>().ok())
+            .and_then(|c| StatusCode::from_u16(c).ok())
+            .filter(|c| c.is_client_error())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        bad(code, e.get(4..).unwrap_or(&e).to_string())
+    })?;
+    tracing::info!(
+        "player {id}: output {:?} (set by {})",
+        b.output.trim(),
+        me.name
+    );
+    s.core.forget();
+    s.dests.poke();
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Les sources que les recorders peuvent enregistrer (celles de l'onglet Accès d'Air).
 async fn sources(State(s): State<Arc<App>>, _me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
@@ -1784,6 +1867,27 @@ async fn send_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outputs_for_the_players() {
+        let v = json!({ "outputs": [
+            { "id": "ndi:a", "name": "NDI A", "kind": "ndi", "plugin": "", "channel": "", "fits": true, "enabled": true, "user": null },
+            { "id": "sdi:c/1", "name": "SDI 1", "kind": "sdi", "plugin": "air", "channel": "A", "fits": true, "enabled": true,
+              "user": { "plugin": "air", "name": "Air", "channelName": "Player A" } },
+            { "id": "sdi:c/2", "name": "SDI 2", "kind": "sdi", "plugin": "graphics", "channel": "1", "fits": true,
+              "user": { "plugin": "graphics" } },
+            { "id": "web", "name": "Web", "kind": "stream", "plugin": "", "channel": "", "fits": true,
+              "user": { "source": "sdi/c/1", "name": "SDI 1" } },
+            { "id": "2110:x", "name": "Audio", "kind": "2110", "plugin": "", "channel": "", "fits": false, "user": null },
+            { "id": "ndi:old", "name": "Old", "kind": "ndi", "plugin": "air", "channel": "", "fits": true,
+              "user": { "plugin": "air" } },
+        ]});
+        let l = available_outputs(&v, "air");
+        let ids: Vec<&str> = l.iter().filter_map(|o| o["id"].as_str()).collect();
+        assert_eq!(ids, ["ndi:a", "sdi:c/1", "ndi:old"]);
+        assert_eq!(l[1]["channel"], "A");
+        assert_eq!(l[2]["channel"], "");
+    }
 
     #[test]
     fn destinations_need_their_right() {

@@ -82,10 +82,11 @@ async fn state(
                     "items": c.playlist.len(),
                     "rec": s.recs.status(&c.id),
                     "gang": c.gang,
+                    "format": play.as_ref().map(|p| p.format.clone()),
                 })
             })
             .collect();
-        json!({ "format": s.settings().format, "channels": chans })
+        json!({ "channels": chans })
     })
     .await?;
     Ok(Json(v))

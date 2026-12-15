@@ -60,10 +60,6 @@ pub struct Room {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// Le format des players (« 1080i50 »).
-    pub format: String,
-    /// Les canaux de son des players.
-    pub audio_channels: u32,
     /// Le nombre de voies (1 à 8, A d'abord).
     pub count: u32,
     /// Les voies par régie.
@@ -75,8 +71,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            format: "1080i50".into(),
-            audio_channels: 8,
             count: state::DEFAULT_COUNT,
             rooms: Vec::new(),
             api_key: String::new(),
@@ -104,12 +98,6 @@ impl Settings {
     }
 
     pub(crate) fn clamp(&mut self) {
-        if !media::FORMATS.contains(&self.format.as_str()) {
-            self.format = "1080i50".into();
-        }
-        if ![2, 4, 8, 16].contains(&self.audio_channels) {
-            self.audio_channels = 8;
-        }
         self.count = self.count.clamp(1, state::IDS.len() as u32);
         self.rooms.retain(|r| !r.name.trim().is_empty());
         for r in &mut self.rooms {
@@ -187,10 +175,6 @@ impl App {
             p.send(player::Cmd::Reload);
         }
         Ok(v)
-    }
-
-    pub fn format(&self) -> media::Format {
-        media::Format::parse(&self.settings.read().unwrap().format)
     }
 
     /// Le flux MXL d'une voie (`air/A`) ; son son : `air/A/audio`.

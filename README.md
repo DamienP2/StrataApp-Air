@@ -7,7 +7,7 @@ PAUSED, CUED, READY, IDLE ; REC, READY, STANDBY). La roue de chaque voie règle 
 source.
 
 - **Player** : une playlist de clips lue vers une sortie du Core (SDI, ST 2110, NDI, flux réseau),
-  donnée au player dans le Core (*Réglages › Air › Flux*). Pour chaque élément : point d'entrée et
+  donnée au player dans *Réglages › Air › Canaux*. Pour chaque élément : point d'entrée et
   de sortie, et ce qui se passe à sa fin (NEXT enchaîne, LOOP reprend, CUE prépare le suivant en
   pause, STOP passe au noir le suivant prêt, HOLD reste sur la dernière image).
 - **Recorder** : une source du Core enregistrée, avec un nom de clip, dans un ou
@@ -39,9 +39,15 @@ source.
   pas ceux qui s'enregistrent) : envoyés, téléchargés (un profil pour tous, un fichier par clip) ou
   supprimés d'un coup (`POST /api/clips/delete`), leur résumé à côté.
 - **Tous les fichiers, tels quels** : un player lit ce que lit le ffmpeg du serveur (ProRes, DNxHR,
-  XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier ; l'image est mise au format de la régie à
-  la lecture, et toutes les pistes son passent, voie pour voie. Un fichier dont le codec ne se lit
-  pas n'entre pas dans la playlist (un avertissement le dit).
+  XDCAM, AVC-Intra, HEVC…), sans transcodage du fichier. **Le player sort au format du clip** :
+  le format standard le plus proche de son fichier (taille d'après son petit côté : 2160, 1080 ou
+  720, la SD en 1080 ; cadence 25, 29,97, 50 ou 59,94, la plus proche ; entrelacé en 1080), et ses
+  canaux de son (toutes les pistes, voie pour voie, en nombre pair de 2 à 16). Deux éléments de
+  formats différents : la sortie change à la coupe (le Core la rouvre). Une image fixe, un clip
+  sans son ou rien de chargé : le format et le son du dernier élément restent ; au démarrage, ceux
+  de l'élément chargé ou du premier de la playlist, sinon 1080i50 et 2 canaux. Chaque image est
+  écrite dans MXL à son instant (le Core la lit trois images derrière). Un fichier dont le codec ne
+  se lit pas n'entre pas dans la playlist (un avertissement le dit).
 - **Le direct** de chaque voie (image à 25 i/s ; à sa droite, l'écoute seule et le vumètre) ; une voie écoutée seule dans le
   navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Un recorder
   écouté seul a son image calée sur le son. Une seule
@@ -144,22 +150,28 @@ Exemple (Companion, action « HTTP GET ») :
 
 `state` répond, pour chaque voie : `id`, `kind`, `state` (`idle`, `cued`, `playing`, `paused`,
 `held`, `stopped`), `item` (index), `clip` (nom), `posMs`, `leftMs`, `items`, `rec`
-(`active`, `elapsedMs`…), `gang`.
+(`active`, `elapsedMs`…), `gang`, `format` (ce que sort un player : « 1080i50 »).
 
 Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 ## Réglages (dans le Core)
 
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
-  enregistre), le format des players (1080i50 par défaut) et leurs canaux de son ; puis l'image de
-  chaque voie, son type, ses sorties (lues) ou sa source, et ce qui est permis à un recorder (ses
-  profils et codecs, ses serveurs de stockage). Sur un poste, Air montre les voies des régies du poste.
-  Air y déclare les profils de ses recorders (champ `profile`) : *Production › Profils* les dit
-  « Utilisé par » Air.
-- *Réglages › Air › Flux* : en haut la source de chaque recorder (`/strata/inputs` : une entrée
-  par recorder, `Recorder E`… ; la même que dans sa fenêtre, grisée pendant qu'il enregistre), en
-  dessous la sortie de chaque player (`/strata/outputs` : un canal par player, `Player A`…). Celle
-  qu'un player avait avant est reprise par le Core.
+  enregistre) ; puis l'image de chaque voie, son type, et :
+  - un player : **sa sortie**, une seule, parmi celles du serveur qu'Air sait alimenter, libres et
+    en marche (celles d'une autre appli, d'un autre player ou où le Core envoie une source ne sont
+    pas proposées). Air la fait prendre par le Core (`PUT /api/apps/air/outputs` depuis la
+    machine) ; une sortie ne va qu'à un player. Un Core qui ne le permet pas : la sortie est
+    seulement montrée (elle se règle dans son onglet Flux) ;
+  - un recorder : **sa source**, parmi celles que le Core encode (les autres ne sont pas
+    proposées) ; plusieurs recorders peuvent prendre la même ; et ce qui lui est **permis** : ses
+    profils et codecs, ses serveurs de stockage (deux listes à cocher, au moins un de chaque).
+
+  Rien ne change pendant la lecture ou l'enregistrement. La page règle les entrées et les sorties
+  d'Air (`"flows": true`) : le Core n'a plus d'onglet Flux pour Air. Sur un poste, Air montre les
+  voies des régies du poste. Air y déclare les profils de ses recorders (champ `profile`) :
+  *Production › Profils* les dit « Utilisé par » Air. Le Core lit aussi la source de chaque recorder
+  (`/strata/inputs`) et les players (`/strata/outputs` : un canal par player, `Player A`…).
 - *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
   enregistrer, choisir les destinations et les profils, changer le type et la source, gérer les
   clips, et chaque voie).

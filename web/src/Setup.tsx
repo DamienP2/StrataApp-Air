@@ -1,12 +1,14 @@
 // Le réglage des voies : la fenêtre d'une voie (type, source) et la page « Canaux » des réglages du
-// Core (le nombre de voies, le format et le son des players, puis l'image de chaque voie, ses sorties
-// données dans le Core et ce qui lui est permis : ses codecs, ses serveurs).
-import { useEffect, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
+// Core (le nombre de voies, puis l'image de chaque voie, la sortie d'un player (une seule, prise
+// dans le Core) ou les sources d'un recorder, et ce qui lui est permis : ses codecs, ses serveurs).
+// Le format et le son d'un player suivent ses clips. Rien ne change pendant la lecture ou
+// l'enregistrement ; ce qui n'est pas disponible n'est pas proposé.
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, Film, HardDrive, Minus, Plus } from 'lucide-react';
 import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
-import { usePoll } from './poll';
+import { usePoll, useJsonState, useRepeat } from './poll';
 import { Ident } from './Channel';
 import { type AirState, type Channel, type Dest, type Kind, type Source, type Spec } from './types';
 
@@ -20,26 +22,98 @@ export const CODECS: [string, string][] = [
 ];
 export const codecName = (id: string) => t(CODECS.find((c) => c[0] === id)?.[1] ?? id);
 
-/** Les profils vidéo du Core puis les codecs : id, nom. */
-const choices = (profiles: Spec[] = []): [string, string][] => [...profiles.map((p): [string, string] => [p.id ?? '', p.name]), ...CODECS.map(([id]): [string, string] => [id, codecName(id)])];
 
 const kindLabel = (k: string) => (k === 'sdi' ? 'SDI' : k === 'ndi' ? 'NDI' : k === '2110' ? 'ST 2110' : k === 'stream' ? t('Streams') : k.toUpperCase());
 
+/** Une source qu'un recorder peut prendre : encodée par le Core (son relais), branchée. Plusieurs
+ * recorders peuvent prendre la même. */
+const recordable = (s: Source) => s.relay && !s.disconnected;
+
+/** Les sources proposées : celles qu'on peut enregistrer (la source prise, même partie, reste
+ * montrée comme valeur). */
 function sourceOptions(sources: Source[], cur: string): DropOption[] {
-  const gone = cur && !sources.some((s) => s.key === cur) ? [{ value: cur, label: cur }] : [];
-  return [{ value: '', label: '—' }, ...gone, ...sources.map((s) => ({ value: s.key, label: s.label, group: kindLabel(s.kind), disabled: !s.relay, sub: s.relay ? undefined : t('cannot be recorded') }))];
+  const ok = sources.filter(recordable);
+  const now = sources.find((s) => s.key === cur);
+  const kept = cur && !ok.some((s) => s.key === cur) ? [{ value: cur, label: now?.label ?? cur }] : [];
+  return [{ value: '', label: '—' }, ...kept, ...ok.map((s) => ({ value: s.key, label: s.label, group: kindLabel(s.kind) }))];
 }
 
-/** Des choix à cocher, en pastilles. */
-function Pills({ list, on, onFlip, disabled }: { list: [string, string][]; on: string[]; onFlip: (id: string) => void; disabled?: boolean }) {
+/** Plusieurs choix à cocher dans une liste déroulante : le bouton dit ce qui est coché (au moins
+ * un). Coché tout de suite, envoyé ensuite (`onChange` : tout ce qui est coché). */
+function MultiPick({ icon, groups, value, onChange, disabled }: { icon: React.ReactNode; groups: { name?: string; list: [string, string][] }[]; value: string[]; onChange: (next: string[]) => void; disabled?: boolean }) {
+  const [on, setOn] = useState(value);
+  const seen = JSON.stringify(value);
+  useEffect(() => setOn(value), [seen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onFlip = (id: string) => {
+    const next = on.includes(id) ? on.filter((x) => x !== id) : [...on, id];
+    setOn(next);
+    onChange(next);
+  };
+  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!at) return;
+    const down = (e: PointerEvent) => {
+      const tg = e.target as Node;
+      if (!list.current?.contains(tg) && !btn.current?.contains(tg)) setAt(null);
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null);
+    const away = () => setAt(null);
+    document.addEventListener('pointerdown', down, true);
+    document.addEventListener('keydown', key);
+    window.addEventListener('resize', away);
+    document.querySelector('.air-chpage')?.addEventListener('scroll', away);
+    return () => {
+      document.removeEventListener('pointerdown', down, true);
+      document.removeEventListener('keydown', key);
+      window.removeEventListener('resize', away);
+      document.querySelector('.air-chpage')?.removeEventListener('scroll', away);
+    };
+  }, [at]);
+  useEffect(() => {
+    if (disabled) setAt(null);
+  }, [disabled]);
+  const all = groups.flatMap((g) => g.list);
+  const names = all.filter(([id]) => on.includes(id)).map(([, n]) => n);
+  const label = names.length === all.length ? t('All') : names.join(', ');
+  const open = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r || at) return setAt(null);
+    // Au-dessus quand la place manque dessous.
+    const rows = groups.reduce((n, g) => n + g.list.length + (g.name ? 1 : 0), 0);
+    const h = Math.min(300, rows * 28 + 10);
+    const up = r.bottom + 4 + h > innerHeight && r.top - 4 - h > 0;
+    setAt(up ? { left: r.left, bottom: innerHeight - r.top + 4, width: r.width } : { left: r.left, top: r.bottom + 4, width: r.width });
+  };
   return (
-    <div className="air-pills">
-      {list.map(([id, label]) => (
-        <button key={id} type="button" className={`air-pill${on.includes(id) ? ' on' : ''}`} disabled={disabled} onClick={() => onFlip(id)}>
-          {label}
-        </button>
-      ))}
-    </div>
+    <>
+      <button ref={btn} type="button" className={`st-dd-btn air-multi${at ? ' open' : ''}`} disabled={disabled} onClick={open} title={names.join(', ')}>
+        <span className="st-dd-icon">{icon}</span>
+        <span className="st-dd-label">{label}</span>
+        <ChevronDown size={14} />
+      </button>
+      {at && (
+        <div ref={list} className={`st-dd-list${at.bottom != null ? ' up' : ''}`} style={{ left: at.left, top: at.top, bottom: at.bottom, minWidth: at.width }}>
+          {groups.map((g, k) => (
+            <div key={k}>
+              {g.name && <div className="st-dd-group">{g.name}</div>}
+              {g.list.map(([id, name]) => {
+                const checked = on.includes(id);
+                // Toujours au moins un.
+                const last = checked && on.length === 1;
+                return (
+                  <div key={id} className={`st-dd-opt${checked ? ' on' : ''}${last ? ' off' : ''}`} onClick={() => !last && onFlip(id)}>
+                    <span className="st-dd-check">{checked && <Check size={13} />}</span>
+                    <span className="st-dd-text">{name}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -149,32 +223,55 @@ function Snap({ id, on, caption }: { id: string; on: boolean; caption: string })
 interface Setup {
   count: number;
   max: number;
-  format: string;
-  formats: string[];
-  audioChannels: number;
-  audioOptions: number[];
 }
 
-/** La page « Canaux » (dans les réglages du Core) : le nombre de voies, leur format, et chaque voie. */
+/** Une sortie du serveur qu'un player d'Air peut prendre (`channel` : celui qui la tient). */
+interface Output {
+  id: string;
+  name: string;
+  kind: string;
+  channel: string;
+  enabled: boolean;
+}
+
+/** Les sorties qu'un player peut prendre : libres et en marche, ou la sienne. */
+function outputOptions(outs: Output[], ch: string): DropOption[] {
+  const mine = outs.filter((o) => o.channel === ch || (!o.channel && o.enabled));
+  return [{ value: '', label: '—' }, ...mine.map((o) => ({ value: o.id, label: o.name, group: kindLabel(o.kind) }))];
+}
+
+/** La page « Canaux » (dans les réglages du Core) : le nombre de voies, puis chaque voie. */
 export function ChannelsPage() {
   const [setup, setSetup] = useState<Setup | null>(null);
   useEffect(() => {
     api<Setup>('GET', '/api/setup').then(setSetup).catch(report);
   }, []);
-  const change = (p: Partial<Pick<Setup, 'count' | 'format' | 'audioChannels'>>) =>
+  const change = (p: Partial<Pick<Setup, 'count'>>) =>
     api<Setup>('PUT', '/api/setup', p)
       .then(setSetup)
       .catch(report);
   const st = usePoll<AirState>('/api/state', 2000);
   const dests = usePoll<{ destinations: Dest[] }>('/api/destinations', 5000)?.destinations ?? [];
   const sources = usePoll<{ sources: Source[] }>('/api/sources', 5000)?.sources ?? [];
+  // Les sorties : relues toutes les 3 s, et tout de suite après un changement.
+  const [outs, setOuts] = useJsonState<{ managed: boolean; outputs: Output[] } | null>(null);
+  const loadOuts = () => api<{ managed: boolean; outputs: Output[] }>('GET', '/api/outputs').then(setOuts);
+  useRepeat('outputs', 3000, loadOuts);
   const put = (ch: Channel, patch: object) => api('PUT', `/api/channels/${ch.id}`, patch).catch(report);
-  const flip = (list: string[], all: string[], id: string) => {
-    const cur = list.length ? list : all;
-    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
-    // Tout permis : rien à retenir.
-    return next.length === all.length && all.every((x) => next.includes(x)) ? [] : next;
+  const setOutput = (ch: Channel, output: string) =>
+    api('PUT', `/api/channels/${ch.id}/output`, { output })
+      .catch(report)
+      .finally(() => void loadOuts().catch(() => undefined));
+  // Tout permis : rien à retenir.
+  const allowed = (next: string[], all: string[]) => (all.every((x) => next.includes(x)) ? [] : all.filter((x) => next.includes(x)));
+  // Les changements de ce qui est permis partent l'un après l'autre (cochés vite, dans l'ordre).
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const putInOrder = (ch: Channel, patch: object) => {
+    queue.current = queue.current.then(() => put(ch, patch));
   };
+  const profiles: [string, string][] = (st?.profiles ?? []).map((p) => [p.id ?? '', p.name]);
+  const codecs: [string, string][] = CODECS.map(([id]) => [id, codecName(id)]);
+  const allCodecs = [...profiles, ...codecs].map((c) => c[0]);
   return (
     <div className="air-chpage">
       <div className="air-chstick">
@@ -192,14 +289,6 @@ export function ChannelsPage() {
                 </button>
               </div>
             </div>
-            <div className="air-f">
-              <span className="st-field-label">{t('Format')}</span>
-              <Dropdown value={setup.format} options={setup.formats.map((f) => ({ value: f, label: f }))} onChange={(v) => void change({ format: v })} />
-            </div>
-            <div className="air-f">
-              <span className="st-field-label">{t('Sound')}</span>
-              <Dropdown value={String(setup.audioChannels)} options={setup.audioOptions.map((n) => ({ value: String(n), label: t('{n} channels', { n }) }))} onChange={(v) => void change({ audioChannels: Number(v) })} />
-            </div>
           </div>
         )}
         <div className="air-chline head">
@@ -215,16 +304,15 @@ export function ChannelsPage() {
       {(st?.channels ?? []).map((ch) => {
         const player = ch.kind === 'player';
         const p = ch.play;
-        const playing = player ? !!p && ['playing', 'paused', 'held'].includes(p.state) : ch.rec.active;
+        const busy = player ? !!p && ['playing', 'paused', 'held'].includes(p.state) : ch.rec.active;
         const src = sources.find((s) => s.key === ch.source);
         const caption = player ? (p?.item != null ? (ch.playlist.find((i) => i.id === p.item)?.name ?? '') : '') : (src?.label ?? '');
-        const all = choices(st?.profiles);
-        const allCodecs = all.map((c) => c[0]);
         // Les serveurs de stockage permis à Air.
         const servers = (ch.destinations ?? []).filter((d) => d.kind !== 'air');
         const allServers = servers.map((d) => d.id);
+        const output = outs?.outputs.find((o) => o.channel === ch.id)?.id ?? '';
         return (
-          <section key={ch.id} className="air-chline">
+          <section key={ch.id} className={`air-chline${busy ? ' busy' : ''}`}>
             <div className="air-chcap">
               <Snap id={ch.id} on={player || !!ch.source} caption={caption} />
             </div>
@@ -233,23 +321,41 @@ export function ChannelsPage() {
             </div>
             <Segmented<Kind>
               value={ch.kind}
-              onChange={(v) => v !== ch.kind && void put(ch, { kind: v })}
+              onChange={(v) => !busy && v !== ch.kind && void put(ch, { kind: v })}
               options={[
-                { value: 'player', label: 'Player', disabled: playing },
-                { value: 'recorder', label: 'Rec', disabled: playing },
+                { value: 'player', label: 'Player', disabled: busy },
+                { value: 'recorder', label: 'Rec', disabled: busy },
               ]}
             />
             {player ? (
-              <span>{dests.filter((d) => d.usedBy === ch.id).map((d) => d.name).join(', ') || '—'}</span>
+              outs?.managed ? (
+                <Dropdown value={output} options={outputOptions(outs.outputs, ch.id)} onChange={(v) => v !== output && void setOutput(ch, v)} disabled={busy} />
+              ) : (
+                <span>{dests.filter((d) => d.usedBy === ch.id).map((d) => d.name).join(', ') || '—'}</span>
+              )
             ) : (
-              <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={playing} />
+              <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={busy} />
             )}
             {player ? (
               <span />
             ) : (
               <div className="air-allow">
-                <Pills list={all} on={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs} onFlip={(id) => void put(ch, { allowedCodecs: flip(ch.allowedCodecs ?? [], allCodecs, id) })} />
-                {servers.length > 0 && <Pills list={servers.map((d) => [d.id, d.name])} on={ch.allowedDests?.length ? ch.allowedDests : allServers} onFlip={(id) => void put(ch, { allowedDests: flip(ch.allowedDests ?? [], allServers, id) })} />}
+                <MultiPick
+                  icon={<Film size={13} />}
+                  groups={profiles.length ? [{ name: t('Profiles'), list: profiles }, { name: 'Air', list: codecs }] : [{ list: codecs }]}
+                  value={ch.allowedCodecs?.length ? ch.allowedCodecs : allCodecs}
+                  onChange={(next) => putInOrder(ch, { allowedCodecs: allowed(next, allCodecs) })}
+                  disabled={busy}
+                />
+                {servers.length > 0 && (
+                  <MultiPick
+                    icon={<HardDrive size={13} />}
+                    groups={[{ list: servers.map((d) => [d.id, d.name]) }]}
+                    value={ch.allowedDests?.length ? ch.allowedDests : allServers}
+                    onChange={(next) => putInOrder(ch, { allowedDests: allowed(next, allServers) })}
+                    disabled={busy}
+                  />
+                )}
               </div>
             )}
           </section>

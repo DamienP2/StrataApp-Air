@@ -59,6 +59,10 @@ export interface Play {
   error: string | null;
   starved: boolean;
   output: boolean;
+  /** Ce qui sort : le format du clip (« 1080i50 »), ses images par seconde, ses canaux de son. */
+  format?: string;
+  fps?: number;
+  channels?: number;
 }
 
 export interface Rec {
@@ -136,7 +140,7 @@ export interface Spec {
 }
 
 export interface AirState {
-  format: string;
+  /** Les clips et les recorders (un player dit les siennes). */
   fps: number;
   mxl: boolean;
   disk: { bytes: number | null; seconds: number | null; full?: boolean };

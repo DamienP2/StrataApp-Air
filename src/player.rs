@@ -1,6 +1,19 @@
 //! Un player : sa playlist lue par ffmpeg (image UYVY sur stdout, son float sur fd 3), écrite au
 //! rythme des images dans ses flux MXL (`air/<voie>`, `air/<voie>/audio`), que le Core envoie vers
 //! la sortie choisie. Un clip en cours d'enregistrement se lit pendant qu'il grandit.
+//!
+//! **Le format suit le clip** : chaque élément chargé fait sortir le player au format standard le
+//! plus proche de son fichier (`Format::of_file` : taille, cadence, entrelacement) et avec ses
+//! canaux de son (en nombre pair, 2 à 16) ; le Core rouvre la sortie au nouveau format. Deux
+//! éléments de formats différents qui s'enchaînent : la sortie change à la coupe. Une image fixe,
+//! un fichier sans son ou rien de chargé (noir, déchargé) : le format et le son restent ceux du
+//! dernier élément. Au démarrage, ceux de l'élément chargé, sinon du premier de la playlist,
+//! sinon 1080i50 et 2 canaux.
+//!
+//! **Sur la grille de MXL** : l'image N part dans le grain N, écrite à son instant (pas en avance) :
+//! le Core la lit trois images derrière (synchro d'image des sorties) et MXL n'en garde que
+//! 200 ms (5 images en 25p, 10 trames en 1080i50). Écrites en avance, les images d'avant étaient
+//! écrasées avant d'être lues (1080i50 : rien ne sortait ; ailleurs, des à-coups).
 use serde::Serialize;
 use std::{
     collections::VecDeque,
@@ -50,6 +63,11 @@ pub struct Status {
     pub starved: bool,
     /// Les flux MXL sont écrits.
     pub output: bool,
+    /// Le format qui sort (celui du clip : « 1080i50 ») et ses images par seconde.
+    pub format: String,
+    pub fps: u32,
+    /// Les canaux de son qui sortent.
+    pub channels: u32,
 }
 
 /// La dernière image montrée (l'aperçu), avec son format.
@@ -68,7 +86,7 @@ impl Player {
             state: "idle",
             ..Status::default()
         }));
-        let fmt = app.format();
+        let fmt = Format::parse(media::DEFAULT_FORMAT);
         let shown: Shown = Arc::new(Mutex::new((fmt, Arc::new(fmt.black()))));
         let (a, c, s, sh) = (app.clone(), ch.to_string(), status.clone(), shown.clone());
         let tap = app.live.tap(ch);
@@ -275,6 +293,27 @@ impl Loaded {
 struct Out {
     video: strata_mxl::VideoWriter,
     audio: strata_mxl::AudioWriter,
+    /// Le grain de l'image suivante (son premier, pair en entrelacé).
+    next: Option<u64>,
+}
+
+/// Où et quand écrire l'image suivante sur la grille de MXL. `next` : son grain prévu (None : la
+/// première) ; `now` : l'heure de MXL (ns) ; `rate` : grains par seconde ; `step` : grains par
+/// image. Rend son grain et l'attente (ns) avant de l'écrire : à l'instant de ce grain. Plus de
+/// deux images de retard (une machine chargée, l'heure qui a sauté) : repart de maintenant ;
+/// plus d'une seconde d'avance (l'heure revenue en arrière) : aussi.
+pub fn slot(next: Option<u64>, now: u64, rate: (u64, u64), step: u64) -> (u64, u64) {
+    let (num, den) = (rate.0.max(1) as u128, rate.1.max(1) as u128);
+    let step = step.max(1);
+    let index_at = |ns: u64| ((ns as u128 * num / (1_000_000_000 * den)) as u64) / step * step;
+    let time_of = |i: u64| (i as u128 * 1_000_000_000 * den).div_ceil(num) as u64;
+    let mut at = next.unwrap_or_else(|| index_at(now) + step);
+    if time_of(at) > now + 1_000_000_000 {
+        at = index_at(now) + step;
+    } else if index_at(now) > at + 2 * step {
+        at = index_at(now);
+    }
+    (at, time_of(at).saturating_sub(now))
 }
 
 struct Engine {
@@ -312,10 +351,10 @@ impl Engine {
         shown_slot: Shown,
         tap: Arc<crate::live::Tap>,
     ) -> Engine {
-        let fmt = app.format();
+        let fmt = Format::parse(media::DEFAULT_FORMAT);
         let black = Arc::new(fmt.black());
         Engine {
-            channels: app.settings().audio_channels,
+            channels: 2,
             app,
             ch,
             status,
@@ -348,6 +387,12 @@ impl Engine {
     }
 
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
+        // Le format de départ : l'élément chargé, sinon le premier de la playlist.
+        let pl = self.playlist();
+        let first = self.index.and_then(|i| pl.get(i)).or(pl.first()).cloned();
+        if let Some(clip) = first.and_then(|it| self.app.clips.get(&it.clip)) {
+            self.adopt(&clip);
+        }
         self.reload();
         loop {
             loop {
@@ -383,23 +428,10 @@ impl Engine {
             return;
         };
         let active = cfg.kind == Kind::Player;
-        let fmt = self.app.format();
-        let channels = self.app.settings().audio_channels;
-        if fmt != self.fmt || channels != self.channels || !active {
+        if !active {
             self.out = None;
             self.out_failed = false;
         }
-        if fmt != self.fmt {
-            self.fmt = fmt;
-            self.black = Arc::new(fmt.black());
-            self.shown = self.black.clone();
-            // Relu au nouveau format, au même endroit.
-            if let Some(c) = &self.cur {
-                let at = c.start_ms + self.fmt.ms_of(c.frames);
-                self.restart(at);
-            }
-        }
-        self.channels = channels;
         if !active {
             self.cur = None;
             self.index = None;
@@ -455,7 +487,11 @@ impl Engine {
         );
         match (video, audio) {
             (Ok(video), Ok(audio)) => {
-                self.out = Some(Out { video, audio });
+                self.out = Some(Out {
+                    video,
+                    audio,
+                    next: None,
+                });
                 self.blacks = 0;
             }
             (Err(e), _) | (_, Err(e)) => {
@@ -571,6 +607,42 @@ impl Engine {
         }
     }
 
+    /// Le format et le son du clip (voir en tête) : la sortie rouverte s'ils changent.
+    fn adopt(&mut self, clip: &Clip) {
+        if clip.is_still() {
+            return;
+        }
+        let l = media::layout(&self.app.clips.path(clip));
+        let fmt = l.format().unwrap_or(self.fmt);
+        let channels = l.channels().unwrap_or(self.channels);
+        if fmt == self.fmt && channels == self.channels {
+            return;
+        }
+        tracing::info!(
+            "player {}: {} with {channels} channels ({})",
+            self.ch,
+            fmt.name(),
+            clip.name
+        );
+        self.out = None;
+        self.out_failed = false;
+        if fmt != self.fmt {
+            self.fmt = fmt;
+            self.black = Arc::new(fmt.black());
+            self.shown = self.black.clone();
+        }
+        self.channels = channels;
+    }
+
+    /// Le format du clip suivant, lu d'avance (la coupe n'attend pas ffprobe).
+    fn look_ahead(&self, i: usize) {
+        let pl = self.playlist();
+        if let Some(c) = pl.get(i + 1).and_then(|it| self.app.clips.get(&it.clip)) {
+            let path = self.app.clips.path(&c);
+            std::thread::spawn(move || media::layout(&path));
+        }
+    }
+
     /// Prépare l'élément `i` : lu aussitôt (`play`), sinon prêt sur sa première image.
     fn load(&mut self, i: usize, play: bool) {
         let pl = self.playlist();
@@ -586,6 +658,8 @@ impl Engine {
             self.set_error(Some("the clip is missing".into()));
             return;
         };
+        self.adopt(&clip);
+        self.look_ahead(i);
         let start = item.in_ms.unwrap_or(0);
         self.cur = Some(Loaded {
             item,
@@ -740,14 +814,22 @@ impl Engine {
         let skip = self.blacks > fmt.fps() * 2;
         let paced = match &mut self.out {
             Some(o) if !skip => {
-                let lead = if fmt.interlaced { 4 } else { 2 };
-                let t = Instant::now();
-                while o.video.ahead() > lead && t.elapsed() < Duration::from_millis(200) {
-                    std::thread::sleep(Duration::from_millis(1));
+                // L'image dans le grain de son instant, écrite à cet instant (voir en tête).
+                let step = 1 + fmt.interlaced as u64;
+                let (at, wait) = slot(
+                    o.next,
+                    o.video.tai_ticks(1_000_000_000),
+                    o.video.grain_rate(),
+                    step,
+                );
+                if wait > 0 {
+                    std::thread::sleep(Duration::from_nanos(wait.min(1_000_000_000)));
                 }
-                if let Err(e) = o.video.write_uyvy(&self.shown, fmt.w as usize * 2) {
-                    tracing::debug!("player {}: {e}", self.ch);
+                match o.video.write_uyvy_at(&self.shown, fmt.w as usize * 2, at) {
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("player {}: {e}", self.ch),
                 }
+                o.next = Some(at + step);
                 if let Some(at) = o.video.last_frame_audio_index() {
                     let _ = o.audio.write_at(at, &self.pcm);
                 }
@@ -780,8 +862,72 @@ impl Engine {
             error: self.error.clone(),
             starved: self.starved && self.state == "playing",
             output: self.out.is_some(),
+            format: self.fmt.name(),
+            fps: self.fmt.fps(),
+            channels: self.channels,
         };
         *self.status.lock().unwrap() = st;
         *self.shown_slot.lock().unwrap() = (self.fmt, self.shown.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NS: u64 = 1_000_000_000;
+    /// Les grains qu'Air écrit d'avance sur maintenant : l'image est écrite à l'instant de son
+    /// grain (`slot`) ; en entrelacé, sa seconde trame avec elle, un grain d'avance.
+    fn lead(f: Format) -> u64 {
+        f.interlaced as u64
+    }
+
+    #[test]
+    fn frames_go_in_the_grain_of_their_instant() {
+        // 1080i50 : 50 trames par seconde, deux par image.
+        let rate = (50, 1);
+        // La première : au début de l'image qui suit maintenant (index pair).
+        let (at, wait) = slot(None, 10 * NS + 5_000_000, rate, 2);
+        assert_eq!(at, 502);
+        assert_eq!(wait, 35_000_000);
+        // À l'heure : la suivante attend son instant, jamais en avance.
+        let (at, wait) = slot(Some(504), 10 * NS + 40_000_000, rate, 2);
+        assert_eq!((at, wait), (504, 40_000_000));
+        // Un peu en retard (une image) : à la suite, tout de suite.
+        let (at, wait) = slot(Some(504), 10 * NS + 100_000_000, rate, 2);
+        assert_eq!((at, wait), (504, 0));
+        // Plus de deux images de retard : repart de maintenant.
+        let (at, wait) = slot(Some(504), 11 * NS, rate, 2);
+        assert_eq!((at, wait), (550, 0));
+        // L'heure revenue en arrière : repart de maintenant.
+        let (at, _) = slot(Some(5000), 10 * NS, rate, 2);
+        assert_eq!(at, 502);
+        // 59,94 : l'instant d'un grain arrondi au-dessus.
+        let (at, wait) = slot(Some(60_000), 1_001 * NS - 1, (60000, 1001), 1);
+        assert_eq!((at, wait), (60_000, 1));
+    }
+
+    /// Ce que le Core lit (la synchro d'image : trois images derrière maintenant, jusqu'à 150 ms
+    /// pour une source en retard) et ce qu'Air écrit d'avance doivent tenir dans ce que MXL garde
+    /// (200 ms), sinon le grain à lire est déjà écrasé. Écrire deux images d'avance (avant) ne
+    /// tenait pas en 1080i50, 1080i59.94 ni en 25p.
+    #[test]
+    fn what_is_read_is_still_in_mxl() {
+        let fits = |f: Format, lead_grains: u64| {
+            let step = 1 + f.interlaced as u64;
+            let grains = 200 * f.num as u64 * step / (1000 * f.den as u64);
+            let fps = f.num as f64 / f.den as f64;
+            let latency = ((fps * 0.15) as u64).max(3);
+            latency * step + lead_grains < grains
+        };
+        for n in media::FORMATS {
+            let f = Format::parse(n);
+            assert!(fits(f, lead(f)), "{n}");
+        }
+        let before = |f: Format| if f.interlaced { 6 } else { 3 };
+        for n in ["1080i50", "1080i59.94", "1080p25"] {
+            let f = Format::parse(n);
+            assert!(!fits(f, before(f)), "{n}");
+        }
     }
 }

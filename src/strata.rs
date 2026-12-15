@@ -1,5 +1,5 @@
-//! Ce qu'Air dit au Core : ses réglages (`GET/PUT /strata/settings` : le format des players, leur
-//! son, et ses voies par régie, montrées dans Production › Régies), ses players à qui le Core donne
+//! Ce qu'Air dit au Core : ses réglages (`GET/PUT /strata/settings` : la page Canaux, la clé du
+//! contrôle et ses voies par régie, montrées dans Production › Régies), ses players à qui le Core donne
 //! leurs sorties (`/strata/outputs`), ses recorders à qui le Core fait changer de source
 //! (`/strata/inputs`), ses voies pour le MOS (`/strata/mos/channels`) et le Core qui
 //! dit que ses réglages pour Air ont changé.
@@ -167,6 +167,9 @@ fn doc(s: &App, fr: bool) -> Value {
             "icon": "monitor-play",
             // L'image et les réglages de chaque voie : la page d'Air, montrée dans l'onglet du Core.
             "page": "/canaux?embed=1",
+            // La page règle aussi les sources des recorders et les sorties des players : pas
+            // d'onglet Flux dans le Core.
+            "flows": true,
             // Les profils des recorders, pour que le Core dise qui s'en sert (la page les règle).
             "cards": [{
                 "title": w("Recording", "Enregistrement"),
@@ -258,13 +261,6 @@ async fn put_settings(
     let mut c = s.settings();
     for (k, v) in &b.values {
         match k.as_str() {
-            "format" => c.format = v.as_str().unwrap_or("1080i50").to_string(),
-            "audioChannels" => {
-                c.audio_channels = v
-                    .as_u64()
-                    .or_else(|| v.as_str().and_then(|x| x.parse().ok()))
-                    .unwrap_or(8) as u32
-            }
             "apiKey" => c.api_key = v.as_str().unwrap_or("").to_string(),
             "rooms" => {
                 c.rooms = serde_json::from_value::<Vec<Room>>(v.clone()).map_err(|e| {

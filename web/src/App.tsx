@@ -125,7 +125,7 @@ function Main({ me }: { me: Me }) {
       if (!c) return;
       const go = (cmd: string, extra?: object) => api('POST', `/api/channels/${c.id}/cmd`, { cmd, ...extra }).catch((er) => toast(friendly(er), 'error'));
       const p = c.play;
-      const frame = 1000 / (s?.fps || 25);
+      const frame = 1000 / (p?.fps || s?.fps || 25);
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const player = c.kind === 'player';
       const act: Record<string, () => unknown> = player
@@ -179,8 +179,8 @@ function Main({ me }: { me: Me }) {
       onExpand={large ? undefined : () => setBig(c.id)}
       onClose={large ? () => setBig(null) : undefined}
       ch={c}
-      fps={st?.fps ?? 25}
-      format={st?.format ?? ''}
+      fps={c.play?.fps || st?.fps || 25}
+      format={c.play?.format ?? ''}
       me={me}
       sources={sources}
       clips={clips}

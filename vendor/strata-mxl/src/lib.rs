@@ -13,6 +13,9 @@
 //! - Chaque flux a un identifiant stable (UUID v5) : `sdi/<carte>/<n>` pour une entrée SDI, que
 //!   les applis retrouvent d'un démarrage à l'autre.
 pub mod anc;
+pub mod sync;
+
+pub use sync::{FrameSync, Pick};
 
 use std::{
     path::{Path, PathBuf},
@@ -149,7 +152,15 @@ impl Mxl {
         let r = inst.create_flow_reader(&id.to_string()).map_err(|e| format!("cannot read the MXL flow {id}: {e}"))?;
         let grains = r.to_grain_reader().map_err(|e| e.to_string())?;
         let rate = grains.get_config_info().map_err(|e| e.to_string())?.common().grain_rate().map_err(|e| e.to_string())?;
-        Ok(VideoReader { inst, grains, rate, video, read_at: std::sync::atomic::AtomicU64::new(u64::MAX), stamp })
+        Ok(VideoReader {
+            inst,
+            grains,
+            rate,
+            video,
+            read_at: std::sync::atomic::AtomicU64::new(u64::MAX),
+            read_grain: std::sync::atomic::AtomicU64::new(u64::MAX),
+            stamp,
+        })
     }
 
     /// Crée (ou reprend) le flux audio `id` (float32, 48 kHz, `channels` canaux).
@@ -385,12 +396,13 @@ impl VideoWriter {
     }
 
     /// Un grain rempli ligne par ligne, sur place (`fill(n° de ligne du grain, ligne)`).
-    fn grain_fill(&mut self, first_field: bool, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
-        self.grain_fill_at(first_field, None, fill)
-    }
-
     fn grain_fill_at(&mut self, first_field: bool, want: Option<u64>, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let index = self.next_index(first_field, want);
+        self.grain_fill_index(index, fill)
+    }
+
+    /// Le grain `index` rempli ligne par ligne, sur place.
+    fn grain_fill_index(&mut self, index: u64, fill: &mut dyn FnMut(usize, &mut [u8])) -> Result<(), String> {
         let stride = v210_stride(self.video.width);
         let mut g = self.grains.open_grain(index).map_err(|e| format!("cannot open MXL grain {index}: {e}"))?;
         let slices = g.total_slices();
@@ -426,8 +438,83 @@ impl VideoWriter {
         self.grain(!second, at, &mut (0..lines).map(row))
     }
 
+    /// L'index de grain de maintenant (à la cadence des grains : des trames en entrelacé).
+    pub fn now_index(&self) -> u64 {
+        self.inst.get_current_index(&self.rate)
+    }
+
+    /// Un grain v210 (une image, ou une trame en entrelacé : index pair pour celle du haut) posé
+    /// exactement à `index`. Erreur si `index` n'est pas après le dernier grain écrit.
+    pub fn write_grain_v210_index(&mut self, grain: &[u8], stride: usize, index: u64) -> Result<(), String> {
+        if self.last.is_some_and(|l| index <= l) {
+            return Err(format!("MXL grain {index} is not after the last one written"));
+        }
+        self.last = Some(index);
+        let lines = self.video.grain_lines() as usize;
+        let mut rows = (0..lines).map(|y| &grain[(y * stride).min(grain.len())..(y * stride + stride).min(grain.len())]);
+        self.grain_fill_index(index, &mut |_, dst| {
+            if let Some(src) = rows.next() {
+                let n = src.len().min(dst.len());
+                dst[..n].copy_from_slice(&src[..n]);
+            }
+        })
+    }
+
+    /// L'index de grain de l'instant `tai_ns` (l'heure de MXL, [`Mxl::now_ns`]) ; en entrelacé,
+    /// celui de la trame du haut de son image (pair).
+    pub fn index_at(&self, tai_ns: u64) -> u64 {
+        let (num, den) = self.grain_rate();
+        let i = (tai_ns as u128 * num as u128 / (1_000_000_000u128 * den as u128)) as u64;
+        if self.video.interlaced {
+            i & !1
+        } else {
+            i
+        }
+    }
+
+    /// L'instant (ns, l'heure de MXL) du début du grain `index`.
+    pub fn time_of(&self, index: u64) -> u64 {
+        let (num, den) = self.grain_rate();
+        (index as u128 * 1_000_000_000 * den as u128).div_ceil(num as u128) as u64
+    }
+
+    /// Où poser l'image de l'index `at` (son instant) : à la suite tant qu'elle reste à une image
+    /// près, un trou après plus d'une image de retard, None (jetée) avec plus d'une d'avance.
+    fn place_at(&self, at: u64) -> Option<u64> {
+        let step = 1 + self.video.interlaced as u64;
+        let (num, den) = self.grain_rate();
+        sync::place(self.last.map(|l| l / step * step), at, step, 10 * num / den)
+    }
+
+    /// Une image v210 posée à l'index de son instant `at` (celui de son tick, de sa capture :
+    /// [`Self::index_at`]) plutôt qu'à la suite de la dernière. Faux : jetée (l'écrivain a plus
+    /// d'une image d'avance sur elle).
+    pub fn write_v210_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
+        let Some(i) = self.place_at(at) else { return Ok(false) };
+        let h = self.video.height as usize;
+        let row = |y: usize| &frame[y * stride..(y * stride + stride).min(frame.len())];
+        if self.video.interlaced {
+            self.grain(true, Some(i), &mut (0..h).step_by(2).map(row))?;
+            self.grain(false, Some(i + 1), &mut (1..h).step_by(2).map(row))?;
+        } else {
+            self.grain(true, Some(i), &mut (0..h).map(row))?;
+        }
+        Ok(true)
+    }
+
+    /// Une image UYVY 8 bits posée à l'index de son instant `at` (voir [`Self::write_v210_at`]).
+    pub fn write_uyvy_at(&mut self, frame: &[u8], stride: usize, at: u64) -> Result<bool, String> {
+        let Some(i) = self.place_at(at) else { return Ok(false) };
+        self.uyvy(frame, stride, Some(i))?;
+        Ok(true)
+    }
+
     /// Une image UYVY 8 bits, passée en v210 directement dans le grain (sans image intermédiaire).
     pub fn write_uyvy(&mut self, frame: &[u8], stride: usize) -> Result<(), String> {
+        self.uyvy(frame, stride, None)
+    }
+
+    fn uyvy(&mut self, frame: &[u8], stride: usize, at: Option<u64>) -> Result<(), String> {
         let (w, h) = (self.video.width as usize, self.video.height as usize);
         let put = |y: usize, dst: &mut [u8]| {
             if let Some(src) = frame.get(y * stride..y * stride + w * 2) {
@@ -435,14 +522,14 @@ impl VideoWriter {
             }
         };
         if self.video.interlaced {
-            self.grain_fill(true, &mut |i, dst| put(2 * i, dst))?;
-            self.grain_fill(false, &mut |i, dst| {
+            self.grain_fill_at(true, at, &mut |i, dst| put(2 * i, dst))?;
+            self.grain_fill_at(false, at.map(|i| i + 1), &mut |i, dst| {
                 if 2 * i + 1 < h {
                     put(2 * i + 1, dst)
                 }
             })
         } else {
-            self.grain_fill(true, &mut |i, dst| {
+            self.grain_fill_at(true, at, &mut |i, dst| {
                 if i < h {
                     put(i, dst)
                 }
@@ -509,6 +596,8 @@ pub struct VideoReader {
     pub video: Video,
     /// Le début de la dernière image lue, en échantillons à 48 kHz (`u64::MAX` : aucune).
     read_at: std::sync::atomic::AtomicU64,
+    /// Le premier grain de la dernière image lue (`u64::MAX` : aucune).
+    read_grain: std::sync::atomic::AtomicU64,
     /// L'empreinte du flux à l'ouverture (`Mxl::stale`).
     pub stamp: Option<u64>,
 }
@@ -547,6 +636,45 @@ impl VideoReader {
         self.grains.get_grain_non_blocking(i).ok().filter(|g| g.index == i && g.flags & GRAIN_INVALID == 0 && g.payload.len() >= size)
     }
 
+    /// L'index de grain de maintenant (l'heure de MXL).
+    pub fn now_index(&self) -> u64 {
+        self.inst.get_current_index(&self.rate)
+    }
+
+    /// L'image qui commence au grain `first` : entière, passée sans image, ou pas encore écrite.
+    pub fn avail(&self, first: u64) -> sync::Avail {
+        let size = v210_stride(self.video.width) * self.video.grain_lines() as usize;
+        let last = first + self.video.interlaced as u64;
+        match self.head() {
+            Some(h) if h >= last => {
+                if self.grain(first, size).is_some() && (!self.video.interlaced || self.grain(last, size).is_some()) {
+                    sync::Avail::Ready
+                } else {
+                    sync::Avail::Missing
+                }
+            }
+            _ => sync::Avail::NotYet,
+        }
+    }
+
+    /// L'image à sortir à cette image d'une sortie à sa propre horloge (SDI, NDI, encodeur) : lue à
+    /// latence fixe derrière maintenant, une de plus à chaque appel ([`FrameSync`]). None si rien
+    /// n'a été écrit depuis `fresh` (au moins 250 ms : une source peut être en retard d'autant que
+    /// la latence la plus haute de la synchro). À lire ensuite avec [`Self::with_grain`] /
+    /// [`Self::grain_into`].
+    pub fn frame_sync(&self, sync: &mut FrameSync, fresh: Duration) -> Option<Pick> {
+        let head = self.head()?;
+        let now = self.now_index();
+        let (num, den) = self.grain_rate();
+        let age = now.saturating_sub(head) as f64 * den as f64 / num as f64;
+        if age > fresh.as_secs_f64().max(0.25) {
+            sync.reset();
+            return None;
+        }
+        let step = 1 + self.video.interlaced as u64;
+        sync.decide(now, head, step, num as f64 / (den * step) as f64, |i| self.avail(i))
+    }
+
     /// L'index du dernier grain écrit.
     pub fn head(&self) -> Option<u64> {
         self.grains.get_runtime_info().ok().map(|i| i.headIndex)
@@ -575,6 +703,7 @@ impl VideoReader {
     }
 
     fn note_read(&self, first_grain: u64) {
+        self.read_grain.store(first_grain, std::sync::atomic::Ordering::Relaxed);
         let (num, den) = (self.rate.numerator.max(1) as u128, self.rate.denominator.max(1) as u128);
         let at = (first_grain as u128 * AUDIO_RATE as u128 * den / num) as u64;
         self.read_at.store(at, std::sync::atomic::Ordering::Relaxed);
@@ -584,6 +713,12 @@ impl VideoReader {
     /// là où l'appli a posé son son (`VideoWriter::last_frame_audio_index`).
     pub fn last_frame_audio_index(&self) -> Option<u64> {
         Some(self.read_at.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
+    }
+
+    /// Le premier grain de la dernière image lue : là où lire sa key (le flux `…/key` d'une appli,
+    /// écrit au même grain que son image).
+    pub fn last_read_grain(&self) -> Option<u64> {
+        Some(self.read_grain.load(std::sync::atomic::Ordering::Relaxed)).filter(|v| *v != u64::MAX)
     }
 
     /// L'image qui commence au grain `first` copiée dans `out`, trames entrelacées remises
@@ -1164,6 +1299,35 @@ mod tests {
                 v210_to_uyvy(&got[y * stride..(y + 1) * stride], &mut line, 1280);
                 assert_eq!(line[1], ((y % 200) + 16) as u8, "line {y} interlaced {interlaced}");
             }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Des images posées à l'index de leur instant, lues par la synchro d'image deux images
+    /// derrière maintenant.
+    #[test]
+    #[ignore]
+    fn pictures_written_at_their_instant_are_read_by_the_frame_sync() {
+        let dir = std::env::temp_dir().join(format!("strata-mxl-fs-{}", std::process::id()));
+        let mxl = Mxl::open_at(&dir).unwrap();
+        for interlaced in [false, true] {
+            let v = Video { width: 1280, height: 720, rate: (25, 1), interlaced };
+            let id = flow_id(&format!("test/fs/{interlaced}"));
+            let mut w = mxl.video_writer(id, "test", &v).unwrap();
+            let step = 1 + interlaced as u64;
+            let frame = vec![128u8; 1280 * 2 * 720];
+            let now = w.index_at(mxl.now_ns());
+            // Cinq images jusqu'à maintenant, à leur index ; une de trop tôt : jetée.
+            for k in (0..5).rev() {
+                assert!(w.write_uyvy_at(&frame, 2560, now - k * step).unwrap());
+            }
+            assert_eq!(w.last_index(), Some(now + step - 1));
+            assert!(!w.write_uyvy_at(&frame, 2560, now - 3 * step).unwrap());
+            let r = mxl.video_reader(id).unwrap();
+            let mut fs = FrameSync::new();
+            let p = r.frame_sync(&mut fs, Duration::from_secs(1)).expect("a picture");
+            assert!(p.new && p.first.is_multiple_of(step) && p.first <= now && p.first + 3 * step >= now, "{p:?} now {now}");
+            assert!(r.with_grain(p.first, |_, b| b.is_some() == interlaced).unwrap());
         }
         let _ = std::fs::remove_dir_all(dir);
     }

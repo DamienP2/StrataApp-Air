@@ -196,10 +196,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-chcap .air-screen { width: 100%; height: 100%; }
 .air-chline > .st-seg, .air-chline > [role="group"] { justify-self: start; }
 .air-chline .st-dd-btn { width: 100%; }
-.air-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.air-pill { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 13px; background: none; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; }
-.air-pill.on { background: var(--panel-3); color: var(--text); }
-.air-pill:disabled { cursor: default; opacity: .6; }
 
 /* En-tête d'une voie : lettre, PLAYER / RECORDER, statut. */
 .air-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -398,7 +394,9 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .st-modal-back:has(.air-ed) { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(5, 6, 10, .82); }
 
 /* Destinations d'un recorder (disque d'Air, serveurs de stockage) */
-.air-allow { display: flex; flex-direction: column; gap: 6px; }
+.air-allow { display: flex; gap: 8px; min-width: 0; }
+.air-allow .st-dd-btn { flex: 1 1 0; min-width: 0; max-width: 260px; }
+.air-multi .st-dd-icon { color: var(--text-3); }
 .rd { display: flex; flex-direction: column; gap: 2px; }
 .rd-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; row-gap: 3px; padding: 4px; border-radius: 6px; transition: background .18s ease; }
 .rd-row:hover { background: var(--panel-2); }
