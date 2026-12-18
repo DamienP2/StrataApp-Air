@@ -151,9 +151,100 @@ impl Format {
         }
     }
 
-    /// Une image UYVY noire.
+    /// Les octets d'une ligne v210 (10 bits, 6 pixels dans 16 octets, lignes alignées sur 48 pixels).
+    pub fn stride(&self) -> usize {
+        strata_mxl::v210_stride(self.w)
+    }
+
+    /// Les octets d'une image v210 (le format des grains de MXL, celui que sort ffmpeg).
+    pub fn bytes(&self) -> usize {
+        self.stride() * self.h as usize
+    }
+
+    /// Une image v210 noire.
     pub fn black(&self) -> Vec<u8> {
-        [0x80u8, 0x10].repeat((self.w * self.h) as usize)
+        // Cb Y Cr | Y Cb Y | Cr Y Cb | Y Cr Y : noir (Y 64, chroma 512).
+        let (y, c) = (64u32, 512u32);
+        let a = (c | (y << 10) | (c << 20)).to_le_bytes();
+        let b = (y | (c << 10) | (y << 20)).to_le_bytes();
+        let block = [a, b, a, b].concat();
+        block.repeat(self.bytes() / 16)
+    }
+
+    /// Les images de réserve d'un décodeur à ce format : [`RESERVE_MS`], dans [`RESERVE_MAX_BYTES`].
+    pub fn reserve(&self) -> usize {
+        let frames = reserve_ms() * self.num as u64 / (1000 * self.den.max(1) as u64);
+        (frames as usize)
+            .min(RESERVE_MAX_BYTES / self.bytes().max(1))
+            .max(RESERVE_MIN)
+    }
+}
+
+/// La réserve d'images décodées entre ffmpeg et l'écriture dans MXL, en ms. Elle est du côté du
+/// fichier : aucune latence à l'antenne (un fichier se lit d'avance), et un à-coup du disque ou
+/// du décodeur plus court qu'elle ne se voit pas. `STRATA_AIR_RESERVE_MS` (200 à 2000) pour un
+/// essai.
+pub const RESERVE_MS: u64 = 600;
+/// La mémoire que prend au plus la réserve d'un décodeur (2160p50 : 14 images).
+pub const RESERVE_MAX_BYTES: usize = 320 << 20;
+/// Jamais moins d'images en réserve.
+pub const RESERVE_MIN: usize = 6;
+
+fn reserve_ms() -> u64 {
+    static MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| {
+        std::env::var("STRATA_AIR_RESERVE_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|ms| (200..=2000).contains(ms))
+            .unwrap_or(RESERVE_MS)
+    })
+}
+
+/// Les cadences de fichier connues, exactes.
+const CADENCES: [(u64, u64); 8] = [
+    (24000, 1001),
+    (24, 1),
+    (25, 1),
+    (30000, 1001),
+    (30, 1),
+    (50, 1),
+    (60000, 1001),
+    (60, 1),
+];
+
+/// La vitesse de lecture d'un fichier dont la cadence (`rate` images par seconde, des trames ou
+/// des images en entrelacé) n'est pas celle de sa sortie `out`, à 5 % près : en fraction. None :
+/// lu tel quel.
+///
+/// **Le choix pour le 24p** : un fichier à 24 ou 23,976 i/s sort à 25 i/s, chaque image une fois,
+/// 4 % plus vite (le son accéléré d'autant, à la même hauteur), comme une diffusion PAL ; la
+/// convertir à vitesse réelle répétait une image par seconde (une saccade). De même 30 → 29,97
+/// et 60 → 59,94 (0,1 % plus lent) au lieu d'une image jetée toutes les 33 s. Une cadence qui
+/// n'est pas une cadence connue (variable, 15 i/s…) : images répétées ou jetées, comme avant.
+pub fn speed(rate: f64, out: Format) -> Option<(u64, u64)> {
+    let (sn, sd) = CADENCES
+        .into_iter()
+        .find(|(n, d)| (rate * *d as f64 / *n as f64 - 1.0).abs() < 5e-4)?;
+    let (on, od) = (out.num as u64, out.den.max(1) as u64);
+    // La sortie à la cadence du fichier, à son double (25p en 720p50) ou à sa moitié (un fichier
+    // entrelacé donné en trames, 100 ou 120 i/s).
+    [(1, 1), (1, 2), (2, 1)].into_iter().find_map(|(a, b)| {
+        let (n, d) = (on * sd * a, od * sn * b);
+        let r = n as f64 / d as f64;
+        if !(0.95..=1.05).contains(&r) || n == d {
+            return None;
+        }
+        let g = gcd(n, d);
+        Some((n / g, d / g))
+    })
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a.max(1)
+    } else {
+        gcd(b, a % b)
     }
 }
 
@@ -406,6 +497,8 @@ pub struct Layout {
     pub h: u32,
     pub rate: f64,
     pub interlaced: bool,
+    /// Entrelacée, la trame du bas d'abord (DV, SD) : remise trame du haut d'abord à la lecture.
+    pub bottom_first: bool,
     /// Les voies de chaque piste son, dans l'ordre.
     pub tracks: Vec<u32>,
 }
@@ -421,6 +514,46 @@ impl Layout {
     pub fn channels(&self) -> Option<u32> {
         let n: u32 = self.tracks.iter().sum();
         (n > 0).then(|| n.div_ceil(2).clamp(1, 8) * 2)
+    }
+
+    /// Ce que dit la première image décodée : plus sûr que le conteneur, qui ne dit pas toujours
+    /// l'entrelacement (DV en MOV ou AVI : « progressif » ou rien) ni l'ordre des trames (« tb »
+    /// et « bt » ne veulent pas dire la même chose d'un conteneur à l'autre).
+    fn with_first_frame(mut self, path: &Path) -> Layout {
+        let v = Command::new(ffprobe())
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-read_intervals",
+                "%+#1",
+                "-show_entries",
+                "frame=interlaced_frame,top_field_first",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
+        if let Some(v) = &v {
+            self.first_frame(v);
+        }
+        self
+    }
+
+    fn first_frame(&mut self, v: &serde_json::Value) {
+        let f = &v["frames"][0];
+        let Some(interlaced) = f["interlaced_frame"].as_u64() else {
+            return;
+        };
+        if interlaced == 1 {
+            self.interlaced = true;
+            self.bottom_first = f["top_field_first"].as_u64() == Some(0);
+        }
     }
 
     fn of(v: &serde_json::Value) -> Layout {
@@ -445,6 +578,9 @@ impl Layout {
                 let fo = s["field_order"].as_str().unwrap_or("progressive");
                 fo != "progressive" && fo != "unknown"
             }),
+            // « bb » : trame du bas d'abord ; « tb » : codée haut d'abord, montrée bas d'abord.
+            bottom_first: vs
+                .is_some_and(|s| matches!(s["field_order"].as_str(), Some("bb") | Some("tb"))),
             tracks: streams
                 .iter()
                 .filter(|s| s["codec_type"] == "audio")
@@ -454,14 +590,15 @@ impl Layout {
     }
 }
 
-/// L'image et le son d'un fichier (gardés par fichier et date).
-pub fn layout(path: &Path) -> Layout {
+/// L'image et le son d'un fichier (gardés par fichier et date). `growing` : un fichier qui
+/// s'enregistre change de date à chaque écriture, pas de format : ce qui en est déjà connu sert.
+pub fn layout(path: &Path, growing: bool) -> Layout {
     type Cache = Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Layout)>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let when = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((t, l)) = cache.lock().unwrap().get(path) {
-        if Some(*t) == when {
+        if Some(*t) == when || (growing && l.video) {
             return l.clone();
         }
     }
@@ -482,17 +619,13 @@ pub fn layout(path: &Path) -> Layout {
         .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
         .map(|v| Layout::of(&v))
         .unwrap_or_default();
+    let l = if l.video { l.with_first_frame(path) } else { l };
     if let Some(t) = when {
         let mut c = cache.lock().unwrap();
         c.retain(|p, _| p.exists());
         c.insert(path.to_path_buf(), (t, l.clone()));
     }
     l
-}
-
-/// Les voies de chaque piste son d'un fichier, dans l'ordre.
-pub fn audio_tracks(path: &Path) -> Vec<u32> {
-    layout(path).tracks
 }
 
 /// Le filtre qui met toutes les pistes son, voie pour voie, sur les `out` voies de sortie (sans
@@ -568,24 +701,30 @@ pub fn probe(path: &Path) -> Option<Probed> {
     })
 }
 
-/// Un aperçu JPEG d'une image UYVY 8 bits, large d'environ `width` pixels.
+/// Un aperçu JPEG d'une image v210, large d'environ `width` pixels.
 pub fn jpeg(buf: &[u8], w: u32, h: u32, width: u32) -> Result<Vec<u8>, String> {
-    let stride = w as usize * 2;
+    let stride = strata_mxl::v210_stride(w);
     if w < 2 || h < 2 || buf.len() < stride * h as usize {
         return Err("no picture yet".into());
     }
     let step = w.div_ceil(width.max(16)).max(1);
     let (ow, oh) = (w / step, h / step);
+    // La j-ième des 12 valeurs 10 bits d'un bloc de 6 pixels (16 octets), ramenée à 8 bits.
+    let at = |row: &[u8], block: usize, j: usize| {
+        let o = block * 16 + (j / 3) * 4;
+        let v = u32::from_le_bytes([row[o], row[o + 1], row[o + 2], row[o + 3]]);
+        ((v >> (10 * (j % 3))) & 0x3ff) as f32 / 4.0
+    };
     let mut rgb = Vec::with_capacity((ow * oh * 3) as usize);
     for oy in 0..oh {
-        let row = &buf[(oy * step) as usize * stride..];
+        let row = &buf[(oy * step) as usize * stride..][..stride];
         for ox in 0..ow {
-            let x = ((ox * step) as usize).min((w as usize & !1).saturating_sub(1));
-            let p = (x & !1) * 2;
+            let x = ((ox * step) as usize).min(w as usize - 1);
+            let (b, k) = (x / 6, x % 6);
             let (cb, y, cr) = (
-                row[p] as f32 - 128.0,
-                row[p + 1 + 2 * (x & 1)] as f32 - 16.0,
-                row[p + 2] as f32 - 128.0,
+                at(row, b, [0, 4, 8][k / 2]) - 128.0,
+                at(row, b, [1, 3, 5, 7, 9, 11][k]) - 16.0,
+                at(row, b, [2, 6, 10][k / 2]) - 128.0,
             );
             // BT.709, plage limitée.
             let yy = 1.164 * y;
@@ -711,6 +850,42 @@ mod tests {
             ..Layout::default()
         };
         assert_eq!(l.channels(), Some(16));
+    }
+
+    #[test]
+    fn the_first_frame_tells_the_fields() {
+        let dv = serde_json::json!({ "streams": [
+            { "codec_type": "video", "width": 720, "height": 576, "avg_frame_rate": "25/1",
+              "r_frame_rate": "25/1", "field_order": "progressive" },
+        ]});
+        // Du DV en MOV : « progressif » pour le conteneur, entrelacé trame du bas d'abord.
+        let mut l = Layout::of(&dv);
+        assert!(!l.interlaced);
+        l.first_frame(
+            &serde_json::json!({ "frames": [{ "interlaced_frame": 1, "top_field_first": 0 }] }),
+        );
+        assert!(l.interlaced && l.bottom_first);
+        assert_eq!(l.format().unwrap().name(), "1080i50");
+        // Trame du haut d'abord, quoi que dise le conteneur de l'ordre.
+        let mut l = Layout::of(&serde_json::json!({ "streams": [
+            { "codec_type": "video", "width": 1920, "height": 1080, "avg_frame_rate": "25/1",
+              "field_order": "bb" },
+        ]}));
+        assert!(l.bottom_first);
+        l.first_frame(
+            &serde_json::json!({ "frames": [{ "interlaced_frame": 1, "top_field_first": 1 }] }),
+        );
+        assert!(l.interlaced && !l.bottom_first);
+        // Une image dite progressive, ou rien de lu : ce que dit le conteneur reste.
+        let mut l = Layout::of(&serde_json::json!({ "streams": [
+            { "codec_type": "video", "width": 1920, "height": 1080, "avg_frame_rate": "25/1",
+              "field_order": "tt" },
+        ]}));
+        l.first_frame(
+            &serde_json::json!({ "frames": [{ "interlaced_frame": 0, "top_field_first": 0 }] }),
+        );
+        l.first_frame(&serde_json::json!({}));
+        assert!(l.interlaced && !l.bottom_first);
     }
 
     #[test]

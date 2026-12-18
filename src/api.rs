@@ -991,7 +991,7 @@ async fn preview(State(s): State<Arc<App>>, UrlPath(id): UrlPath<String>, _me: U
             ));
         }
         let p = s.players().get(&id).ok_or("no such channel")?;
-        let (fmt, frame) = p.shown.lock().unwrap().clone();
+        let (fmt, frame, _) = p.shown.lock().unwrap().clone();
         media::jpeg(&frame, fmt.w, fmt.h, 480)
     })
     .await;

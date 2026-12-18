@@ -137,25 +137,17 @@ impl Tap {
         }
     }
 
-    /// Du son en float entrelacé (`ch` canaux) : ses crêtes, et en stéréo pour l'écoute.
-    pub fn push_f32(&self, pcm: &[f32], ch: usize) {
-        if ch == 0 {
+    /// Du son en float : les crêtes de chaque voie, et ses deux premières voies entrelacées
+    /// pour l'écoute.
+    pub fn push_stereo(&self, peaks: &[f32], stereo: &[f32]) {
+        if peaks.is_empty() {
             return;
         }
-        let mut p = vec![0f32; ch];
-        for f in pcm.chunks_exact(ch) {
-            for (m, v) in p.iter_mut().zip(f) {
-                *m = m.max(v.abs());
-            }
-        }
-        self.add_peaks(&p);
+        self.add_peaks(peaks);
         if self.audio.receiver_count() > 0 {
-            let mut out = Vec::with_capacity(pcm.len() / ch * 4);
-            for f in pcm.chunks_exact(ch) {
-                let (l, r) = (f[0], if ch > 1 { f[1] } else { f[0] });
-                for v in [l, r] {
-                    out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-                }
+            let mut out = Vec::with_capacity(stereo.len() * 2);
+            for v in stereo {
+                out.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
             }
             let _ = self.audio.send(Arc::new(Pcm {
                 at: None,
@@ -227,13 +219,13 @@ pub fn run_players(app: Arc<App>) {
                 let Some(p) = app.players().get(&c.id) else {
                     continue;
                 };
-                let (fmt, frame) = p.shown.lock().unwrap().clone();
+                let (fmt, frame, no) = p.shown.lock().unwrap().clone();
                 let width = if tap.big.load(Ordering::Relaxed) > 0 {
                     BIG
                 } else {
                     SMALL
                 };
-                let key = (Arc::as_ptr(&frame) as usize, width);
+                let key = (no as usize, width);
                 if last.get(&c.id) == Some(&key) {
                     continue;
                 }
@@ -616,9 +608,9 @@ mod tests {
     fn peaks_and_stereo() {
         let t = Tap::new();
         let mut rx = t.audio.subscribe();
-        t.push_f32(&[0.5, -0.25, 0.1, 0.0, -0.75, 0.2], 3);
+        t.push_stereo(&[0.5, 0.75, 0.2], &[0.5, -0.25, 0.0, -0.75]);
         std::thread::sleep(Duration::from_millis(45));
-        t.push_f32(&[0.0, 0.0, 0.0], 3);
+        t.push_stereo(&[0.0, 0.0, 0.0], &[0.0, 0.0]);
         let l = t.levels();
         assert_eq!(l, vec![0.5, 0.75, 0.2]);
         let a = rx.try_recv().unwrap();
