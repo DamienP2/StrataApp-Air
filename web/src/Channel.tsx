@@ -118,6 +118,10 @@ export function statusOf(ch: Channel): [string, string] {
 export function Ident({ ch, title }: { ch: Channel; title?: string }) {
   const player = ch.kind === 'player';
   const [txt, cls] = statusOf(ch);
+  // La fluidité d'un player : un chiffre s'il a répété ou sauté des images, le détail au survol.
+  const f = player ? ch.play?.fluid : undefined;
+  const bad = f ? f.repeated + f.skipped : 0;
+  const detail = f ? `${t('Repeated')} ${f.repeated} · ${t('Skipped')} ${f.skipped} · ${t('Late')} ${f.late} · ${t('Reserve')} ${f.queue}/${f.reserve}` : undefined;
   return (
     <>
       <span className="air-id">
@@ -128,7 +132,12 @@ export function Ident({ ch, title }: { ch: Channel; title?: string }) {
         </span>
       </span>
       <span className="grow" />
-      <span className={`air-pill ${cls}`} title={title}>
+      {bad > 0 && (
+        <span className="air-fl" title={detail}>
+          {bad}
+        </span>
+      )}
+      <span className={`air-pill ${cls}`} title={title ?? detail}>
         {(cls === 'onair' || cls === 'rec') && <i />}
         {txt}
       </span>

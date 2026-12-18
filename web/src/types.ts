@@ -63,6 +63,26 @@ export interface Play {
   format?: string;
   fps?: number;
   channels?: number;
+  /** La fluidité : ce qui n'est pas sorti comme prévu (cumulé), et la réserve du décodeur. */
+  fluid?: Fluid;
+}
+
+export interface Fluid {
+  /** Images écrites en retard. */
+  late: number;
+  /** Images répétées faute d'image prête. */
+  repeated: number;
+  /** Images sautées. */
+  skipped: number;
+  /** Fois où la réserve s'est vidée. */
+  stalls: number;
+  /** Images en réserve, au plus bas depuis le début de l'élément, et la réserve voulue. */
+  queue: number;
+  queueMin: number;
+  reserve: number;
+  lateMaxMs: number;
+  audioPad: number;
+  realtime: boolean;
 }
 
 export interface Rec {

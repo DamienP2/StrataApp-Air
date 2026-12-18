@@ -83,6 +83,7 @@ async fn state(
                     "rec": s.recs.status(&c.id),
                     "gang": c.gang,
                     "format": play.as_ref().map(|p| p.format.clone()),
+                    "fluid": play.as_ref().map(|p| p.fluid),
                 })
             })
             .collect();
