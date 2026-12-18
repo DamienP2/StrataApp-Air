@@ -54,7 +54,8 @@ source.
   sans latence à l'antenne, et un à-coup du disque ou du décodeur plus court qu'elle ne se voit
   pas. Un élément chargé est prêt quand elle est pleine. **Enchaînements sans gel** : le décodeur
   de ce qui suit (l'élément suivant, le même en boucle, celui de « suivant ») est lancé d'avance ;
-  la coupe se fait d'une image à la suivante, son compris. Un élément demandé en pleine lecture
+  la coupe se fait d'une image à la suivante, son compris (jusqu'à trois décodeurs par player
+  chargé, chacun avec sa réserve : 83 Mo en 1080i50, 166 Mo en 1080p50). Un élément demandé en pleine lecture
   sans être prêt (une recherche, un autre élément) : l'élément en cours reste à l'antenne jusqu'à
   ce qu'il le soit (une seconde au plus). Un fichier entrelacé garde ses trames par paires, trame
   du haut d'abord (un fichier trame du bas d'abord, DV ou SD, est remis dans l'ordre). **24 i/s** :
@@ -237,7 +238,7 @@ Puis http://127.0.0.1:8105 (ou `npm run dev` dans `web/`, avec `AIR=http://127.0
 
 La fluidité des players s'essaie avec le vrai ffmpeg, à vitesse réelle (des clips de synthèse
 dont chaque image porte son numéro : lecture, boucle, enchaînements, entrelacé, 29,97, 24 i/s,
-décodeur retenu 400 ms), sans MXL :
+décodeur retenu 400 ms, fichier qui s'enregistre, image fixe), sans MXL :
 
 ```
 cargo test --release -- --ignored --test-threads=1 fluid

@@ -252,6 +252,15 @@ impl Real {
         items: &[(&Path, Mode, Option<u64>, Option<u64>)],
         area: Option<(usize, usize)>,
     ) -> Real {
+        Real::start_as(items, area, |_| {})
+    }
+
+    /// `fix` : ce que le clip a de particulier (il s'enregistre, c'est une image fixe).
+    fn start_as(
+        items: &[(&Path, Mode, Option<u64>, Option<u64>)],
+        area: Option<(usize, usize)>,
+        fix: impl Fn(&mut Clip),
+    ) -> Real {
         let (msgs, rx) = mpsc::channel();
         let (jobs, todo) = mpsc::channel::<Job>();
         let status = Arc::new(Mutex::new(Status::default()));
@@ -317,13 +326,17 @@ impl Real {
                         out_ms: *out_ms,
                         ..Item::default()
                     },
-                    clip: Some(Clip {
-                        id,
-                        file: path.file_name().unwrap().to_string_lossy().into_owned(),
-                        dur_ms: p.dur_ms,
-                        audio: p.audio,
-                        format: p.format,
-                        ..Clip::default()
+                    clip: Some({
+                        let mut c = Clip {
+                            id,
+                            file: path.file_name().unwrap().to_string_lossy().into_owned(),
+                            dur_ms: p.dur_ms,
+                            audio: p.audio,
+                            format: p.format,
+                            ..Clip::default()
+                        };
+                        fix(&mut c);
+                        c
                     }),
                     path: path.to_path_buf(),
                 }
@@ -866,4 +879,106 @@ fn fluid_24p_plays_every_frame_once_at_25() {
     }
     eprintln!("23,976 i/s lu à 25 : son au plus à {worst} éch. de son image");
     assert!(worst.abs() < 1440, "{worst}");
+}
+
+#[test]
+#[ignore = "plays real clips with ffmpeg"]
+fn fluid_a_recording_ts_plays_while_it_grows() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let src = Make {
+        name: "p25-long.mov",
+        w: 1920,
+        h: 1080,
+        rate: (25, 1),
+        frames: 250,
+        fields: None,
+        codec: &X264,
+        filter: None,
+    }
+    .file();
+    // Un enregistrement : le fichier recopié à vitesse réelle dans un TS qui grandit.
+    let ts = dir().join("growing.ts");
+    let _ = std::fs::remove_file(&ts);
+    let mut rec = Command::new(media::ffmpeg())
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-re", "-i"])
+        .arg(&src)
+        .args(["-c:v", "copy", "-c:a", "mp2", "-f", "mpegts"])
+        .arg(&ts)
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Lu depuis son début, deux secondes après le début de l'enregistrement.
+    std::thread::sleep(Duration::from_millis(2000));
+    let r = Real::start_as(&[(&ts, Mode::Hold, None, None)], None, |c| {
+        c.recording = true;
+        c.dur_ms = 0;
+    });
+    r.cmd(Cmd::Play);
+    let st = r.until(20, |s| s.pos_ms >= 6000);
+    r.cmd(Cmd::Pause);
+    let _ = rec.kill();
+    let _ = rec.wait();
+    let w = r.played();
+    let numbers: Vec<u32> = w.iter().map(|x| x.tag & 0xffff).collect();
+    let (_, step) = grid(Format::parse("1080p25"));
+    let holes = w.windows(2).filter(|p| p[1].at != p[0].at + step).count();
+    eprintln!(
+        "TS qui s'enregistre, lu 2 s derrière : {} images, de {} à {}, grains sautés {holes} ; \
+         répétées {}, sautées {}, calages {}, réserve min {}/{}",
+        numbers.len(),
+        numbers[0],
+        numbers.last().unwrap(),
+        st.fluid.repeated,
+        st.fluid.skipped,
+        st.fluid.stalls,
+        st.fluid.queue_min,
+        st.fluid.reserve
+    );
+    assert_eq!(st.format, "1080p25");
+    assert!(numbers.len() >= 150);
+    assert!(
+        numbers.windows(2).all(|p| p[1] == p[0] + 1),
+        "every frame once, in order"
+    );
+    assert_eq!((holes, st.fluid.repeated, st.fluid.skipped), (0, 0, 0));
+}
+
+#[test]
+#[ignore = "plays real clips with ffmpeg"]
+fn fluid_a_still_image_holds_in_the_format_of_the_output() {
+    if !have_ffmpeg() {
+        return;
+    }
+    // Une image fixe, de taille impaire, sans son.
+    let png = dir().join("still.png");
+    let ok = Command::new(media::ffmpeg())
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+        ])
+        .args(["color=c=white:s=1001x701", "-frames:v", "1"])
+        .arg(&png)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let r = Real::start_as(&[(&png, Mode::Hold, None, None)], None, |c| {
+        c.dur_ms = 0;
+        c.audio = false;
+        c.format = "701p25 · png".into();
+    });
+    r.cmd(Cmd::Play);
+    let st = r.until(10, |s| s.state == "held");
+    // Le format reste celui d'avant (1080i50) ; l'image est là, blanche entre deux bandes noires.
+    assert_eq!((st.format.as_str(), st.error), ("1080i50", None));
+    let l = r.log.lock().unwrap();
+    let last = l.last().unwrap();
+    assert_eq!(last.tag, 0x3ffc_3ffc, "{:x}", last.tag);
+    assert_eq!(last.sound.last().unwrap().2, 0.0);
 }
