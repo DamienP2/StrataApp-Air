@@ -1,13 +1,13 @@
 id = "air"
 name = "Strata Air"
-version = "0.5.38"
+version = "0.5.39"
 icon = "recplay"
 port = 8105
 access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.145, <1"
+core = ">=0.5.153, <1"
 
 [run]
 command = "bin/strata-air"

@@ -45,9 +45,29 @@ source.
   canaux de son (toutes les pistes, voie pour voie, en nombre pair de 2 à 16). Deux éléments de
   formats différents : la sortie change à la coupe (le Core la rouvre). Une image fixe, un clip
   sans son ou rien de chargé : le format et le son du dernier élément restent ; au démarrage, ceux
-  de l'élément chargé ou du premier de la playlist, sinon 1080i50 et 2 canaux. Chaque image est
-  écrite dans MXL à son instant (le Core la lit trois images derrière). Un fichier dont le codec ne
+  du premier élément de la playlist, sinon 1080i50 et 2 canaux. Un fichier dont le codec ne
   se lit pas n'entre pas dans la playlist (un avertissement le dit).
+- **Une lecture fluide** : chaque image est écrite dans MXL à son instant, en 10 bits (le Core la
+  lit trois images derrière), par un fil qui ne fait que cela, en temps réel
+  (`STRATA_RT_PRIORITY` du Core). Entre ffmpeg et lui, une **réserve** de 600 ms d'images décodées
+  (`STRATA_AIR_RESERVE_MS`, 200 à 2000 ; 320 Mo au plus par décodeur) : elle est du côté du fichier,
+  sans latence à l'antenne, et un à-coup du disque ou du décodeur plus court qu'elle ne se voit
+  pas. Un élément chargé est prêt quand elle est pleine. **Enchaînements sans gel** : le décodeur
+  de ce qui suit (l'élément suivant, le même en boucle, celui de « suivant ») est lancé d'avance ;
+  la coupe se fait d'une image à la suivante, son compris. Un élément demandé en pleine lecture
+  sans être prêt (une recherche, un autre élément) : l'élément en cours reste à l'antenne jusqu'à
+  ce qu'il le soit (une seconde au plus). Un fichier entrelacé garde ses trames par paires, trame
+  du haut d'abord (un fichier trame du bas d'abord, DV ou SD, est remis dans l'ordre). **24 i/s** :
+  un fichier à 24 ou 23,976 i/s sort à 25, chaque image une fois, 4 % plus vite (le son aussi, à
+  la même hauteur), comme une diffusion PAL ; de même 30 à 29,97 et 60 à 59,94. Une autre cadence
+  (variable, 15 i/s…) : des images sont répétées ou jetées.
+- **Compteurs de fluidité** par player (`play.fluid` de `/api/state`, `fluid` de
+  `/control/state`), cumulés depuis le démarrage d'Air : `late` (images écrites plus d'une image
+  après leur instant), `repeated` (répétées faute d'image prête), `skipped` (grains sautés),
+  `stalls` (fois où la réserve s'est vidée), `queue` / `queueMin` / `reserve` (la réserve de
+  l'élément en cours, et son plus bas), `lateMaxMs`, `audioPad` (échantillons de silence mis faute
+  de son), `realtime`. À côté du statut d'un player : un chiffre s'il a répété ou sauté des
+  images ; le détail au survol.
 - **Le direct** de chaque voie (image à 25 i/s ; à sa droite, l'écoute seule et le vumètre) ; une voie écoutée seule dans le
   navigateur (WebSocket `/api/live`), avec le volume du casque et CLEAR SOLO en haut. Un recorder
   écouté seul a son image calée sur le son. Une seule
@@ -150,7 +170,8 @@ Exemple (Companion, action « HTTP GET ») :
 
 `state` répond, pour chaque voie : `id`, `kind`, `state` (`idle`, `cued`, `playing`, `paused`,
 `held`, `stopped`), `item` (index), `clip` (nom), `posMs`, `leftMs`, `items`, `rec`
-(`active`, `elapsedMs`…), `gang`, `format` (ce que sort un player : « 1080i50 »).
+(`active`, `elapsedMs`…), `gang`, `format` (ce que sort un player : « 1080i50 »), `fluid` (ses
+compteurs de fluidité).
 
 Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
@@ -198,7 +219,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 ## L'appli dans le Core
 
-- Identifiant `air`, port 8105, release `air-<version>-linux-x86_64.tar.gz`.
+- Identifiant `air`, port 8105, release `air-<version>-linux-x86_64.tar.gz`. Core 0.5.153 au
+  moins (les flux MXL gardent 500 ms).
 - ffmpeg et ffprobe du système (ou `STRATA_FFMPEG`, `STRATA_FFPROBE`).
 - Voies MOS (`/strata/mos/channels`, type `playout`) : les voies utilisées, avec leur type ; la fin d'un élément vient
   de ses métadonnées `urn:strata:air` (`<end>CUE</end>`, CUE par défaut) ; objets MOS
@@ -212,6 +234,14 @@ STRATA_AIR_DEV=1 STRATA_APP_DATA=./data cargo run
 ```
 
 Puis http://127.0.0.1:8105 (ou `npm run dev` dans `web/`, avec `AIR=http://127.0.0.1:8105`).
+
+La fluidité des players s'essaie avec le vrai ffmpeg, à vitesse réelle (des clips de synthèse
+dont chaque image porte son numéro : lecture, boucle, enchaînements, entrelacé, 29,97, 24 i/s,
+décodeur retenu 400 ms), sans MXL :
+
+```
+cargo test --release -- --ignored --test-threads=1 fluid
+```
 
 ## Publier
 
