@@ -125,6 +125,8 @@ struct Film {
     speed: u32,
     /// Le décodeur cale après tant d'images, pendant tant de tours.
     stall: Option<(u32, u64)>,
+    /// Sa durée n'est pas connue (un clip qui s'enregistre) : il finit quand ffmpeg finit.
+    endless: bool,
     frame_ms: (u64, u64),
 }
 
@@ -211,6 +213,7 @@ impl Rig {
                 delay: 3,
                 speed: 4,
                 stall: None,
+                endless: false,
                 frame_ms: (1000 * fmt.den as u64, fmt.num as u64),
             },
         );
@@ -236,7 +239,11 @@ impl Rig {
                     clip: Some(Clip {
                         id: clip.to_string(),
                         file: format!("{clip}.mov"),
-                        dur_ms: f.frames as u64 * f.frame_ms.0 / f.frame_ms.1,
+                        dur_ms: if f.endless {
+                            0
+                        } else {
+                            f.frames as u64 * f.frame_ms.0 / f.frame_ms.1
+                        },
                         audio: true,
                         ..Clip::default()
                     }),
@@ -679,6 +686,26 @@ fn another_format_reopens_the_output_at_the_cut() {
     let t = r.tags();
     assert_eq!(t[..30], sequence(&[(1, 0..30)])[..]);
     assert_eq!(*t.last().unwrap(), tag(2, 59));
+}
+
+#[test]
+fn the_sound_stays_on_the_picture_across_a_change_of_format() {
+    // Un clip sans durée connue (il finit quand ffmpeg finit), puis un autre format : la
+    // première image de la suite passe pendant que la sortie change, avec son son.
+    let mut r = Rig::new();
+    r.film("a", 1, 30, "1080p25").endless = true;
+    r.film("b", 2, 60, "1080p50");
+    r.playlist(&[("a", Mode::Next, None, None), ("b", Mode::Hold, None, None)]);
+    r.cmd(Cmd::Play);
+    r.turns(120);
+    let w: Vec<Wrote> = r.wrote().into_iter().filter(|w| w.tag != BLACK).collect();
+    let b: Vec<&Wrote> = w.iter().filter(|x| x.tag >= tag(2, 0)).collect();
+    assert!(b.len() >= 58, "{}", b.len());
+    for x in &b[..58] {
+        let s = x.sound.last().unwrap();
+        assert_eq!((s.1, s.2, s.3), (960, x.tag as f32, x.tag as f32));
+    }
+    assert_eq!(r.status().fluid.repeated, 0);
 }
 
 #[test]

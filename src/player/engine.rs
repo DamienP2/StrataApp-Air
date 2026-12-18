@@ -840,7 +840,8 @@ impl Engine {
                                 let on = c.audio_on(at);
                                 if let Some(d) = &mut c.deck {
                                     let pad = d.pcm(&mut self.pcm);
-                                    self.fluid.audio_pad += pad as u64 / ch as u64;
+                                    self.fluid.audio_pad +=
+                                        (pad / d.channels.max(1) as usize) as u64;
                                     // Le son coupé hors de ses points (s'il en a).
                                     if !on {
                                         self.pcm.fill(0.0);
@@ -873,6 +874,14 @@ impl Engine {
                             self.end_of_item();
                             if self.state != "playing" {
                                 break;
+                            }
+                            if self.resync {
+                                // La suite a un autre format : son image prend son son (une
+                                // image de ce format-là), même si ce tour n'écrit rien.
+                                let (rate, step) = grid(self.fmt);
+                                let n = sample_at(step, rate) as usize;
+                                self.pcm.clear();
+                                self.pcm.resize(n * self.channels.max(1) as usize, 0.0);
                             }
                         }
                     }
