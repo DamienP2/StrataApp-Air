@@ -9,6 +9,8 @@ export interface Me {
   version: string;
   server: string;
   cockpit?: string | null;
+  /** L'id d'Air dans le Core. */
+  app?: string;
 }
 
 /** Le poste de travail d'où l'on vient (Core › Régies) et ses régies. */
@@ -214,6 +216,7 @@ export interface Source {
   relay: boolean;
   settling: boolean;
   disconnected: boolean;
+  logo?: string | null;
 }
 
 const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');

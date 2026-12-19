@@ -605,3 +605,12 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ch.large .air-meter .st-vu { --vu-w: 8px; gap: 3px; }
 .air-strip { overflow: hidden; }
 .air-strip i { position: absolute; top: 0; bottom: 0; background-repeat: no-repeat; }
+
+/* La source ou les sorties d'une voie, en lecture (le routage : Flux › Gestion des flux du Core). */
+.air-flow { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-12); color: var(--text); }
+.air-flow.many { flex-wrap: wrap; column-gap: 12px; row-gap: 4px; }
+.air-flow-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.air-flow-logo { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }
+.air-flow-logo.empty { display: inline-grid; place-items: center; background: var(--panel-3); color: var(--text-2); font-size: 8px; font-weight: 700; }
+.air-flow-go { width: 20px; height: 20px; flex: none; display: inline-grid; place-items: center; border-radius: 4px; color: var(--text-3); }
+.air-flow-go:hover { background: var(--panel-2); color: var(--text); }

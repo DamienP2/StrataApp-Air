@@ -664,7 +664,7 @@ export function ChannelPanel({ ch, fps, format, me, sources, clips, solo, onSolo
           </>,
         )}
         {plan && <Schedule id={ch.id} list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
-        {cfg && <ChannelSettings ch={ch} sources={sources} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+        {cfg && <ChannelSettings ch={ch} sources={sources} me={me} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       </section>
     );
 
@@ -936,7 +936,7 @@ export function ChannelPanel({ ch, fps, format, me, sources, clips, solo, onSolo
         </>,
       )}
       {edit && <Editor item={edit} clip={clips.find((c) => c.id === edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={(it) => void savePlaylist(items.map((x) => (x.id === it.id ? it : x)))} />}
-      {cfg && <ChannelSettings ch={ch} sources={sources} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+      {cfg && <ChannelSettings ch={ch} sources={sources} me={me} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       {rowAt && rowIt && (
         <RowMenu
           x={rowAt.x}

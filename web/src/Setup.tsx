@@ -1,16 +1,18 @@
-// Le réglage des voies : la fenêtre d'une voie (type, source) et la page « Canaux » des réglages du
-// Core (le nombre de voies, puis l'image de chaque voie, les sorties d'un player (plusieurs, prises
-// dans le Core ; une sortie ne va qu'à un player) ou la source d'un recorder, et ce qui lui est permis : ses codecs, ses serveurs).
+// Le réglage des voies : la fenêtre d'une voie (type ; la source en lecture) et la page « Canaux »
+// des réglages du Core (le nombre de voies, puis l'image de chaque voie, les sorties d'un player ou
+// la source d'un recorder, en lecture : elles se choisissent dans le Core, Flux › Gestion des flux ;
+// et ce qui lui est permis : ses codecs, ses serveurs).
 // Le format et le son d'un player suivent ses clips. Rien ne change pendant la lecture ou
 // l'enregistrement ; ce qui n'est pas disponible n'est pas proposé.
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Film, HardDrive, Minus, Plus } from 'lucide-react';
-import { Dropdown, Modal, Segmented, t, type DropOption } from '@strata/ui';
+import { Modal, Segmented, t } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
 import { usePoll, useJsonState, useRepeat } from './poll';
 import { Ident } from './Channel';
-import { type AirState, type Channel, type Dest, type Kind, type Source, type Spec } from './types';
+import { OutputsRead, SourceRead } from './flows';
+import { type AirState, type Channel, type Dest, type Kind, type Me, type Source, type Spec } from './types';
 
 /** Les codecs d'enregistrement. */
 export const CODECS: [string, string][] = [
@@ -22,21 +24,6 @@ export const CODECS: [string, string][] = [
 ];
 export const codecName = (id: string) => t(CODECS.find((c) => c[0] === id)?.[1] ?? id);
 
-
-const kindLabel = (k: string) => (k === 'sdi' ? 'SDI' : k === 'ndi' ? 'NDI' : k === '2110' ? 'ST 2110' : k === 'stream' ? t('Streams') : k.toUpperCase());
-
-/** Une source qu'un recorder peut prendre : encodée par le Core (son relais), branchée. Plusieurs
- * recorders peuvent prendre la même. */
-const recordable = (s: Source) => s.relay && !s.disconnected;
-
-/** Les sources proposées : celles qu'on peut enregistrer (la source prise, même partie, reste
- * montrée comme valeur). */
-function sourceOptions(sources: Source[], cur: string): DropOption[] {
-  const ok = sources.filter(recordable);
-  const now = sources.find((s) => s.key === cur);
-  const kept = cur && !ok.some((s) => s.key === cur) ? [{ value: cur, label: now?.label ?? cur }] : [];
-  return [{ value: '', label: '—' }, ...kept, ...ok.map((s) => ({ value: s.key, label: s.label, group: kindLabel(s.kind) }))];
-}
 
 /** Plusieurs choix à cocher dans une liste déroulante : le bouton dit ce qui est coché (au moins
  * `min`), « Tout » quand tout l'est (`all`). Coché tout de suite, envoyé ensuite (`onChange` :
@@ -122,12 +109,14 @@ function MultiPick({ icon, groups, value, onChange, disabled, min = 1, all: sayA
 export function ChannelSettings({
   ch,
   sources,
+  me,
   canSetup,
   busy,
   onClose,
 }: {
   ch: Channel;
   sources: Source[];
+  me: Me;
   profiles?: Spec[];
   canSetup: boolean;
   canRecord?: boolean;
@@ -135,12 +124,10 @@ export function ChannelSettings({
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<Kind>(ch.kind);
-  const [source, setSource] = useState(ch.source);
   const player = kind === 'player';
   const save = async () => {
     const patch: Record<string, unknown> = {};
     if (kind !== ch.kind) patch.kind = kind;
-    if (!player && source !== ch.source) patch.source = source;
     try {
       if (Object.keys(patch).length) await api('PUT', `/api/channels/${ch.id}`, patch);
       onClose();
@@ -179,7 +166,7 @@ export function ChannelSettings({
         {!player && (
           <div>
             <span className="st-field-label">{t('Source')}</span>
-            <Dropdown value={source} options={sourceOptions(sources, ch.source)} onChange={setSource} disabled={!canSetup || busy} />
+            <SourceRead value={ch.source} sources={sources} cockpit={me.cockpit} app={me.app ?? 'air'} input={ch.id} />
           </div>
         )}
       </div>
@@ -235,15 +222,8 @@ interface Output {
   enabled: boolean;
 }
 
-/** Les sorties qu'un player peut prendre, par type : libres et en marche, ou les siennes. */
-function outputGroups(outs: Output[], ch: string): { name: string; list: [string, string][] }[] {
-  const mine = outs.filter((o) => o.channel === ch || (!o.channel && o.enabled));
-  const kinds = [...new Set(mine.map((o) => o.kind))];
-  return kinds.map((k) => ({ name: kindLabel(k), list: mine.filter((o) => o.kind === k).map((o): [string, string] => [o.id, o.name]) }));
-}
-
 /** La page « Canaux » (dans les réglages du Core) : le nombre de voies, puis chaque voie. */
-export function ChannelsPage() {
+export function ChannelsPage({ me }: { me: Me }) {
   const [setup, setSetup] = useState<Setup | null>(null);
   useEffect(() => {
     api<Setup>('GET', '/api/setup').then(setSetup).catch(report);
@@ -260,10 +240,6 @@ export function ChannelsPage() {
   const loadOuts = () => api<{ managed: boolean; outputs: Output[] }>('GET', '/api/outputs').then(setOuts);
   useRepeat('outputs', 3000, loadOuts);
   const put = (ch: Channel, patch: object) => api('PUT', `/api/channels/${ch.id}`, patch).catch(report);
-  const setOutputs = (ch: Channel, outputs: string[]) =>
-    api('PUT', `/api/channels/${ch.id}/output`, { outputs })
-      .catch(report)
-      .finally(() => void loadOuts().catch(() => undefined));
   // Tout permis : rien à retenir.
   const allowed = (next: string[], all: string[]) => (all.every((x) => next.includes(x)) ? [] : all.filter((x) => next.includes(x)));
   // Les changements de ce qui est permis partent l'un après l'autre (cochés vite, dans l'ordre).
@@ -312,7 +288,7 @@ export function ChannelsPage() {
         // Les serveurs de stockage permis à Air.
         const servers = (ch.destinations ?? []).filter((d) => d.kind !== 'air');
         const allServers = servers.map((d) => d.id);
-        const mine = outs?.outputs.filter((o) => o.channel === ch.id).map((o) => o.id) ?? [];
+        const mine = outs?.managed ? outs.outputs.filter((o) => o.channel === ch.id) : dests.filter((d) => d.usedBy === ch.id);
         return (
           <section key={ch.id} className={`air-chline${busy ? ' busy' : ''}`}>
             <div className="air-chcap">
@@ -329,15 +305,7 @@ export function ChannelsPage() {
                 { value: 'recorder', label: 'Rec', disabled: busy },
               ]}
             />
-            {player ? (
-              outs?.managed ? (
-                <MultiPick groups={outputGroups(outs.outputs, ch.id)} value={mine} min={0} all={false} onChange={(next) => putInOrder(ch, next, setOutputs)} disabled={busy} />
-              ) : (
-                <span>{dests.filter((d) => d.usedBy === ch.id).map((d) => d.name).join(', ') || '—'}</span>
-              )
-            ) : (
-              <Dropdown value={ch.source} options={sourceOptions(sources, ch.source)} onChange={(v) => void put(ch, { source: v })} disabled={busy} />
-            )}
+            {player ? <OutputsRead outputs={mine} cockpit={me.cockpit} /> : <SourceRead value={ch.source} sources={sources} cockpit={me.cockpit} app={me.app ?? 'air'} input={ch.id} />}
             {player ? (
               <span />
             ) : (

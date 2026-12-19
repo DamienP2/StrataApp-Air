@@ -366,6 +366,7 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
         "timezone": tz,
         "now": clips::now_ms(),
         "cockpit": headers.get("x-strata-cockpit").and_then(|v| v.to_str().ok()),
+        "app": s.app_id,
     }))
 }
 

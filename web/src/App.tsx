@@ -66,7 +66,7 @@ function Embedded({ me }: { me: Me }) {
     setLang((me.user.lang || 'fr') as 'fr' | 'en');
     if (me.user.theme) setTheme(me.user.theme as ThemePref);
   }, [me.user.lang, me.user.theme]);
-  return <ChannelsPage />;
+  return <ChannelsPage me={me} />;
 }
 
 function Main({ me }: { me: Me }) {

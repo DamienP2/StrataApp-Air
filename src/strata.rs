@@ -47,8 +47,8 @@ async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
     Json(json!({ "channels": l }))
 }
 
-/// Les recorders, chacun avec sa source du Core (la même que dans la fenêtre de la voie) : le Core
-/// la montre et la change (Réglages › Air › Flux). Une voie qui enregistre ne change pas de source.
+/// Les recorders, chacun avec sa source du Core : seul le Core la choisit (Flux › Gestion des
+/// flux) ; Air la montre en lecture. Une voie qui enregistre ne change pas de source.
 async fn inputs(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     admin(&me)?;
     let l: Vec<Value> = s
@@ -168,9 +168,6 @@ fn doc(s: &App, fr: bool) -> Value {
             "icon": "monitor-play",
             // L'image et les réglages de chaque voie : la page d'Air, montrée dans l'onglet du Core.
             "page": "/canaux?embed=1",
-            // La page règle aussi les sources des recorders et les sorties des players : pas
-            // d'onglet Flux dans le Core.
-            "flows": true,
             // Les profils des recorders, pour que le Core dise qui s'en sert (la page les règle).
             "cards": [{
                 "title": w("Recording", "Enregistrement"),

@@ -29,6 +29,7 @@ export const fr: Record<string, string> = {
   Type: 'Type',
   Output: 'Sortie',
   Source: 'Source',
+  'Flow management': 'Gestion des flux',
   'No output': 'Aucune sortie',
   Streams: 'Flux réseau',
   'cannot be recorded': 'non enregistrable',

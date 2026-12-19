@@ -180,23 +180,22 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 
 - *Réglages › Air › Canaux* : le nombre de voies (1 à 8 ; on ne retire pas une voie qui lit ou
   enregistre) ; puis l'image de chaque voie, son type, et :
-  - un player : **ses sorties**, plusieurs à la fois (SDI, NDI, ST 2110…, le même flux vers
-    chacune), à cocher parmi celles du serveur qu'Air sait alimenter, libres et en marche (celles
-    d'une autre appli, d'un autre player ou où le Core envoie une source ne sont pas proposées).
-    Air les fait prendre par le Core (`PUT /api/apps/air/outputs` depuis la machine) ; une sortie
-    ne va qu'à un player. Un Core qui ne le permet pas : les sorties sont seulement montrées
-    (elles se règlent dans son onglet Flux) ;
-  - un recorder : **sa source**, parmi celles que le Core encode (les autres ne sont pas
-    proposées) ; plusieurs recorders peuvent prendre la même ; et ce qui lui est **permis** : ses
-    profils et codecs, ses serveurs de stockage (deux listes à cocher, au moins un de chaque).
+  - un player : **ses sorties** (SDI, NDI, ST 2110…, le même flux vers chacune ; une sortie ne va
+    qu'à un player), en lecture ;
+  - un recorder : **sa source** (logo, nom, pastille), en lecture ; et ce qui lui est **permis** :
+    ses profils et codecs, ses serveurs de stockage (deux listes à cocher, au moins un de chaque).
 
-  Rien ne change pendant la lecture ou l'enregistrement. La page règle les entrées et les sorties
-  d'Air (`"flows": true`) : le Core n'a plus d'onglet Flux pour Air. Sur un poste, Air montre les
-  voies des régies du poste. Air y déclare les profils de ses recorders (champ `profile`) :
-  *Production › Profils* les dit « Utilisé par » Air. Le Core lit aussi la source de chaque recorder
-  (`/strata/inputs`) et les players (`/strata/outputs` : un canal par player, `Player A`…).
+  Les sources et les sorties se choisissent **seulement dans le Core** (*Flux › Gestion des flux*) :
+  à côté de chacune, un lien `…` mène à sa ligne (`<Core>/reglages/flux/gestion/sorties/plugins#in:air/<voie>`
+  pour un recorder, `…/sorties/<2110|sdi|ndi|ip>#<sortie>` pour une sortie). La fenêtre d'une voie
+  montre de même la source d'un recorder. Le Core lit et change la source de chaque recorder
+  (`/strata/inputs`, refusé pendant l'enregistrement) et donne leurs sorties aux players
+  (`/strata/outputs` : un canal par player, `Player A`…) ; *Réglages › Air › Flux* les montre.
+  Rien ne change pendant la lecture ou l'enregistrement. Sur un poste, Air montre les voies des
+  régies du poste. Air y déclare les profils de ses recorders (champ `profile`) : *Production ›
+  Profils* les dit « Utilisé par » Air.
 - *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
-  enregistrer, choisir les destinations et les profils, changer le type et la source, gérer les
+  enregistrer, choisir les destinations et les profils, changer le type des voies, gérer les
   clips, et chaque voie).
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
 - *Réglages › Air › Stockage* : le disque des clips et sa limite ; les serveurs où envoyer les

@@ -185,7 +185,7 @@ name = "Choisir les destinations et les profils"
 [[rights]]
 id = "air.setup"
 group = "Air"
-name = "Changer le type et la source"
+name = "Changer le type des voies"
 
 [[rights]]
 id = "air.clips"
