@@ -1,14 +1,15 @@
 // Maquette : l'écran d'Air (quatre players, deux recorders) avec la disposition validée pour la
-// régie, habillée avec les composants de Strata et le CSS d'Air. Tout est simulé dans la page :
-// données fictives, aucune requête.
+// régie. Les colonnes, les fenêtres et le CSS sont ceux de l'appli (web/src/cols) : la maquette ne
+// fait que les nourrir de données fictives (web/maquettes/air/store.ts), sans aucune requête.
 // Construite par docs/maquettes/build-air.mjs en un seul fichier : docs/maquettes/air.html.
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@strata/ui/styles.css';
 import '../src/air.css';
-import './air/air.css';
-import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
-import { ContextMenuHost, DialogHost, ServerClock, Toasts, TopBar, UserMenu, addTranslations, installEscape, installTooltips, setLang, setTheme } from '@strata/ui';
+import '../src/cols/cols.css';
+import { Moon, Sun } from 'lucide-react';
+import { ContextMenuHost, DialogHost, ServerClock, Toasts, TopBar, UserMenu, addTranslations, installEscape, installTooltips, setLang, setTheme, t } from '@strata/ui';
+import { Rail, SoloBar as SoloView, VIEWS } from '../src/cols/parts';
 import { fr } from '../src/fr';
 import { PlayerCol } from './air/Player';
 import { RecorderCol } from './air/Recorder';
@@ -24,13 +25,6 @@ installTooltips();
 installEscape();
 
 const COLS = ['pA', 'pB', 'pC', 'pD', 'rA', 'rB'];
-// Les vues d'Air, dans le rail à gauche (comme l'appli).
-const VIEWS: [View, string, typeof LayoutDashboard][] = [
-  ['all', 'Tout', LayoutDashboard],
-  ['players', 'Players', SquarePlay],
-  ['recs', 'Recorders', CircleDot],
-  ['clips', 'Enregistrements', Film],
-];
 const shownOf = (view: View) => (view === 'clips' ? [] : COLS.filter((c) => view === 'all' || (view === 'players') === (c[0] === 'p')));
 
 const column = (c: string, large = false) => (c[0] === 'p' ? <PlayerCol key={c} id={c[1]} large={large} /> : <RecorderCol key={c} id={c[1]} large={large} />);
@@ -82,7 +76,7 @@ function useKeys() {
     addEventListener('keydown', key);
     // Un clic hors d'une colonne (et hors d'un menu ou d'une fenêtre) : plus de colonne choisie.
     const down = (e: PointerEvent) => {
-      if (!(e.target as Element | null)?.closest('.mq-col, .st-modal, .st-ctx-menu, .st-menu, .st-topbar, .air-rail')) setUi({ sel: null });
+      if (!(e.target as Element | null)?.closest('.ax-col, .st-modal, .st-ctx-menu, .st-menu, .st-topbar, .air-rail')) setUi({ sel: null });
     };
     document.addEventListener('pointerdown', down);
     return () => {
@@ -96,16 +90,7 @@ function useKeys() {
 function SoloBar() {
   const solo = useAir((s) => s.solo);
   const vol = useAir((s) => s.phones);
-  return (
-    <div className="air-solo">
-      <Headphones size={14} />
-      <b className={solo?.[0] === 'r' ? 'mq-solo-r' : ''}>{solo ? solo[1] : '–'}</b>
-      <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label="Casque" title={`${Math.round(vol * 100)} %`} onChange={(e) => setUi({ phones: Number(e.target.value) })} />
-      <button type="button" className="air-clear-solo" disabled={!solo} onClick={() => setUi({ solo: null })}>
-        CLEAR SOLO
-      </button>
-    </div>
-  );
+  return <SoloView letter={solo ? solo[1] : null} recorder={solo?.[0] === 'r'} vol={vol} onVol={(v) => setUi({ phones: v })} onClear={() => setUi({ solo: null })} />;
 }
 
 function App() {
@@ -115,7 +100,7 @@ function App() {
   useKeys();
   const shown = shownOf(view);
   return (
-    <div className="air mq-air">
+    <div className="air">
       <TopBar
         module="Air"
         end={
@@ -126,7 +111,7 @@ function App() {
             <button
               type="button"
               className="st-icon-btn ghost"
-              title="Thème"
+              title={t('Theme')}
               onClick={() => {
                 const next = theme === 'dark' ? 'light' : 'dark';
                 setTheme(next);
@@ -139,17 +124,11 @@ function App() {
           </>
         }
       >
-        <div className="air-title">{VIEWS.find(([v]) => v === view)?.[1]}</div>
+        <div className="air-title">{t(VIEWS.find(([v]) => v === view)?.[1] ?? '')}</div>
       </TopBar>
       <div className="air-shell">
-        <nav className="air-rail">
-          {VIEWS.map(([v, label, Icon]) => (
-            <button key={v} type="button" className={view === v ? 'on' : ''} aria-current={view === v || undefined} aria-label={label} title={label} onClick={() => setUi({ view: v, sel: null })}>
-              <Icon size={18} />
-            </button>
-          ))}
-        </nav>
-        {view === 'clips' ? <ClipsView /> : <main className={`mq-grid v-${view}`}>{shown.map((c) => column(c))}</main>}
+        <Rail view={view} onView={(v) => setUi({ view: v, sel: null })} label={t} />
+        {view === 'clips' ? <ClipsView /> : <main className={`ax-grid v-${view}`}>{shown.map((c) => column(c))}</main>}
       </div>
       {big && (
         <div className="air-big" onMouseDown={(e) => e.target === e.currentTarget && setUi({ big: null })}>

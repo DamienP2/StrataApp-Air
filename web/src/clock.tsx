@@ -5,6 +5,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ServerClock as Clock, t } from '@strata/ui';
 import { api } from './api';
 
+/** L'écart avec l'heure du serveur (mesuré par ServerClock). */
+let skew = 0;
+/** L'heure du serveur (ms). */
+export const serverNow = () => Date.now() + skew;
+
 export function ServerClock({ name }: { name: string }) {
   const offset = useRef(0);
   const [tz, setTz] = useState<string | undefined>(undefined);
@@ -17,7 +22,7 @@ export function ServerClock({ name }: { name: string }) {
         const me = await api<{ now?: number; timezone?: string | null }>('GET', '/api/me');
         const t1 = Date.now();
         if (!alive) return;
-        if (me.now) offset.current = me.now - (t0 + t1) / 2;
+        if (me.now) skew = offset.current = me.now - (t0 + t1) / 2;
         if (me.timezone) setTz(me.timezone);
       } catch {
         /* l'heure du navigateur en attendant */

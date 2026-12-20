@@ -52,7 +52,13 @@ async function check(id, f) {
   }
 }
 const shot = (n) => p.screenshot({ path: join(shots, n) });
-const col = (id) => p.locator('section.ax-col').filter({ has: p.locator('.air-letter', { hasText: new RegExp(`^${id}$`) }) });
+const col = (id) => p.locator(`section.ax-col[data-ch="${id}"]`);
+// Le menu de la voie : un clic sur sa lettre.
+const chMenu = async (id, label) => {
+  await col(id).locator('.ax-head .air-id').click();
+  await p.locator('.st-ctx-menu').waitFor();
+  if (label) await p.locator('.st-ctx-menu .st-menu-item', { hasText: label }).click();
+};
 const rows = (id) => col(id).locator('.ax-list > .air-row');
 const until = async (f, ms = 8000) => {
   const end = Date.now() + ms;
@@ -74,7 +80,9 @@ await check('A1 barre du haut', async () => {
   if (!(await p.locator('.air-title').innerText()).trim()) throw new Error('titre');
 });
 await check('A3 alerte MXL', async () => {
-  await p.locator('.air-warn').waitFor();
+  const w = p.locator('.st-topbar .air-warn-ico');
+  await w.waitFor();
+  if (!/MXL/.test(await w.getAttribute('title'))) throw new Error('titre');
 });
 await check('A2 rail des vues', async () => {
   const n = async () => p.locator('section.ax-col').count();
@@ -164,6 +172,8 @@ await check('P16 glisser-déposer sur la fenêtre', async () => {
 });
 await check('P16 source Clips : Air, LiveCut, MAM, plusieurs, double clic', async () => {
   await col('B').locator('.ax-bar2 .ax-link').click();
+  await p.locator('.ax-br-srv .st-dd-btn').click();
+  await p.locator('.st-dd-menu, .st-dd-list, [role="listbox"]').last().getByText('Clips', { exact: true }).click();
   await p.locator('.st-modal .st-seg, .st-modal .st-segmented').first().waitFor();
   await p.locator('.ax-br-row.clip', { hasText: 'Meteo' }).first().dblclick();
   await until(async () => (await rows('B').count()) === 1, 10000);
@@ -176,17 +186,17 @@ await check('P12 lignes : vignette, nom, mode, durée', async () => {
   if (!/Generique_20H/.test(await r.locator('.nm').innerText())) throw new Error(await r.innerText());
   await r.locator('.air-tag').waitFor();
 });
-await check('P12 mode : NEXT → LOOP au clic', async () => {
+await check('P12 mode : son menu (NEXT, LOOP, CUE, STOP, HOLD)', async () => {
   const tag = rows('A').nth(1).locator('.air-tag');
-  const was = await tag.innerText();
-  const seen = [was];
-  for (let i = 0; i < 5; i++) {
-    const before = await tag.innerText();
+  for (const m of ['LOOP', 'HOLD', 'NEXT']) {
     await tag.click();
-    await until(async () => (await tag.innerText()) !== before);
-    seen.push(await tag.innerText());
+    const menu = p.locator('.st-ctx-menu');
+    await menu.waitFor();
+    const txt = await menu.innerText();
+    for (const x of ['NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD']) if (!txt.includes(x)) throw new Error(txt);
+    await menu.locator('.st-menu-item', { hasText: m }).click();
+    await until(async () => (await tag.innerText()).trim() === m);
   }
-  if (seen.join(' ') !== `${was} ${['NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD', 'NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD'].slice(['NEXT', 'LOOP', 'CUE', 'STOP', 'HOLD'].indexOf(was) + 1).slice(0, 5).join(' ')}`) throw new Error(seen.join(' '));
 });
 await check('P13 double clic : charger ; K1 choisir ; K2 lecture', async () => {
   await rows('A').first().dblclick();
@@ -204,12 +214,40 @@ await check('K4 K : pause', async () => {
   await p.keyboard.press('k');
   await until(async () => /PAUSED/.test(await col('A').locator('.ax-meta-line .air-pill').innerText()));
 });
-await check('K6 I / O : points ; P8 clic droit efface', async () => {
-  const inTc = () => col('A').locator('.air-io .mk').first().locator('span').innerText();
+const itemA = async (k = 0) => {
+  const a = (await api('/api/state')).channels.find((c) => c.id === 'A');
+  return (a.tabs.find((x) => x.id === a.active) ?? a.tabs[0]).items[k];
+};
+await check('K6 I / O : points (clavier) ; P7 P8 Retaillage : IN / OUT, clic droit efface', async () => {
   await p.keyboard.press('i');
-  await until(async () => (await inTc()) !== '00:00:00:00');
-  await col('A').locator('.air-io .mk').first().click({ button: 'right' });
-  await until(async () => (await inTc()) === '00:00:00:00');
+  await until(async () => (await itemA()).inMs != null);
+  await until(async () => (await rows('A').first().locator('.ax-cut').getAttribute('class')).includes(' on'));
+  await col('A').locator('.ax-transport .ax-cut').click();
+  const tin = p.locator('.st-modal .ax-tcin').first();
+  await tin.waitFor();
+  if ((await tin.inputValue()) === '00:00:00:00') throw new Error('IN pas repris ' + JSON.stringify(await itemA()) + (await p.locator('.st-modal').innerText()).replace(/\n/g,' | '));
+  await p.locator('.st-modal .ax-tl .mk[data-mk="in"]').click({ button: 'right' });
+  await until(async () => (await tin.inputValue()) === '00:00:00:00');
+  // Glissé : OUT à la moitié.
+  const tl = await p.locator('.st-modal .ax-tl').boundingBox();
+  const out = await p.locator('.st-modal .ax-tl .mk[data-mk="out"]').boundingBox();
+  await p.mouse.move(out.x + out.width / 2, out.y + out.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(tl.x + tl.width / 2, tl.y + 8, { steps: 5 });
+  await p.mouse.up();
+  await p.locator('.st-modal button[type="submit"]').click();
+  await until(async () => {
+    const it = await itemA();
+    return it.inMs == null && it.outMs != null && it.outMs < it.durMs;
+  });
+  await until(async () => (await rows('A').first().locator('.ax-cut').getAttribute('class')).includes(' on'));
+  // Les boutons Aller au IN / OUT, Mark IN / OUT ; Réinitialiser.
+  await rows('A').first().locator('.ax-cut').click();
+  await p.locator('.st-modal .ax-trim-ctl .st-btn').last().click();
+  await p.locator('.st-modal .ax-trim-marks .st-btn').first().click();
+  await p.locator('.st-modal footer .st-btn.ghost').click();
+  await p.locator('.st-modal button[type="submit"]').click();
+  await until(async () => (await itemA()).outMs == null);
 });
 await check('P6 barre : clic place la lecture', async () => {
   const bar = col('A').locator('.air-bar').first();
@@ -218,7 +256,7 @@ await check('P6 barre : clic place la lecture', async () => {
   await p.waitForTimeout(400);
 });
 await check('K3 flèche : suivant', async () => {
-  await col('A').click({ position: { x: 20, y: 10 } });
+  await col('A').locator('.ax-meta-line').click();
   await p.keyboard.press('ArrowRight');
   await until(async () => (await rows('A').nth(1).getAttribute('class')).includes('cur'));
 });
@@ -232,26 +270,45 @@ await check('P9 transport : stop, lecture, précédent', async () => {
 await check('P4 clic droit sur l’image : Décharger', async () => {
   await col('A').locator('.ax-transport .ax-stop').click();
   await p.waitForTimeout(300);
-  await col('A').locator('.air-video').click({ button: 'right' });
+  await col('A').locator('.ax-screen').click({ button: 'right' });
   await p.locator('.st-ctx-menu').waitFor();
   await p.keyboard.press('Escape');
 });
 await check('P15 Retaillage (ciseaux) : la fenêtre IN / OUT', async () => {
-  await rows('A').first().locator('.ax-acts button[aria-label]').nth(0).click();
-  await p.locator('.st-modal').waitFor();
+  await rows('A').first().locator('.ax-acts .ax-cut').click();
+  await p.locator('.st-modal .ax-trim').waitFor();
   await p.waitForTimeout(800);
   await shot('07-retaillage.png');
   await p.keyboard.press('Escape');
   await p.locator('.st-modal').waitFor({ state: 'detached' });
 });
-await check('P13 menu de ligne : modes, Modifier, Remplacer, Déplacer vers, Supprimer', async () => {
-  await rows('A').nth(2).locator('.ax-acts button').nth(2).click();
-  const m = p.locator('.air-rowmenu, .st-ctx-menu, .rm').last();
+await check('P13 menu de ligne (« … ») : Lecture, Charger, Retaillage, Modifier, Monter, Descendre, Dupliquer, Remplacer, Déplacer vers, Retirer', async () => {
+  await rows('A').nth(2).locator('.ax-acts .ax-more').click();
+  const m = p.locator('.st-ctx-menu');
   await m.waitFor();
   const txt = await m.innerText();
-  for (const w of [/Modifier/, /Remplacer/, /Déplacer/, /Supprimer/]) if (!w.test(txt)) throw new Error(txt);
+  for (const w of [/Lecture/, /Charger/, /Retaillage/, /Modifier/, /Monter/, /Descendre/, /Dupliquer/, /Remplacer/, /Déplacer/, /Retirer/]) if (!w.test(txt)) throw new Error(w + ' ' + txt.replace(/\n/g, ' | '));
   await shot('08-menu-ligne.png');
+  await m.locator('.st-menu-item', { hasText: 'Déplacer' }).click();
+  await p.locator('.st-ctx-menu').getByText('Player B').waitFor();
   await p.keyboard.press('Escape');
+});
+await check('P15 Modifier… (son, nom : la fenêtre de montage)', async () => {
+  await rows('A').first().click({ button: 'right' });
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Modifier' }).click();
+  await p.locator('.st-modal').waitFor();
+  await p.keyboard.press('Escape');
+  await p.locator('.st-modal').waitFor({ state: 'detached' });
+});
+await check('P13 Monter, Dupliquer', async () => {
+  const n = await rows('A').count();
+  const second = await rows('A').nth(1).locator('.nm').innerText();
+  await rows('A').nth(1).locator('.ax-more').click();
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Monter' }).click();
+  await until(async () => (await rows('A').first().locator('.nm').innerText()) === second);
+  await rows('A').first().locator('.ax-more').click();
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Dupliquer' }).click();
+  await until(async () => (await rows('A').count()) === n + 1);
 });
 await check('K9 Suppr : retirer l’élément choisi', async () => {
   const n = await rows('A').count();
@@ -259,25 +316,30 @@ await check('K9 Suppr : retirer l’élément choisi', async () => {
   await p.keyboard.press('Delete');
   await until(async () => (await rows('A').count()) === n - 1);
 });
+const tabsOf = (id) => col(id).locator('.ax-tabs button[role="tab"]');
 await check('P11 onglets : nouvelle playlist, menu', async () => {
-  await col('A').locator('.air-pladd').click();
-  await until(async () => (await col('A').locator('.air-pltab:not(.air-pladd)').count()) === 2);
-  await col('A').locator('.air-pltab:not(.air-pladd)').nth(1).click({ button: 'right' });
-  await p.locator('.st-ctx-menu').waitFor();
+  await col('A').locator('.ax-tabadd').click();
+  await until(async () => (await tabsOf('A').count()) === 2);
+  await tabsOf('A').nth(1).click({ button: 'right' });
+  const txt = await p.locator('.st-ctx-menu').innerText();
+  for (const w of [/Renommer/, /Dupliquer/, /Vider/, /Supprimer/]) if (!w.test(txt)) throw new Error(txt);
   await p.keyboard.press('Escape');
-  await col('A').locator('.air-pltab:not(.air-pladd)').first().click();
+  await tabsOf('A').first().click();
 });
 await check('P13 glisser une ligne vers un autre player', async () => {
   const n = await rows('B').count();
   await rows('A').nth(1).dragTo(col('B').locator('.ax-list'));
   await until(async () => (await rows('B').count()) === n + 1, 6000);
 });
-await check('P9 gang', async () => {
-  const g = col('A').locator('.ax-transport button[aria-label="Gang"]');
-  await g.click();
-  await until(async () => (await g.getAttribute('class')).includes(' on'));
-  await g.click();
-  await until(async () => !(await g.getAttribute('class')).includes(' on'));
+const gang = async (id) => (await api('/api/state')).channels.find((c) => c.id === id).gang;
+await check('P9 lien (gang) : menu de la voie', async () => {
+  await chMenu('A', 'Lien');
+  await until(async () => await gang('A'));
+  await p.waitForTimeout(1500);
+  await chMenu('A');
+  if (!/✓/.test(await p.locator('.st-ctx-menu').innerText())) throw new Error('coche ' + (await p.locator('.st-ctx-menu').innerText()).replace(/\n/g,' | '));
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Lien' }).click();
+  await until(async () => !(await gang('A')));
 });
 await check('K8 S : écoute ; A1 CLEAR SOLO', async () => {
   await p.keyboard.press('2');
@@ -285,29 +347,34 @@ await check('K8 S : écoute ; A1 CLEAR SOLO', async () => {
   await until(async () => (await p.locator('.air-solo b').innerText()) === 'B');
   await p.locator('.air-clear-solo').click();
 });
-await check('P14 vider la playlist', async () => {
-  await col('B').locator('.ax-bar2 .air-clear').click();
+await check('P14 vider la playlist (menu de l’onglet)', async () => {
+  await tabsOf('B').first().click({ button: 'right' });
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Vider' }).click();
   await p.locator('.st-modal').waitFor();
   await p.locator('.st-modal .st-btn.danger-solid').click();
   await until(async () => (await rows('B').count()) === 0);
 });
-await check('P10 réglages de la voie', async () => {
-  await col('A').locator('.air-gear').click();
+await check('P10 réglages de la voie, sa sortie (menu de la voie)', async () => {
+  await chMenu('A', 'Réglages');
   await p.locator('.st-modal').waitFor();
+  if (!/sortie/i.test(await p.locator('.st-modal').innerText())) throw new Error('sortie ' + (await p.locator('.st-modal').innerText()).replace(/\n/g,' | '));
+  await p.keyboard.press('Escape');
+  await col('A').locator('.ax-head').click({ button: 'right' });
+  await p.locator('.st-ctx-menu').waitFor();
   await p.keyboard.press('Escape');
 });
 
 // ---------- Recorder ----------
 await check('R4 profil d’enregistrement : codec, conteneur, son en lecture', async () => {
   const e = col('E');
-  await e.locator('.ax-form .st-dd-btn').first().click();
+  await e.locator('.ax-form .st-dd-btn').nth(1).click();
   await p.getByText('XDCAM HD 50', { exact: true }).last().click();
   await until(async () => /MXF/.test(await e.locator('.ax-spec').innerText()));
   if (!/PCM 24 bits · 8 canaux/.test(await e.locator('.ax-spec').innerText())) throw new Error(await e.locator('.ax-spec').innerText());
 });
 await check('R4 serveurs de fichiers : ceux de l’envoi (pas ceux de la lecture)', async () => {
   const e = col('E');
-  await e.locator('.rd-add').click();
+  await e.locator('.ax-form .ax-dd').click();
   const pp = p.locator('.pp');
   await pp.waitFor();
   const txt = await pp.innerText();
@@ -316,16 +383,25 @@ await check('R4 serveurs de fichiers : ceux de l’envoi (pas ceux de la lecture
   await p.waitForTimeout(600);
   await shot('09-recorder-serveurs.png');
   await p.keyboard.press('Escape');
-  await until(async () => /SAN 02/.test(await e.locator('.ax-pair').innerText()));
+  await until(async () => /SAN 02/.test(await e.locator('.ax-form .ax-dd').innerText()));
+  if (!/libres/.test(await e.locator('.ax-free').innerText())) throw new Error('place');
+});
+await check('R2 source vidéo (liste)', async () => {
+  const e = col('E');
+  await e.locator('.ax-form .st-dd-btn').first().click();
+  await p.locator('.st-dd-menu, .st-dd-list, [role="listbox"]').last().getByText('SDI 02 · Concert').click();
+  await until(async () => (await api('/api/state')).channels.find((c) => c.id === 'E').source === 'sdi/c0/2');
+  await until(async () => /READY/.test(await e.locator('.ax-meta-line .air-pill').innerText()));
 });
 await check('R5 nom de la prise', async () => {
-  const i = col('E').locator('.ax-form .air-name');
+  const i = col('E').locator('.ax-form .ax-input');
   await i.fill('Plateau_001');
   await i.press('Enter');
   await until(async () => (await api('/api/state')).channels.find((c) => c.id === 'E').name === 'Plateau_001');
 });
-await check('R6 programmation', async () => {
-  await col('E').locator('.ax-transport .air-btn.sq').nth(2).click();
+await check('R6 REC ; programmation (menu de la voie)', async () => {
+  if (!/REC/.test(await col('E').locator('.ax-transport .ax-rec').innerText())) throw new Error('REC');
+  await chMenu('E', 'Programmation');
   await p.locator('.st-modal .air-sch').waitFor();
   await p.keyboard.press('Escape');
 });
@@ -343,7 +419,7 @@ await shot('10-recorders.png');
 
 // ---------- Coquille ----------
 await check('A5 une voie en grand, Échap', async () => {
-  await col('A').locator('.air-expand').click();
+  await col('A').locator('.ax-full').click();
   await p.locator('.air-big .ax-col.large').waitFor();
   await p.waitForTimeout(400);
   await shot('11-grand.png');
@@ -355,11 +431,22 @@ await check('A6 clic hors d’une voie', async () => {
   await p.locator('.air-topbar, .st-topbar').first().click({ position: { x: 400, y: 10 } });
   await until(async () => !(await col('A').getAttribute('class')).includes('sel'));
 });
-await check('C1 Enregistrements', async () => {
+await check('C1 Enregistrements : grille, recherche, jour, menu, renommer, supprimer', async () => {
   await p.locator('.air-rail button').nth(3).click();
   await p.locator('.air-clips').waitFor();
   await p.waitForTimeout(500);
   await shot('12-enregistrements.png');
+  await p.locator('.air-cl-bar .ax-ib').click();
+  await p.locator('.st-ctx-menu').waitFor();
+  await p.keyboard.press('Escape');
+  await p.locator('.ax-cl-act .st-icon-btn').click();
+  const txt = await p.locator('.st-ctx-menu').innerText();
+  for (const w of [/Lecture/, /Envoyer/, /Télécharger/]) if (!w.test(txt)) throw new Error(txt);
+  await p.keyboard.press('Escape');
+  if (!/Renommer/.test(await p.locator('.ax-cl-act').innerText())) throw new Error('renommer');
+  await p.locator('.air-cl-bar .ax-search input').fill('zzz');
+  await p.locator('.air-clips .st-empty').waitFor();
+  await p.locator('.air-cl-bar .ax-search input').fill('');
   await p.locator('.air-rail button').nth(0).click();
 });
 await check('A8 page Canaux', async () => {

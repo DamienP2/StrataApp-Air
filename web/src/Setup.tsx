@@ -64,7 +64,7 @@ function MultiPick({ icon, groups, value, onChange, disabled, min = 1, all: sayA
   }, [disabled]);
   const all = groups.flatMap((g) => g.list);
   const names = all.filter(([id]) => on.includes(id)).map(([, n]) => n);
-  const label = !names.length ? '—' : sayAll && names.length === all.length ? t('All') : names.join(', ');
+  const label = !names.length ? t('None') : sayAll && names.length === all.length ? t('All') : names.join(', ');
   const open = () => {
     const r = btn.current?.getBoundingClientRect();
     if (!r || at) return setAt(null);
@@ -108,6 +108,7 @@ function MultiPick({ icon, groups, value, onChange, disabled, min = 1, all: sayA
 /** La fenêtre de réglage d'une voie. */
 export function ChannelSettings({
   ch,
+  letter,
   sources,
   me,
   canSetup,
@@ -115,6 +116,8 @@ export function ChannelSettings({
   onClose,
 }: {
   ch: Channel;
+  /** Sa lettre à l'écran. */
+  letter?: string;
   sources: Source[];
   me: Me;
   profiles?: Spec[];
@@ -125,6 +128,19 @@ export function ChannelSettings({
 }) {
   const [kind, setKind] = useState<Kind>(ch.kind);
   const player = kind === 'player';
+  // Les sorties d'un player (choisies dans le Core, Gestion des flux), en lecture.
+  const [outs, setOuts] = useState<{ id: string; name: string; enabled?: boolean }[] | null>(null);
+  useEffect(() => {
+    if (ch.kind !== 'player') return;
+    let gone = false;
+    Promise.all([api<{ managed: boolean; outputs: Output[] }>('GET', '/api/outputs').catch(() => null), api<{ destinations: Dest[] }>('GET', '/api/destinations').catch(() => null)]).then(([o, d]) => {
+      if (gone) return;
+      setOuts(o?.managed ? o.outputs.filter((x) => x.channel === ch.id) : (d?.destinations ?? []).filter((x) => x.usedBy === ch.id));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [ch.id, ch.kind]);
   const save = async () => {
     const patch: Record<string, unknown> = {};
     if (kind !== ch.kind) patch.kind = kind;
@@ -137,7 +153,7 @@ export function ChannelSettings({
   };
   return (
     <Modal
-      title={t('Channel {id}', { id: ch.id })}
+      title={letter ? `${ch.kind === 'player' ? 'Player' : 'Recorder'} ${letter}` : t('Channel {id}', { id: ch.id })}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={
@@ -167,6 +183,12 @@ export function ChannelSettings({
           <div>
             <span className="st-field-label">{t('Source')}</span>
             <SourceRead value={ch.source} sources={sources} cockpit={me.cockpit} app={me.app ?? 'air'} input={ch.id} />
+          </div>
+        )}
+        {player && ch.kind === 'player' && (
+          <div>
+            <span className="st-field-label">{t('Output')}</span>
+            <OutputsRead outputs={outs ?? []} cockpit={me.cockpit} />
           </div>
         )}
       </div>

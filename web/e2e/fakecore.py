@@ -20,16 +20,24 @@ RUNTIME = {
         {"id": "pad", "name": "NAS 03 · PAD", "kind": "nfs", "address": "nas3:/pad", "health": H(2210e9, 6000e9)},
     ],
     "profiles": [
-        {"id": "xdcam", "kind": "video", "name": "XDCAM HD 50", "codec": "mpeg2video", "rate": 50, "container": "mxf", "size": "1920×1080", "fps": "50i", "audio": "pcm8"},
-        {"id": "proxy", "kind": "video", "name": "Proxy H.264", "codec": "h264", "rate": 5, "container": "mp4", "size": "1280×720", "fps": "50p", "audio": "aac"},
+        {"id": "xdcam", "kind": "video", "name": "XDCAM HD 50", "codec": "MPEG-2 4:2:2", "rate": 50, "container": "mxf", "size": "1920×1080", "fps": "50i", "audio": "pcm8"},
+        {"id": "prores-hq", "kind": "video", "name": "ProRes 422 HQ", "codec": "ProRes 422 HQ", "rate": 184, "container": "mov", "size": "1920×1080", "fps": "50i", "audio": "pcm2"},
+        {"id": "proxy", "kind": "video", "name": "Proxy H.264", "codec": "H.264", "rate": 5, "container": "mp4", "size": "1280×720", "fps": "50p", "audio": "aac"},
         {"id": "pcm8", "kind": "audio", "name": "PCM 8", "summary": "PCM 24 bits · 8 canaux"},
+        {"id": "pcm2", "kind": "audio", "name": "PCM 2", "summary": "PCM 24 bits · 2 canaux"},
         {"id": "aac", "kind": "audio", "name": "AAC", "summary": "AAC · 256 kb/s"},
     ],
 }
+# L'aperçu d'une source (un flux qu'Air lit pour l'image d'un recorder) : FAKE_PROXY_1, FAKE_PROXY_2
+# (ex. udp://127.0.0.1:5001) ; le domaine MXL : FAKE_MXL.
 SOURCES = [
     {"key": "sdi/c0/1", "label": "SDI 01 · Plateau", "kind": "sdi", "way": "in"},
     {"key": "sdi/c0/2", "label": "SDI 02 · Concert", "kind": "sdi", "way": "in"},
+    {"key": "sdi/c0/3", "label": "SDI 03 · Duplex Lyon", "kind": "sdi", "way": "in"},
 ]
+for i, src in enumerate(SOURCES):
+    if os.environ.get("FAKE_PROXY_%d" % (i + 1)):
+        src["proxy"] = os.environ["FAKE_PROXY_%d" % (i + 1)]
 JOBS = {}
 LOG = []
 
@@ -55,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); p = u.path; q = parse_qs(u.query)
         LOG.append("GET " + self.path)
-        if p == "/api/sources": return self.send(200, {"sources": SOURCES, "mxl": None})
+        if p == "/api/sources": return self.send(200, {"sources": SOURCES, "mxl": os.environ.get("FAKE_MXL") or None})
         if p == "/api/apps/air/runtime": return self.send(200, RUNTIME)
         if p == "/api/apps/air/outputs": return self.send(200, {"declared": True, "answers": True, "channels": [], "outputs": []})
         if p == "/api/apps/air/destinations": return self.send(200, {"destinations": []})

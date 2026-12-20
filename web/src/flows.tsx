@@ -52,7 +52,7 @@ export function SourceRead({ value, sources, cockpit, app, input }: { value: str
           <Dot tone={tone} />
         </>
       ) : (
-        <span className="air-flow-name">—</span>
+        <span className="air-flow-name">{t('None')}</span>
       )}
       <CoreLink cockpit={cockpit} path={inputPath(app, input)} />
     </span>
@@ -64,7 +64,7 @@ export function OutputsRead({ outputs, cockpit }: { outputs: { id: string; name:
   if (!outputs.length)
     return (
       <span className="air-flow">
-        <span className="air-flow-name">—</span>
+        <span className="air-flow-name">{t('None')}</span>
         <CoreLink cockpit={cockpit} path={outputPath()} />
       </span>
     );

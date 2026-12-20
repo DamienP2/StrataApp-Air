@@ -268,3 +268,15 @@ export function parseTc(s: string, fps: number): number | null {
   for (const x of p) sec = sec * 60 + x;
   return p.length <= 3 ? Math.round(sec * 1000) : null;
 }
+
+/** « 118:37:07 » : des heures, minutes et secondes. */
+export function hms(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 3600)}:${pad((s / 60) % 60)}:${pad(s % 60)}`;
+}
+
+/** « HD » (ou SD, UHD) d'un format « 1080i50 » ; vide s'il ne le dit pas. */
+export function quality(format?: string | null): string {
+  const h = Number(/(\d{3,4})[ip]/.exec(format ?? '')?.[1] ?? /\d+[x×](\d{3,4})/.exec(format ?? '')?.[1] ?? 0);
+  return !h ? '' : h >= 2160 ? 'UHD' : h >= 720 ? 'HD' : 'SD';
+}

@@ -1,9 +1,7 @@
 // Le glissé à l'image et au son, dans le navigateur (jamais sur la sortie) : une <video> de la copie
 // légère menée au point demandé, un seul seek à la fois (le dernier demandé gagne), et un grain du
 // son du clip à chaque déplacement, enchaîné sans craquement.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api';
-import { onPhones, phones } from './live';
+import { useCallback, useMemo, useRef } from 'react';
 
 const pending = new WeakMap<HTMLVideoElement, { sec: number; fast: boolean } | null>();
 
@@ -136,99 +134,4 @@ export function useScrub(clip: string, mix: React.RefObject<GainNode | null>, ba
     [blocks, mix],
   );
   return useMemo(() => ({ play, stop }), [play, stop]);
-}
-
-/**
- * Le IN / OUT glissé d'un player, vu et entendu au poste seulement : la copie légère du clip
- * (si elle est prête) par-dessus l'aperçu le temps du glissé, et son son au volume du casque.
- * `audible` : le son passe-t-il à cet instant (les points du son de l'élément).
- */
-export function usePeek(clip: string, audible: (ms: number) => boolean) {
-  const [ready, setReady] = useState(false);
-  const [warm, setWarm] = useState(false);
-  const asking = useRef(false);
-  const video = useRef<HTMLVideoElement>(null);
-  const active = useRef(false);
-  const lastMs = useRef<number | null>(null);
-  const mix = useRef<GainNode | null>(null);
-  const grain = useScrub(clip, mix);
-  const ok = useRef({ audible, clip, ready });
-  ok.current = { audible, clip, ready };
-  useEffect(() => {
-    setReady(false);
-    setWarm(false);
-  }, [clip]);
-  // Le son : au poste, au volume du casque.
-  useEffect(() => onPhones((v) => mix.current && (mix.current.gain.value = v)), []);
-  useEffect(
-    () => () => {
-      void (mix.current?.context as AudioContext | undefined)?.close();
-      mix.current = null;
-    },
-    [],
-  );
-  /** Le pointeur approche (ou prend) un point : la copie se prépare ; `gesture` : le son aussi. */
-  const prepare = useCallback(
-    (gesture?: boolean) => {
-      if (!clip) return;
-      setWarm(true);
-      if (gesture) {
-        if (!mix.current) {
-          const ctx = new AudioContext();
-          const g = ctx.createGain();
-          g.gain.value = phones();
-          g.connect(ctx.destination);
-          mix.current = g;
-        }
-        void (mix.current.context as AudioContext).resume();
-      }
-      if (ready || asking.current) return;
-      asking.current = true;
-      const id = clip;
-      api<{ ready: boolean }>('GET', `/api/clips/${id}/proxy`)
-        .then((p) => p.ready && id === ok.current.clip && setReady(true))
-        .catch(() => undefined)
-        .finally(() => (asking.current = false));
-    },
-    [clip, ready],
-  );
-  /** Montre et fait entendre `ms`. */
-  const show = useCallback(
-    (ms: number) => {
-      active.current = true;
-      if (ms === lastMs.current) return;
-      lastMs.current = ms;
-      // Sans copie prête : ni image ni son (le reste comme avant).
-      if (!ok.current.ready) return;
-      const v = video.current;
-      if (v) seekVideo(v, ms, true);
-      if (ok.current.audible(ms)) void grain.play(ms);
-      else grain.stop();
-    },
-    [grain],
-  );
-  /** Lâché : l'aperçu revient au player, le son s'arrête. */
-  const end = useCallback(() => {
-    active.current = false;
-    lastMs.current = null;
-    grain.stop();
-    if (video.current) video.current.style.visibility = 'hidden';
-  }, [grain]);
-  const el =
-    ready && warm ? (
-      <video
-        ref={video}
-        className="air-peek"
-        src={`/api/clips/${clip}/proxy.mp4`}
-        muted
-        preload="auto"
-        playsInline
-        style={{ visibility: 'hidden' }}
-        onLoadedData={(e) => active.current && lastMs.current != null && seekVideo(e.currentTarget, lastMs.current, true)}
-        onSeeked={(e) => {
-          if (active.current) e.currentTarget.style.visibility = 'visible';
-        }}
-      />
-    ) : null;
-  return { el, prepare, show, end };
 }

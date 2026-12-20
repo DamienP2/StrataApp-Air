@@ -1,185 +1,104 @@
-// Un recorder : moniteur de la source, temps enregistré, REC, puis réglages et prises.
-import { memo } from 'react';
-import { Disc, Ellipsis, HardDrive, SlidersHorizontal } from 'lucide-react';
-import { Dropdown, Empty, Field, TextInput, openContextMenu, promptDialog } from '@strata/ui';
+// Un recorder de la maquette : la colonne commune (web/src/cols/Recorder) sur les données simulées.
+import { Dropdown, TextInput, openContextMenu, promptDialog, t } from '@strata/ui';
+import { ColBody, Column } from '../../src/cols/parts';
+import { RecBottom, RecSettings, RecTop, Takes } from '../../src/cols/Recorder';
 import { PICS } from './pics';
-import { ColHead, Column, Monitor, SoloBtn } from './parts';
-import { PROFILES, REC_SERVERS, SOURCES, ext, go, hms, profileOf, rec, recMs, space, tc, tod, useAir, type Recorder } from './store';
+import { DemoHead, DemoMonitor } from './parts';
+import { PROFILES, REC_SERVERS, SOURCES, ext, go, hms, profileOf, rec, recMs, space, tc, tod, toggleSolo, useAir, type Recorder } from './store';
 
-function RecTop({ id }: { id: string }) {
+function RecTopOf({ id }: { id: string }) {
   const r = useAir((s) => s.recorders.find((x) => x.id === id)!);
   const now = useAir((s) => s.now);
+  const solo = useAir((s) => s.solo === `r${id}`);
   const src = SOURCES.find((s) => s.value === r.source);
   const sp = space(r, now);
   return (
-    <>
-      <Monitor pic={src?.pic} live seed={id.charCodeAt(0) + 40}>
-        {r.rec && <i className="dot on" />}
-      </Monitor>
-      <div className="mq-meta-line">
-        <b className="mq-clip">
-          {r.take}.{ext(r)}
-        </b>
-        <span className={`air-pill ${r.rec ? 'rec' : 'ready'}`}>
-          {r.rec && <i />}
-          {r.rec ? 'REC' : 'READY'}
-        </span>
-      </div>
-      <div className="mq-big">
-        <span className="mq-cap">Enregistré</span>
-        <span className={`mq-tc rec${r.rec ? ' on' : ''}`}>{tc(recMs(r, now))}</span>
-      </div>
-      <div className="mq-scrub">
-        <div className="air-bar mq-bar mq-cap-bar" title={`${go(sp.free)} libres`}>
-          <div className="done" style={{ width: `${(1 - sp.free / sp.total) * 100}%` }} />
-        </div>
-        <div className="mq-ticks" />
-      </div>
-      <div className="mq-pair">
-        <span>
-          <small>Source TC</small>
-          <b>{tod()}</b>
-        </span>
-        <span>
-          <small>Disponible ≈</small>
-          <b>{hms(sp.seconds)}</b>
-        </span>
-      </div>
-      <div className="mq-transport">
-        <button type="button" className={`air-btn rec mq-rec${r.rec ? ' on' : ''}`} onClick={() => rec.toggle(id)}>
-          <i />
-          {r.rec ? 'STOP' : 'REC'}
-        </button>
-        <SoloBtn col={`r${id}`} />
-        <button
-          type="button"
-          className={`mq-ib${r.tab === 'set' ? ' on' : ''}`}
-          title="Réglages"
-          onClick={(e) => {
-            rec.set(id, { tab: 'set' });
-            e.currentTarget.closest('.mq-col')?.querySelector('.mq-bottom')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }}
-        >
-          <SlidersHorizontal size={15} />
-        </button>
-      </div>
-    </>
-  );
-}
-
-function Settings({ r }: { r: Recorder }) {
-  const off = r.rec;
-  const set = (patch: Parameters<typeof rec.set>[1]) => rec.set(r.id, patch);
-  const prof = profileOf(r.profile);
-  return (
-    <div className="mq-form">
-      <Field label="Source vidéo" group>
-        <Dropdown value={r.source} options={SOURCES.map(({ value, label }) => ({ value, label }))} onChange={(v) => set({ source: v })} disabled={off} />
-      </Field>
-      <Field label="Nom de la prise">
-        <TextInput className="mq-input" value={r.take} disabled={off} onChange={(v) => set({ take: v.replace(/[\\/:*?"<>|]/g, '') })} />
-      </Field>
-      <Field label="Profil d'enregistrement" group>
-        <Dropdown value={r.profile} options={PROFILES.filter((p) => r.profiles.includes(p.value)).map((p) => ({ value: p.value, label: p.label, note: p.container }))} onChange={(v) => set({ profile: v })} disabled={off} />
-      </Field>
-      <dl className="mq-spec">
-        <dt>Codec</dt>
-        <dd>{prof.codec}</dd>
-        <dt>Conteneur</dt>
-        <dd>{prof.container}</dd>
-        <dt>Audio</dt>
-        <dd>{prof.audio}</dd>
-      </dl>
-      <Field label="Serveur de fichiers" group>
-        <Dropdown value={r.server} options={REC_SERVERS.map((s) => ({ value: s.value, label: s.label, note: go(s.free) }))} onChange={(v) => set({ server: v })} disabled={off} />
-      </Field>
-      <div className="mq-free">
-        <HardDrive size={14} />
-        <span className="grow" />
-        <FreeLeft r={r} />
-      </div>
-    </div>
+    <RecTop
+      monitor={
+        <DemoMonitor pic={src?.pic} live seed={id.charCodeAt(0) + 40}>
+          {r.rec && <i className="dot on" />}
+        </DemoMonitor>
+      }
+      name={`${r.take}.${ext(r)}`}
+      pill={r.rec ? ['REC', 'rec'] : ['READY', 'ready']}
+      recorded={<span className={`ax-tc rec${r.rec ? ' on' : ''}`}>{tc(recMs(r, now))}</span>}
+      used={1 - sp.free / sp.total}
+      usedTitle={`${go(sp.free)} libres`}
+      tcNow={<b>{tod()}</b>}
+      available={<b>{hms(sp.seconds)}</b>}
+      rec={r.rec}
+      onRec={() => rec.toggle(id)}
+      solo={solo}
+      onSolo={() => toggleSolo(`r${id}`)}
+      settingsOn={r.tab === 'set'}
+      onSettings={() => rec.set(id, { tab: 'set' })}
+      label={t}
+    />
   );
 }
 
 function FreeLeft({ r }: { r: Recorder }) {
   // Pendant l'enregistrement : relu à chaque seconde.
   useAir((s) => (r.rec ? Math.floor(s.now / 1000) : 0));
-  return <span>{go(space(r, performance.now()).free)} libres</span>;
-}
-
-function Takes({ r }: { r: Recorder }) {
-  if (!r.takes.length) return <Empty icon={Disc} text="Aucune prise" />;
-  return (
-    <div className="mq-list flat">
-      {r.takes.map((t) => (
-        <div key={t.id} className="air-row mq-row" onContextMenu={(e) => menu(e, r.id, t.id, t.name)}>
-          <span className="air-th mq-th">
-            <img src={PICS[t.pic]} alt="" draggable={false} />
-          </span>
-          <div className="mq-rinfo">
-            <span className="nm">{t.name}</span>
-            <span className="mq-sub">{tc(t.durMs)}</span>
-            <span className="mq-sub">{t.profile}</span>
-          </div>
-          <button type="button" className="mq-ib sm" title="Plus" onClick={(e) => menu(e, r.id, t.id, t.name)}>
-            <Ellipsis size={14} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+  return <>{go(space(r, performance.now()).free)} libres</>;
 }
 
 function menu(e: React.MouseEvent, rid: string, tid: number, name: string) {
-  e.preventDefault();
-  e.stopPropagation();
   openContextMenu(e, [
     {
-      label: 'Renommer',
+      label: t('Rename'),
       onClick: () =>
-        void promptDialog({ title: 'Renommer', value: name, confirm: 'Renommer' }).then((v) => {
+        void promptDialog({ title: t('Rename'), value: name, confirm: t('Rename') }).then((v) => {
           if (v?.trim()) rec.renameTake(rid, tid, v.trim());
         }),
     },
-    { label: 'Supprimer', danger: true, onClick: () => rec.removeTake(rid, tid) },
+    { label: t('Delete'), danger: true, onClick: () => rec.removeTake(rid, tid) },
   ]);
 }
 
-const RecBottom = memo(function RecBottom({ r }: { r: Recorder }) {
-  return (
-    <>
-      <div className="mq-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={r.tab === 'set'} className={r.tab === 'set' ? 'on' : ''} onClick={() => rec.set(r.id, { tab: 'set' })}>
-          Réglages
-        </button>
-        <button type="button" role="tab" aria-selected={r.tab === 'takes'} className={r.tab === 'takes' ? 'on' : ''} onClick={() => rec.set(r.id, { tab: 'takes' })}>
-          Prises <span className="mq-n">{r.takes.length}</span>
-        </button>
-      </div>
-      <div className="mq-pane">{r.tab === 'set' ? <Settings r={r} /> : <Takes r={r} />}</div>
-    </>
-  );
-});
-
 function RecBottomOf({ id }: { id: string }) {
   const r = useAir((s) => s.recorders.find((x) => x.id === id)!);
-  return <RecBottom r={r} />;
+  const off = r.rec;
+  const set = (patch: Parameters<typeof rec.set>[1]) => rec.set(r.id, patch);
+  const prof = profileOf(r.profile);
+  return (
+    <RecBottom
+      tab={r.tab}
+      onTab={(tab) => set({ tab })}
+      takes={r.takes.length}
+      settings={
+        <RecSettings
+          source={<Dropdown value={r.source} options={SOURCES.map(({ value, label }) => ({ value, label }))} onChange={(v) => set({ source: v })} disabled={off} />}
+          take={<TextInput className="ax-input" value={r.take} disabled={off} onChange={(v) => set({ take: v.replace(/[\\/:*?"<>|]/g, '') })} />}
+          profile={<Dropdown value={r.profile} options={PROFILES.filter((p) => r.profiles.includes(p.value)).map((p) => ({ value: p.value, label: p.label, note: p.container }))} onChange={(v) => set({ profile: v })} disabled={off} />}
+          spec={prof}
+          server={<Dropdown value={r.server} options={REC_SERVERS.map((s) => ({ value: s.value, label: s.label, note: go(s.free) }))} onChange={(v) => set({ server: v })} disabled={off} />}
+          free={<FreeLeft r={r} />}
+          label={t}
+        />
+      }
+      list={
+        <Takes
+          takes={r.takes.map((x) => ({ key: x.id, thumb: <img src={PICS[x.pic]} alt="" draggable={false} />, name: x.name, sub: tc(x.durMs), sub2: x.profile }))}
+          onMenu={(e, k) => {
+            const x = r.takes.find((y) => y.id === k);
+            if (x) menu(e, r.id, x.id, x.name);
+          }}
+          label={t}
+        />
+      }
+      label={t}
+    />
+  );
 }
 
 export function RecorderCol({ id, large }: { id: string; large?: boolean }) {
   const col = `r${id}`;
+  const sel = useAir((s) => s.sel === col);
   return (
-    <Column col={col} large={large} className="mq-rec">
-      <ColHead id={id} kind="recorder" col={col} large={large} />
-      <div className={large ? 'air-bbody' : 'mq-body'}>
-        <div className={`mq-top${large ? ' air-bl' : ''}`}>
-          <RecTop id={id} />
-        </div>
-        <div className={`mq-bottom${large ? ' air-br' : ''}`}>
-          <RecBottomOf id={id} />
-        </div>
-      </div>
+    <Column sel={sel} large={large} className="ax-rec" data-col={col} onPointerDown={() => useAir.setState({ sel: col })}>
+      <DemoHead id={id} kind="recorder" col={col} large={large} />
+      <ColBody large={large} top={<RecTopOf id={id} />} bottom={<RecBottomOf id={id} />} />
     </Column>
   );
 }

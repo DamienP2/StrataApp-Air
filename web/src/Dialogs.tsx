@@ -1,11 +1,12 @@
 // Les fenêtres d'Air : ajouter à une playlist (clips, LiveCut, MAM, serveurs de fichiers, import du
 // poste), programmer un recorder.
 import { useEffect, useRef, useState } from 'react';
-import { Dropdown, Empty, Modal, Segmented, Switch, t, toast } from '@strata/ui';
+import { Dropdown, Modal, Segmented, Switch, locale, t, toast } from '@strata/ui';
+import { BrowseBox, BrowseEmpty, BrowseSide, DirRow, FileRow } from './cols/Browse';
 import { ApiError, api } from './api';
 import { friendly, report } from './errors';
-import { Check, ChevronRight, FilePlus2, FileVideo, Folder, Plus, Search, Upload, X } from 'lucide-react';
-import { dur, type Clip, type FileEntry, type FileServer, type Mode, type Sched } from './types';
+import { FileVideo, Plus, X } from 'lucide-react';
+import { tc, type Clip, type FileEntry, type FileServer, type Mode, type Sched } from './types';
 
 export const MODE_LABEL: Record<Mode, string> = { next: 'NEXT', loop: 'LOOP', cue: 'CUE', stop: 'STOP', hold: 'HOLD' };
 
@@ -61,7 +62,7 @@ const when = (ms: number) => {
 
 const KIND: Record<string, string> = { smb: 'SMB', nfs: 'NFS', sftp: 'SFTP', ftp: 'FTP', webdav: 'WebDAV', dir: 'Folder' };
 /** « 1,2 Go », « 35 Mo ». */
-const bytes = (n?: number | null) => (n == null ? '' : n >= 1e9 ? t('{n} GB', { n: (n / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 }) }) : t('{n} MB', { n: Math.max(1, Math.round(n / 1e6)).toLocaleString() }));
+const bytes = (n?: number | null) => (n == null ? '' : n >= 1e9 ? t('{n} GB', { n: (n / 1e9).toLocaleString(locale(), { maximumFractionDigits: 1 }) }) : t('{n} MB', { n: Math.max(1, Math.round(n / 1e6)).toLocaleString(locale()) }));
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 /** Un fichier envoyé depuis le poste. */
@@ -100,18 +101,21 @@ export function AddDialog({
   replace,
   canImport,
   title,
+  fps = 25,
   onAdd,
   onClose,
 }: {
   clips: Clip[];
   replace: boolean;
   canImport: boolean;
+  fps?: number;
   title?: string;
   onAdd: (ids: string[]) => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState('');
-  const [src, setSrc] = useState<string>('clips');
+  // La source : le premier serveur de lecture (la maquette), sinon les clips (Air, LiveCut, MAM).
+  const [chosenSrc, setSrc] = useState<string | null>(null);
   const [kind, setKind] = useState<Source>('all');
   const [media, setMedia] = useState<Media[] | null>(null);
   const [err, setErr] = useState('');
@@ -122,21 +126,22 @@ export function AddDialog({
   const [dir, setDir] = useState('');
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [ups, setUps] = useState<Up[]>([]);
-  const [dropping, setDropping] = useState(false);
-  const file = useRef<HTMLInputElement>(null);
   // Les fichiers des serveurs choisis (leur clé → où ils sont).
   const picked = useRef(new Map<string, { server: string; dir: string; name: string; size?: number | null }>());
   // La playlist d'à présent (la fenêtre suit les changements faits pendant un envoi).
   const addRef = useRef(onAdd);
   addRef.current = onAdd;
+  const [listed, setListed] = useState(false);
+  const src = chosenSrc ?? (servers.length ? `srv:${servers[0].id}` : 'clips');
   const server = src.startsWith('srv:') ? src.slice(4) : '';
   useEffect(() => {
     api<{ servers: FileServer[] }>('GET', '/api/files')
       .then((r) => setServers(r.servers ?? []))
-      .catch(() => setServers([]));
+      .catch(() => setServers([]))
+      .finally(() => setListed(true));
   }, []);
   useEffect(() => {
-    if (server) return;
+    if (server || !listed) return;
     const h = setTimeout(() => {
       api<{ media: Media[] }>('GET', `/api/mam?q=${encodeURIComponent(q)}`)
         .then((r) => {
@@ -146,7 +151,7 @@ export function AddDialog({
         .catch((e) => setErr(friendly(e)));
     }, 250);
     return () => clearTimeout(h);
-  }, [q, server]);
+  }, [q, server, listed]);
   useEffect(() => {
     if (!server) return;
     let gone = false;
@@ -199,9 +204,9 @@ export function AddDialog({
   const byKey = new Map(all.map((e) => [e.key, e]));
   // Un serveur : ses dossiers, puis ses fichiers (la recherche : dans ce dossier).
   const keyOf = (name: string) => `f:${server}\u0000${join(dir, name)}`;
-  const listed = (entries ?? []).filter((e) => !ql || e.name.toLowerCase().includes(ql));
-  const folders = listed.filter((e) => e.dir);
-  const files = listed.filter((e) => !e.dir);
+  const found = (entries ?? []).filter((e) => !ql || e.name.toLowerCase().includes(ql));
+  const folders = found.filter((e) => e.dir);
+  const files = found.filter((e) => !e.dir);
   const crumbs = dir ? dir.split('/') : [];
 
   const add = async (keys: string[]) => {
@@ -264,274 +269,143 @@ export function AddDialog({
       if (replace) onClose();
     }
   };
-  const drops = (l: FileList | null) => {
-    if (canImport) void upload(Array.from(l ?? []));
-  };
-  const hasFiles = (e: React.DragEvent) => canImport && e.dataTransfer.types.includes('Files');
 
   const chosen = sel.map((k) => byKey.get(k)?.durMs ?? 0).reduce((a, b) => a + b, 0);
-  const fx = focus ? (picked.current.get(focus) ?? null) : null;
-  const ex = focus && !fx ? (byKey.get(focus) ?? null) : null;
+  // L'aperçu : le choisi, sinon le premier de la liste.
+  const firstFile = files[0];
+  const fKey = focus ?? (server ? (firstFile ? keyOf(firstFile.name) : null) : (shown[0]?.key ?? null));
+  const fx = fKey ? (picked.current.get(fKey) ?? (server && firstFile && fKey === keyOf(firstFile.name) ? { server, dir, name: firstFile.name, size: firstFile.size } : null)) : null;
+  const ex = fKey && !fx ? (byKey.get(fKey) ?? null) : null;
   const mamErr = err && !server && kind !== 'air';
   return (
-    <Modal
+    <BrowseBox
       title={title ?? (replace ? t('Replace') : t('Add'))}
-      icon={<FilePlus2 size={16} />}
       onClose={onClose}
-      onSubmit={() => !replace && sel.length && void add(sel)}
-      wide
-      footer={
-        !replace && (
-          <>
-            {sel.length > 0 && (
-              <span className="ax-br-sum">
-                {sel.length}
-                {chosen > 0 && ` · ${dur(chosen)}`}
-                <button type="button" className="st-icon-btn ghost" aria-label={t('Deselect')} title={t('Deselect')} onClick={() => setSel([])}>
-                  <X size={14} />
-                </button>
-              </span>
-            )}
-            <span className="st-spacer" />
-            <button type="button" className="st-btn ghost" onClick={onClose}>
-              {t('Cancel')}
-            </button>
-            <button type="submit" className="st-btn primary" disabled={!sel.length || busy}>
-              {sel.length ? `${t('Add')} (${sel.length})` : t('Add')}
-            </button>
-          </>
+      onSubmit={() => !replace && sel.length && !busy && void add(sel)}
+      submit={!replace}
+      chosen={sel.length}
+      sum={chosen > 0 ? tc(chosen, fps) : undefined}
+      onClearChosen={() => setSel([])}
+      source={
+        <Dropdown<string>
+          value={src}
+          options={[...servers.map((x) => ({ value: `srv:${x.id}`, label: x.name, note: t(KIND[x.kind] ?? x.kind) })), { value: 'clips', label: t('Clips'), note: 'Air · LiveCut · MAM' }]}
+          onChange={(v) => {
+            setSrc(v);
+            setDir('');
+            setQ('');
+            setFocus(null);
+          }}
+        />
+      }
+      crumbs={crumbs}
+      onCrumb={(i) => setDir(i < 0 ? '' : crumbs.slice(0, i + 1).join('/'))}
+      mid={
+        server ? undefined : (
+          <Segmented<Source>
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: 'all', label: t('All') },
+              { value: 'air', label: 'Air' },
+              { value: 'livecut', label: 'LiveCut' },
+              { value: 'mam', label: 'MAM' },
+            ]}
+          />
         )
       }
-    >
-      <div
-        className={`air-adder ax-br${dropping ? ' dropping' : ''}`}
-        onDragEnter={(e) => hasFiles(e) && setDropping(true)}
-        onDragOver={(e) => {
-          if (!hasFiles(e)) return;
-          e.preventDefault();
-          setDropping(true);
-        }}
-        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropping(false)}
-        onDrop={(e) => {
-          setDropping(false);
-          if (!hasFiles(e)) return;
-          e.preventDefault();
-          drops(e.dataTransfer.files);
-        }}
-      >
-        <div className="ax-br-bar">
-          <div className="ax-br-srv">
-            <Dropdown<string>
-              value={src}
-              options={[{ value: 'clips', label: t('Clips'), note: 'Air · LiveCut · MAM' }, ...servers.map((s) => ({ value: `srv:${s.id}`, label: s.name, note: t(KIND[s.kind] ?? s.kind) }))]}
-              onChange={(v) => {
-                setSrc(v);
-                setDir('');
-                setQ('');
-                setFocus(null);
-              }}
-            />
-          </div>
-          {server ? (
-            <nav className="ax-crumbs">
-              <button type="button" className={crumbs.length ? '' : 'on'} onClick={() => setDir('')}>
-                /
-              </button>
-              {crumbs.map((c, i) => (
-                <span key={i}>
-                  <ChevronRight size={13} />
-                  <button type="button" className={i === crumbs.length - 1 ? 'on' : ''} onClick={() => setDir(crumbs.slice(0, i + 1).join('/'))}>
-                    {c}
-                  </button>
-                </span>
-              ))}
-            </nav>
-          ) : (
-            <Segmented<Source>
-              value={kind}
-              onChange={setKind}
-              options={[
-                { value: 'all', label: t('All') },
-                { value: 'air', label: 'Air' },
-                { value: 'livecut', label: 'LiveCut' },
-                { value: 'mam', label: 'MAM' },
+      q={q}
+      onQ={setQ}
+      onFiles={canImport ? (l) => void upload(l) : undefined}
+      accept="video/*,image/*,.mxf,.ts,.mts,.m2ts,.mkv,.gxf,.dv"
+      multiple={!replace}
+      ups={ups.map((u) => ({ id: u.id, name: u.name, pct: u.pct, done: u.state === 'done', error: u.state === 'error' ? u.error || t('Not added to the playlist') : undefined, busy: u.state === 'up' }))}
+      onDismiss={(id) => setUps((l) => l.filter((x) => x.id !== id))}
+      head={[t('Name'), t('Duration'), server ? t('Format') : t('Source'), t('Size')]}
+      side={
+        <>
+          {ex && (
+            <BrowseSide
+              pic={ex.thumb ? <img src={ex.thumb} alt="" /> : null}
+              d={ex.rec ? 'REC' : tc(ex.durMs, fps)}
+              name={ex.name}
+              kv={[
+                [t('Duration'), tc(ex.durMs, fps), true],
+                [t('Source'), ex.sub],
               ]}
             />
           )}
-          <span className="st-spacer" />
-          <label className="ax-search">
-            <Search size={14} />
-            <input autoFocus placeholder={t('Search')} value={q} spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} />
-            {q && (
-              <button type="button" className="ax-ib sm" aria-label={t('Clear')} onClick={() => setQ('')}>
-                <X size={13} />
-              </button>
-            )}
-          </label>
-          {canImport && (
-            <button type="button" className="st-btn" onClick={() => file.current?.click()}>
-              <Upload size={14} />
-              {t('Import')}
-            </button>
+          {fx && (
+            <BrowseSide
+              pic={<FileVideo size={28} />}
+              picClass="file"
+              name={fx.name}
+              kv={[
+                [t('Size'), bytes(fx.size)],
+                [t('Folder'), `/${fx.dir}`],
+                [t('Server'), servers.find((x) => x.id === fx.server)?.name ?? fx.server],
+              ]}
+            />
           )}
-          <input ref={file} type="file" hidden multiple={!replace} accept="video/*,image/*,.mxf,.ts,.mts,.m2ts,.mkv,.gxf,.dv" onChange={(e) => {
-            drops(e.target.files);
-            e.target.value = '';
-          }} />
-        </div>
-        {ups.length > 0 && (
-          <div className="ax-ups" role="status">
-            {ups.map((u) => (
-              <div key={u.id} className={`ax-up ${u.state}`} title={u.error}>
-                <span className="nm">{u.name}</span>
-                <span className="bar">
-                  <i style={{ width: `${Math.round(u.pct * 100)}%` }} />
-                </span>
-                <span className="pc">{u.state === 'error' ? u.error : u.state === 'done' ? <Check size={13} /> : `${Math.round(u.pct * 100)} %`}</span>
-                <button type="button" className="ax-ib sm" aria-label={t('Close')} disabled={u.state === 'up'} onClick={() => setUps((l) => l.filter((x) => x.id !== u.id))}>
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="ax-br-main">
-          <div className="ax-br-list" role="listbox" aria-multiselectable={!replace}>
-            {dropping && (
-              <div className="ax-drop">
-                <Upload size={22} />
-              </div>
-            )}
-            <div className="ax-br-head">
-              <span />
-              <span>{t('Name')}</span>
-              <span>{t('Duration')}</span>
-              <span>{server ? '' : t('Source')}</span>
-              <span>{t('Size')}</span>
-            </div>
-            {server ? (
-              <>
-                {!ql && dir && (
-                  <button type="button" className="ax-br-row dir" onClick={() => setDir(crumbs.slice(0, -1).join('/'))}>
-                    <span />
-                    <span className="nm">
-                      <Folder size={16} />
-                      ..
-                    </span>
-                  </button>
-                )}
-                {folders.map((d) => (
-                  <button key={d.name} type="button" className="ax-br-row dir" onClick={() => setDir(join(dir, d.name))}>
-                    <span />
-                    <span className="nm">
-                      <Folder size={16} />
-                      {d.name}
-                    </span>
-                  </button>
-                ))}
-                {files.map((f) => {
-                  const key = keyOf(f.name);
-                  const on = sel.includes(key);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="option"
-                      aria-selected={on}
-                      className={`ax-br-row${on ? ' on' : ''}${focus === key ? ' focus' : ''}`}
-                      disabled={busy}
-                      onClick={() => pickFile(f)}
-                      onDoubleClick={() => {
-                        if (replace) return;
-                        picked.current.set(key, { server, dir, name: f.name, size: f.size });
-                        void add([key]);
-                      }}
-                    >
-                      <span className="box">{on && <Check size={12} strokeWidth={3} />}</span>
-                      <span className="nm">
-                        <FileVideo size={16} />
-                        <span className="t">{f.name}</span>
-                      </span>
-                      <span />
-                      <span />
-                      <span className="sz">{bytes(f.size)}</span>
-                    </button>
-                  );
-                })}
-                {entries === null && !err && <p className="ax-br-note">…</p>}
-                {err && <p className="ax-br-note">{err}</p>}
-                {entries !== null && !err && !folders.length && !files.length && <Empty icon={ql ? Search : Folder} text={ql ? t('No file') : t('Empty folder')} />}
-              </>
-            ) : (
-              <>
-                {mamErr && <p className="ax-br-note">{err}</p>}
-                {!shown.length && !mamErr && <Empty icon={Search} text={t('No media')} />}
-                {shown.map((e) => {
-                  const on = sel.includes(e.key);
-                  return (
-                    <button
-                      key={e.key}
-                      type="button"
-                      role="option"
-                      aria-selected={on}
-                      className={`ax-br-row clip${on ? ' on' : ''}${focus === e.key ? ' focus' : ''}`}
-                      disabled={busy || !e.ready}
-                      onClick={() => toggle(e.key)}
-                      onDoubleClick={() => !replace && void add([e.key])}
-                    >
-                      <span className="box">{on && <Check size={12} strokeWidth={3} />}</span>
-                      <span className="nm">
-                        <span className="th">{e.thumb && <img src={e.thumb} alt="" loading="lazy" onError={(x) => (x.currentTarget.style.visibility = 'hidden')} />}</span>
-                        <span className="t">
-                          {e.name}
-                          {!e.ready && <small>{t('NOT READY')}</small>}
-                        </span>
-                      </span>
-                      <span className="mono">{e.rec ? <span className="st-badge bad">REC</span> : dur(e.durMs)}</span>
-                      <span className="fmt">{e.sub}</span>
-                      <span className="sz" />
-                    </button>
-                  );
-                })}
-              </>
-            )}
-          </div>
-          <aside className="ax-br-side">
-            {ex && (
-              <>
-                <div className="pv">
-                  {ex.thumb && <img src={ex.thumb} alt="" />}
-                  <span className="d">{ex.rec ? 'REC' : dur(ex.durMs)}</span>
-                </div>
-                <h3>{ex.name}</h3>
-                <div className="air-cl-kv">
-                  <span>{t('Duration')}</span>
-                  <b className="mono">{dur(ex.durMs)}</b>
-                  <span>{t('Source')}</span>
-                  <b>{ex.sub}</b>
-                </div>
-              </>
-            )}
-            {fx && (
-              <>
-                <div className="pv ax-pv-file">
-                  <FileVideo size={28} />
-                </div>
-                <h3>{fx.name}</h3>
-                <div className="air-cl-kv">
-                  <span>{t('Size')}</span>
-                  <b>{bytes(fx.size) || '—'}</b>
-                  <span>{t('Folder')}</span>
-                  <b>/{fx.dir}</b>
-                  <span>{t('Server')}</span>
-                  <b>{servers.find((s) => s.id === fx.server)?.name ?? fx.server}</b>
-                </div>
-              </>
-            )}
-          </aside>
-        </div>
-      </div>
-    </Modal>
+        </>
+      }
+      label={t}
+    >
+      {!listed ? null : server ? (
+        <>
+          {!ql && dir && <DirRow name=".." onOpen={() => setDir(crumbs.slice(0, -1).join('/'))} />}
+          {folders.map((d) => (
+            <DirRow key={d.name} name={d.name} onOpen={() => setDir(join(dir, d.name))} />
+          ))}
+          {files.map((f) => {
+            const key = keyOf(f.name);
+            return (
+              <FileRow
+                key={key}
+                on={sel.includes(key)}
+                focus={fKey === key}
+                thumb={<FileVideo size={16} />}
+                thumbClass="file"
+                name={f.name}
+                size={bytes(f.size)}
+                disabled={busy}
+                onClick={() => pickFile(f)}
+                onDoubleClick={() => {
+                  if (replace) return;
+                  picked.current.set(key, { server, dir, name: f.name, size: f.size });
+                  void add([key]);
+                }}
+              />
+            );
+          })}
+          {entries === null && !err && <p className="ax-br-note">…</p>}
+          {err && <p className="ax-br-note">{err}</p>}
+          {entries !== null && !err && !folders.length && !files.length && <BrowseEmpty search={!!ql} text={ql ? t('No file') : t('Empty folder')} />}
+        </>
+      ) : (
+        <>
+          {mamErr && <p className="ax-br-note">{err}</p>}
+          {!shown.length && !mamErr && <BrowseEmpty search text={t('No media')} />}
+          {shown.map((e) => (
+            <FileRow
+              key={e.key}
+              className="clip"
+              on={sel.includes(e.key)}
+              focus={fKey === e.key}
+              thumb={e.thumb ? <img src={e.thumb} alt="" loading="lazy" onError={(x) => (x.currentTarget.style.visibility = 'hidden')} /> : null}
+              name={e.name}
+              small={!e.ready ? t('NOT READY') : undefined}
+              smallBad
+              dur={e.rec ? <span className="st-badge bad">REC</span> : tc(e.durMs, fps)}
+              fmt={e.sub}
+              disabled={busy || !e.ready}
+              onClick={() => toggle(e.key)}
+              onDoubleClick={() => !replace && void add([e.key])}
+            />
+          ))}
+        </>
+      )}
+    </BrowseBox>
   );
 }
 

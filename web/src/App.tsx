@@ -1,17 +1,18 @@
 // La coquille d'Air : barre du haut (écoute, heure du serveur), une colonne par voie (players,
 // puis recorders).
 import { useEffect, useRef, useState } from 'react';
-import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
+import { Moon, Sun, TriangleAlert } from 'lucide-react';
 import { TopBar, UserMenu, setLang, setTheme, t, toast, useLang, type ThemePref } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
 import { usePoll } from './poll';
-import { ServerClock } from './clock';
+import { ServerClock, serverNow } from './clock';
 import { ChannelPanel } from './Channel';
 import { ChannelsPage } from './Setup';
 import { ClipsView } from './Clips';
 import { SentToasts } from './RecDest';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
+import { Rail, SoloBar as SoloView, VIEWS, type View } from './cols/parts';
 import type { AirState, Channel, Clip, Me, Source, Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
@@ -21,23 +22,18 @@ function visible(all: Channel[], st?: Station): Channel[] {
   return mine.length ? mine : all;
 }
 
-/** L'écoute : la voie écoutée, le volume du casque, CLEAR SOLO. */
-export function SoloBar({ id, className = '' }: { id?: string | null; className?: string }) {
-  const [vol, setVol] = useState(phones());
-  useEffect(() => onPhones(setVol), []);
-  return (
-    <div className={`air-solo ${className}`}>
-      <Headphones size={14} />
-      {id !== undefined && <b>{id ?? '–'}</b>}
-      <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label={t('Headphones')} title={`${Math.round(vol * 100)} %`} onChange={(e) => setPhones(Number(e.target.value))} />
-      <button type="button" className="air-clear-solo" disabled={id === null} onClick={() => setSolo(null)}>
-        CLEAR SOLO
-      </button>
-    </div>
-  );
+/** Les lettres à l'écran : A, B… par type (les players, puis les recorders), dans l'ordre des voies. */
+export function lettersOf(all: Channel[]): Record<string, string> {
+  const n = { player: 0, recorder: 0 };
+  return Object.fromEntries(all.map((c) => [c.id, String.fromCharCode(65 + n[c.kind]++)]));
 }
 
-type View = 'all' | 'players' | 'recs' | 'clips';
+/** L'écoute : la voie écoutée (sa lettre ; rouge : un recorder), le volume du casque, CLEAR SOLO. */
+function SoloBar({ id, letter, recorder }: { id: string | null; letter?: string; recorder?: boolean }) {
+  const [vol, setVol] = useState(phones());
+  useEffect(() => onPhones(setVol), []);
+  return <SoloView letter={id ? (letter ?? id) : null} recorder={recorder} vol={vol} onVol={setPhones} onClear={() => setSolo(null)} label={t('Headphones')} />;
+}
 const VIEW_KEY = 'air.view';
 function viewNow(): View {
   try {
@@ -149,6 +145,7 @@ function Main({ me }: { me: Me }) {
       // Hors d'un poste de sa régie : rien pour l'antenne.
       if (!c.air) for (const x of Object.keys(act)) delete act[x];
       act.s = () => toggleSolo(c.id, so);
+      act.f = () => setBig((b) => (b ? null : c.id));
       const f = act[k];
       if (!f) return;
       e.preventDefault();
@@ -172,15 +169,18 @@ function Main({ me }: { me: Me }) {
   const chans = visible(st?.channels ?? [], me.user.station);
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
+  const letters = lettersOf(st?.channels ?? []);
+  const soloCh = chans.find((c) => c.id === solo);
   const panel = (c: Channel, large = false) => (
     <ChannelPanel
       key={c.id}
       large={large}
-      onExpand={large ? undefined : () => setBig(c.id)}
-      onClose={large ? () => setBig(null) : undefined}
+      onFull={() => setBig(large ? null : c.id)}
       ch={c}
+      letter={letters[c.id] ?? c.id}
+      letterOf={(id) => letters[id] ?? id}
+      now={serverNow}
       fps={c.play?.fps || st?.fps || 25}
-      format={c.play?.format ?? ''}
       me={me}
       sources={sources}
       clips={clips}
@@ -200,7 +200,7 @@ function Main({ me }: { me: Me }) {
         end={
           <>
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
-            <SoloBar id={solo} />
+            <SoloBar id={solo} letter={soloCh ? letters[soloCh.id] : undefined} recorder={soloCh?.kind === 'recorder'} />
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -209,30 +209,21 @@ function Main({ me }: { me: Me }) {
           </>
         }
       >
-        <div className="air-title">{{ all: t('All'), players: t('Players'), recs: t('Recorders'), clips: t('Recordings') }[view]}</div>
+        {st && !st.mxl && (
+          <span className="air-warn-ico" role="alert" title={t('MXL is not available: the players cannot send to an output.')} aria-label={t('MXL is not available: the players cannot send to an output.')}>
+            <TriangleAlert size={15} />
+          </span>
+        )}
+        <div className="air-title">{t(VIEWS.find(([v]) => v === view)?.[1] ?? '')}</div>
       </TopBar>
       <SentToasts sent={st?.sent} />
-      {st && !st.mxl && <p className="air-warn">{t('MXL is not available: the players cannot send to an output.')}</p>}
       <div className="air-shell">
-        <nav className="air-rail">
-          {(
-            [
-              ['all', t('All'), LayoutDashboard],
-              ['players', t('Players'), SquarePlay],
-              ['recs', t('Recorders'), CircleDot],
-              ['clips', t('Recordings'), Film],
-            ] as const
-          ).map(([v, label, Icon]) => (
-            <button key={v} type="button" className={view === v ? 'on' : ''} aria-label={label} title={label} onClick={() => setView(v)}>
-              <Icon size={18} />
-            </button>
-          ))}
-        </nav>
+        <Rail view={view} onView={setView} label={t} />
         {view === 'clips' ? (
-          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
+          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} letterOf={(id) => letters[id] ?? id} />
         ) : (
           // Une colonne par voie, de même largeur, qui défile chacune (maquette validée).
-          <main className={`air-grid ax-grid v-${view}`}>
+          <main className={`ax-grid v-${view}`}>
             {(view === 'recs' ? [] : players).map((c) => panel(c))}
             {(view === 'players' ? [] : recs).map((c) => panel(c))}
           </main>

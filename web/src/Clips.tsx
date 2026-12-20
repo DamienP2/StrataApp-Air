@@ -3,8 +3,9 @@
 // supprimer). Plusieurs cochés (case au survol, Ctrl ou Maj + clic) : la barre agit sur tous et le
 // côté les résume.
 import { useEffect, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, Download, Film, LoaderCircle, Minus, Play, Search, Send, Trash2, X } from 'lucide-react';
-import { Empty, confirmDialog, locale, openContextMenu, t, toast, type MenuEntry } from '@strata/ui';
+import { CalendarDays, Check, Disc, Download, Ellipsis, LoaderCircle, Minus, Pencil, Play, Search, Send, Trash2, X } from 'lucide-react';
+import { Empty, confirmDialog, locale, openContextMenu, promptDialog, t, toast, type MenuEntry } from '@strata/ui';
+import { ClipCard, ClipSide, ClipsBar, ClipsLayout } from './cols/Clips';
 import { api } from './api';
 import { Editor } from './Editor';
 import { friendly } from './errors';
@@ -110,7 +111,7 @@ function Preview({ clip, onPlay }: { clip: Clip; onPlay: () => void }) {
   );
 }
 
-export function ClipsView({ clips, me, fps, profiles = [] }: { clips: Clip[]; me: Me; fps: number; profiles?: Spec[] }) {
+export function ClipsView({ clips, me, fps, profiles = [], letterOf = (id) => id }: { clips: Clip[]; me: Me; fps: number; profiles?: Spec[]; letterOf?: (id: string) => string }) {
   const [q, setQ] = useState('');
   const [day, setDay] = useState(() => dayOf(Date.now()));
   const [sel, setSel] = useState<string | null>(null);
@@ -201,7 +202,7 @@ export function ClipsView({ clips, me, fps, profiles = [] }: { clips: Clip[]; me
         </ul>
         <div className="air-del-tot">
           <span>{tc(totalMs, fps)}</span>
-          <b>{totalSize ? size(totalSize) : '—'}</b>
+          <b>{totalSize ? size(totalSize) : ''}</b>
         </div>
       </>
     );
@@ -216,64 +217,174 @@ export function ClipsView({ clips, me, fps, profiles = [] }: { clips: Clip[]; me
       toast(friendly(e), 'error');
     }
   };
+  // Le menu d'un enregistrement (« … », clic droit) : l'envoyer, le télécharger, le lire.
+  const more = (e: React.MouseEvent, c: Clip) => {
+    const at = { clientX: e.clientX, clientY: e.clientY, type: e.type, currentTarget: e.currentTarget };
+    const names = c.codecs.map((k) => specOf(c, k, profiles)?.name ?? '');
+    openContextMenu(e, [
+      { note: c.name },
+      { label: t('Play'), onClick: () => setPlay(c) },
+      { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void sendClip(at, c)) },
+      { label: t('Download'), disabled: c.recording, onClick: () => setTimeout(() => downloadClip(at, c, names)) },
+    ]);
+  };
   const specs = cur ? cur.codecs.map((k) => specOf(cur, k, profiles)).filter((x): x is Spec => !!x) : [];
   const lotProfiles = [...new Set(lot.flatMap((c) => c.codecs.map((k) => specOf(c, k, profiles)?.name ?? '')))].filter(Boolean);
   const first = lot.length ? Math.min(...lot.map((c) => c.created)) : 0;
   const last = lot.length ? Math.max(...lot.map((c) => c.created)) : 0;
   const allState = lot.length === free.length ? ' on' : ' mixed';
-  return (
-    <div className="air-clips">
-      <div className="air-cl-main">
-        {picking ? (
-          <div className="air-cl-bar lot">
-            <button type="button" className={`ck${allState}`} title={t('Select all')} onClick={() => (lot.length === free.length ? clear() : setPick(free.map((c) => c.id)))}>
-              {tick}
-            </button>
-            <span className="air-cl-cnt">{lot.length > 1 ? t('{n} selected', { n: lot.length }) : t('One selected')}</span>
-            <span className="air-cl-n">{t('of {n}', { n: free.length })}</span>
-            <span className="sp" />
-            <button type="button" className="st-btn" onClick={(e) => void sendClips(e, lot)}>
-              <Send size={14} /> {t('Send to…')}
-            </button>
-            <button type="button" className="st-btn" onClick={(e) => downloadClips(e, lot, (c, k) => specOf(c, k, profiles)?.name ?? '')}>
-              <Download size={14} /> {t('Download')}
-            </button>
-            <button type="button" className="st-btn danger" onClick={() => void removeAll()}>
-              <Trash2 size={14} /> {t('Delete')}
-            </button>
-            <span className="vsep" />
-            <button type="button" className="st-icon-btn ghost" title={t('Deselect')} onClick={clear}>
-              <X size={16} />
-            </button>
-          </div>
-        ) : (
-          <div className="air-cl-bar">
-            <label className="st-search">
-              <Search size={14} />
-              <input placeholder={t('Search')} value={q} onChange={(e) => setQ(e.target.value)} />
-            </label>
-            <button type="button" className="air-cl-day" onClick={pickDay}>
-              <CalendarDays size={14} />
-              {day ? dayLabel(day) : t('All days')}
-              <ChevronDown size={13} />
-            </button>
-            <span className="air-cl-n">{list.length}</span>
-          </div>
+  const dayMenu = (e: React.MouseEvent) => pickDay(e);
+  const bar = picking ? (
+    <div className="air-cl-bar lot">
+      <button type="button" className={`ck${allState}`} title={t('Select all')} onClick={() => (lot.length === free.length ? clear() : setPick(free.map((c) => c.id)))}>
+        {tick}
+      </button>
+      <span className="air-cl-cnt">{lot.length > 1 ? t('{n} selected', { n: lot.length }) : t('One selected')}</span>
+      <span className="air-cl-n">{t('of {n}', { n: free.length })}</span>
+      <span className="sp" />
+      <button type="button" className="st-btn" onClick={(e) => void sendClips(e, lot)}>
+        <Send size={14} /> {t('Send to…')}
+      </button>
+      <button type="button" className="st-btn" onClick={(e) => downloadClips(e, lot, (c, k) => specOf(c, k, profiles)?.name ?? '')}>
+        <Download size={14} /> {t('Download')}
+      </button>
+      <button type="button" className="st-btn danger" onClick={() => void removeAll()}>
+        <Trash2 size={14} /> {t('Delete')}
+      </button>
+      <span className="vsep" />
+      <button type="button" className="st-icon-btn ghost" title={t('Deselect')} onClick={clear}>
+        <X size={16} />
+      </button>
+    </div>
+  ) : (
+    <ClipsBar
+      q={q}
+      onQ={setQ}
+      count={list.length}
+      extra={
+        <button type="button" className={`ax-ib${day === dayOf(Date.now()) ? '' : ' on'}`} title={day ? dayLabel(day) : t('All days')} aria-label={t('Day')} onClick={dayMenu}>
+          <CalendarDays size={15} />
+        </button>
+      }
+      label={t}
+    />
+  );
+  const side = picking ? (
+    <aside className="air-cl-side">
+      <div className="air-cl-stack">
+        {lot
+          .slice(0, 3)
+          .map((c, k) => (
+            <span key={c.id} className={`c c${3 - k}`}>
+              <Thumb c={c} />
+            </span>
+          ))
+          .reverse()}
+      </div>
+      <h3>{lot.length > 1 ? t('{n} recordings', { n: lot.length }) : lot[0].name}</h3>
+      <div className="air-cl-kv">
+        <span>{t('Duration')}</span>
+        <b className="st-mono">{tc(totalMs, fps)}</b>
+        <span>{t('Date')}</span>
+        <b>
+          {dayLabel(dayOf(first))} {hm(first)}
+          {last !== first && ` – ${dayOf(last) === dayOf(first) ? '' : `${dayLabel(dayOf(last))} `}${hm(last)}`}
+        </b>
+        {lotProfiles.length > 0 && (
+          <>
+            <span>{lotProfiles.length > 1 ? t('Profiles') : t('Profile')}</span>
+            <b>{lotProfiles.join(' · ')}</b>
+          </>
         )}
-        {list.length ? (
-          <div className={`air-cl-grid${picking ? ' picking' : ''}`}>
-            {list.map((c) => {
-              const p = specOf(c, c.codecs[0], profiles);
-              const on = picked.has(c.id) && picking;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`air-cl${on ? ' sel' : !picking && c.id === cur?.id ? ' on' : ''}`}
-                  onMouseDown={(e) => e.shiftKey && e.preventDefault()}
-                  onClick={(e) => click(e, c)}
-                >
-                  <span className="th">
+        <span>{t('Size')}</span>
+        <b>{totalSize ? size(totalSize) : ''}</b>
+      </div>
+      <div className="air-cl-sl">
+        {lot.map((c) => (
+          <div key={c.id} className="r">
+            <span className="t">
+              <Thumb c={c} />
+            </span>
+            <b>{c.name}</b>
+            <span className="d">{dur(c.durMs)}</span>
+            <button type="button" title={t('Remove')} onClick={() => toggle(c)}>
+              <X size={13} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  ) : (
+    cur && (
+      <ClipSide
+        pv={<Preview clip={cur} onPlay={() => setPlay(cur)} />}
+        name={cur.name}
+        kv={[
+          [t('Duration'), tc(elapsed(cur), fps), true],
+          [t('Start'), `${dayOf(cur.created) === dayOf(Date.now()) ? '' : `${dayLabel(dayOf(cur.created))} `}${hm(cur.created)}`],
+          ...(cur.channel ? [['Recorder', letterOf(cur.channel)] as [string, string]] : cur.source ? [[t('Source'), cur.source] as [string, string]] : []),
+          ...(specs.length
+            ? [
+                [
+                  specs.length > 1 ? t('Profiles') : t('Profile'),
+                  specs.map((x, k) => (
+                    <span key={k} className="air-cl-prof">
+                      {x.name}
+                      {x.spec && <small>{x.spec}</small>}
+                    </span>
+                  )),
+                ] as [string, React.ReactNode],
+              ]
+            : []),
+          ...(cur.size ? [[t('Size'), size(cur.size)] as [string, string]] : []),
+        ]}
+        actions={
+          me.rights.clips && (
+            <>
+              <button
+                type="button"
+                className="st-btn"
+                onClick={async () => {
+                  const n = await promptDialog({ title: t('Rename'), value: cur.name });
+                  if (n && n.trim()) api('PUT', `/api/clips/${cur.id}`, { name: n.trim() }).catch((e) => toast(friendly(e), 'error'));
+                }}
+              >
+                <Pencil size={14} />
+                {t('Rename')}
+              </button>
+              <button type="button" className="st-btn danger" disabled={cur.recording} onClick={() => void remove(cur)}>
+                <Trash2 size={14} />
+                {t('Delete')}
+              </button>
+              <button type="button" className="st-icon-btn ghost" title={t('More')} aria-label={t('More')} onClick={(e) => more(e, cur)}>
+                <Ellipsis size={16} />
+              </button>
+            </>
+          )
+        }
+      />
+    )
+  );
+  return (
+    <ClipsLayout bar={bar} side={side}>
+      {list.length ? (
+        <div className={`air-cl-grid${picking ? ' picking' : ''}`}>
+          {list.map((c) => {
+            const p = specOf(c, c.codecs[0], profiles);
+            const on = picked.has(c.id) && picking;
+            return (
+              <ClipCard
+                key={c.id}
+                on={!picking && c.id === cur?.id}
+                sel={on}
+                onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+                onClick={(e) => click(e, c)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  if (can) more(e, c);
+                }}
+                over={
+                  <>
                     {can && !c.recording && (
                       <span
                         className={`ck${on ? ' on' : ''}`}
@@ -288,127 +399,23 @@ export function ClipsView({ clips, me, fps, profiles = [] }: { clips: Clip[]; me
                         {tick}
                       </span>
                     )}
-                    <Thumb c={c} lazy />
                     {c.recording && <span className="st-badge bad rec">REC</span>}
-                    <span className="d">{dur(elapsed(c))}</span>
-                  </span>
-                  <b>{c.name}</b>
-                  <span className="m">
-                    {c.source ? <span>{c.source}</span> : !c.channel && <span>{t('Imported')}</span>}
-                    {(c.source || !c.channel) && <span>·</span>}
-                    <span>{hm(c.created)}</span>
-                  </span>
-                  {p && (
-                    <span className="p">
-                      {p.name}
-                      {c.codecs.length > 1 && ` +${c.codecs.length - 1}`}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <Empty icon={Film} text={t('No clip')} />
-        )}
-      </div>
-      {picking ? (
-        <aside className="air-cl-side">
-          <div className="air-cl-stack">
-            {lot
-              .slice(0, 3)
-              .map((c, k) => (
-                <span key={c.id} className={`c c${3 - k}`}>
-                  <Thumb c={c} />
-                </span>
-              ))
-              .reverse()}
-          </div>
-          <h3>{lot.length > 1 ? t('{n} recordings', { n: lot.length }) : lot[0].name}</h3>
-          <div className="air-cl-kv">
-            <span>{t('Duration')}</span>
-            <b className="st-mono">{tc(totalMs, fps)}</b>
-            <span>{t('Date')}</span>
-            <b>
-              {dayLabel(dayOf(first))} {hm(first)}
-              {last !== first && ` – ${dayOf(last) === dayOf(first) ? '' : `${dayLabel(dayOf(last))} `}${hm(last)}`}
-            </b>
-            {lotProfiles.length > 0 && (
-              <>
-                <span>{lotProfiles.length > 1 ? t('Profiles') : t('Profile')}</span>
-                <b>{lotProfiles.join(' · ')}</b>
-              </>
-            )}
-            <span>{t('Size')}</span>
-            <b>{totalSize ? size(totalSize) : '—'}</b>
-          </div>
-          <div className="air-cl-sl">
-            {lot.map((c) => (
-              <div key={c.id} className="r">
-                <span className="t">
-                  <Thumb c={c} />
-                </span>
-                <b>{c.name}</b>
-                <span className="d">{dur(c.durMs)}</span>
-                <button type="button" title={t('Remove')} onClick={() => toggle(c)}>
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </aside>
+                  </>
+                }
+                thumb={<Thumb c={c} lazy />}
+                d={c.recording ? dur(elapsed(c)) : tc(c.durMs, fps)}
+                name={c.name}
+                m={`${hm(c.created)} · ${c.channel ? `Recorder ${letterOf(c.channel)}` : c.source || t('Imported')}`}
+                p={p ? `${p.name}${c.codecs.length > 1 ? ` +${c.codecs.length - 1}` : ''}` : undefined}
+              />
+            );
+          })}
+        </div>
       ) : (
-        cur && (
-          <aside className="air-cl-side">
-            <Preview clip={cur} onPlay={() => setPlay(cur)} />
-            <h3>{cur.name}</h3>
-            <div className="air-cl-kv">
-              <span>{t('Duration')}</span>
-              <b className="st-mono">{tc(elapsed(cur), fps)}</b>
-              <span>{t('Date')}</span>
-              <b>
-                {dayLabel(dayOf(cur.created))} {hm(cur.created)}
-              </b>
-              {cur.source && (
-                <>
-                  <span>{t('Source')}</span>
-                  <b>{cur.source}</b>
-                </>
-              )}
-              {specs.length > 0 && (
-                <>
-                  <span>{specs.length > 1 ? t('Profiles') : t('Profile')}</span>
-                  <b>
-                    {specs.map((s, k) => (
-                      <span key={k} className="air-cl-prof">
-                        {s.name}
-                        {s.spec && <small>{s.spec}</small>}
-                      </span>
-                    ))}
-                  </b>
-                </>
-              )}
-              <span>{t('Size')}</span>
-              <b>{cur.size ? size(cur.size) : '—'}</b>
-            </div>
-            {me.rights.clips && (
-              <div className="air-cl-act">
-                <button type="button" className="st-btn" disabled={cur.recording} onClick={(e) => void sendClip(e, cur)}>
-                  <Send size={14} /> {t('Send to…')}
-                </button>
-                <button type="button" className="st-btn" disabled={cur.recording} onClick={(e) => downloadClip(e, cur, specs.map((x) => x.name))}>
-                  <Download size={14} /> {t('Download')}
-                </button>
-                <button type="button" className="st-btn danger" aria-label={t('Delete')} title={t('Delete')} disabled={cur.recording} onClick={() => void remove(cur)}>
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            )}
-          </aside>
-        )
+        <Empty icon={ql ? Search : Disc} text={t(ql ? 'No recording' : 'No take')} />
       )}
       {play && <Editor item={asItem(play)} clip={play} fps={fps} onClose={() => setPlay(null)} />}
-    </div>
+    </ClipsLayout>
   );
 }
 

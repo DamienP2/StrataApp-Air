@@ -95,7 +95,7 @@ export function RecDests({ ch, profiles = [], canEdit, canOpen }: { ch: Channel;
 }
 
 /** La fenêtre de choix : une case par destination, ses profils en puces ; cadenas sur ce qui n'est pas permis. */
-function DestPicker({ ch, profiles, canEdit, anchor, onClose }: { ch: Channel; profiles: Spec[]; canEdit: boolean; anchor: HTMLElement | null; onClose: () => void }) {
+export function DestPicker({ ch, profiles, canEdit, anchor, onClose }: { ch: Channel; profiles: Spec[]; canEdit: boolean; anchor: HTMLElement | null; onClose: () => void }) {
   const server = ch.destinations ?? [];
   const key = JSON.stringify(server.map((d) => [d.id, d.on, d.profiles]));
   // Ce qui vient d'être choisi, jusqu'à ce que le serveur le dise.
