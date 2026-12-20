@@ -3,8 +3,8 @@ import { memo } from 'react';
 import { Disc, Ellipsis, HardDrive, SlidersHorizontal } from 'lucide-react';
 import { Dropdown, Empty, Field, TextInput, openContextMenu, promptDialog } from '@strata/ui';
 import { PICS } from './pics';
-import { ColHead, Column, Monitor } from './parts';
-import { AUDIOS, CODECS, CONTAINERS, SERVERS, SOURCES, ext, go, hms, rec, recMs, space, tc, tod, useAir, type Recorder } from './store';
+import { ColHead, Column, Monitor, SoloBtn } from './parts';
+import { PROFILES, REC_SERVERS, SOURCES, ext, go, hms, profileOf, rec, recMs, space, tc, tod, useAir, type Recorder } from './store';
 
 function RecTop({ id }: { id: string }) {
   const r = useAir((s) => s.recorders.find((x) => x.id === id)!);
@@ -50,6 +50,7 @@ function RecTop({ id }: { id: string }) {
           <i />
           {r.rec ? 'STOP' : 'REC'}
         </button>
+        <SoloBtn col={`r${id}`} />
         <button
           type="button"
           className={`mq-ib${r.tab === 'set' ? ' on' : ''}`}
@@ -69,6 +70,7 @@ function RecTop({ id }: { id: string }) {
 function Settings({ r }: { r: Recorder }) {
   const off = r.rec;
   const set = (patch: Parameters<typeof rec.set>[1]) => rec.set(r.id, patch);
+  const prof = profileOf(r.profile);
   return (
     <div className="mq-form">
       <Field label="Source vidéo" group>
@@ -77,17 +79,19 @@ function Settings({ r }: { r: Recorder }) {
       <Field label="Nom de la prise">
         <TextInput className="mq-input" value={r.take} disabled={off} onChange={(v) => set({ take: v.replace(/[\\/:*?"<>|]/g, '') })} />
       </Field>
+      <Field label="Profil d'enregistrement" group>
+        <Dropdown value={r.profile} options={PROFILES.filter((p) => r.profiles.includes(p.value)).map((p) => ({ value: p.value, label: p.label, note: p.container }))} onChange={(v) => set({ profile: v })} disabled={off} />
+      </Field>
+      <dl className="mq-spec">
+        <dt>Codec</dt>
+        <dd>{prof.codec}</dd>
+        <dt>Conteneur</dt>
+        <dd>{prof.container}</dd>
+        <dt>Audio</dt>
+        <dd>{prof.audio}</dd>
+      </dl>
       <Field label="Serveur de fichiers" group>
-        <Dropdown value={r.server} options={SERVERS.map((s) => ({ value: s.value, label: s.label, note: go(s.free) }))} onChange={(v) => set({ server: v })} disabled={off} />
-      </Field>
-      <Field label="Codec vidéo" group>
-        <Dropdown value={r.codec} options={CODECS.map((c) => ({ value: c.value, label: c.label, note: `${c.mbps} Mb/s` }))} onChange={(v) => set({ codec: v })} disabled={off} />
-      </Field>
-      <Field label="Conteneur" group>
-        <Dropdown value={r.container} options={CONTAINERS} onChange={(v) => set({ container: v })} disabled={off} />
-      </Field>
-      <Field label="Audio · 48 kHz" group>
-        <Dropdown value={r.audio} options={AUDIOS.map(({ value, label }) => ({ value, label }))} onChange={(v) => set({ audio: v })} disabled={off} />
+        <Dropdown value={r.server} options={REC_SERVERS.map((s) => ({ value: s.value, label: s.label, note: go(s.free) }))} onChange={(v) => set({ server: v })} disabled={off} />
       </Field>
       <div className="mq-free">
         <HardDrive size={14} />
@@ -116,7 +120,7 @@ function Takes({ r }: { r: Recorder }) {
           <div className="mq-rinfo">
             <span className="nm">{t.name}</span>
             <span className="mq-sub">{tc(t.durMs)}</span>
-            <span className="mq-sub">{t.codec}</span>
+            <span className="mq-sub">{t.profile}</span>
           </div>
           <button type="button" className="mq-ib sm" title="Plus" onClick={(e) => menu(e, r.id, t.id, t.name)}>
             <Ellipsis size={14} />

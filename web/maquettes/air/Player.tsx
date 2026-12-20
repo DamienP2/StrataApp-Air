@@ -1,9 +1,9 @@
 // Un player : moniteur, temps restant, transport, puis ses playlists.
 import { memo, useRef } from 'react';
-import { ChevronDown, Ellipsis, FolderOpen, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Square, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, Ellipsis, FilePlus2, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Square } from 'lucide-react';
 import { openContextMenu, promptDialog, type MenuEntry } from '@strata/ui';
 import { PICS } from './pics';
-import { ColHead, Column, Monitor } from './parts';
+import { ColHead, Column, Monitor, SoloBtn } from './parts';
 import { MODES, cmd, curMedia, len, posOf, setUi, tc, tcLeft, useAir, type Media, type Mode, type Player, type PState } from './store';
 
 const PILL: Record<PState, [string, string] | null> = {
@@ -56,7 +56,7 @@ function PlayerTop({ id }: { id: string }) {
   const playing = p.state === 'play';
   return (
     <>
-      <Monitor pic={m?.pic} live={playing && !p.muted} seed={id.charCodeAt(0)} black={p.state === 'stop' || !m} zoom={m && total ? pos / total : 0} />
+      <Monitor pic={m?.pic} live={playing} seed={id.charCodeAt(0)} black={p.state === 'stop' || !m} zoom={m && total ? pos / total : 0} />
       <div className="mq-meta-line">
         <b className="mq-clip">{m?.name ?? '—'}</b>
         {pill && <span className={`air-pill ${pill[1]}`}>{pill[0]}</span>}
@@ -92,9 +92,7 @@ function PlayerTop({ id }: { id: string }) {
         <button type="button" className="mq-ib" title="Retaillage" disabled={!m} onClick={() => m && setUi({ trim: { player: id, media: m.id } })}>
           <Scissors size={15} />
         </button>
-        <button type="button" className={`mq-ib${p.muted ? '' : ' on'}`} title={p.muted ? 'Écouter' : 'Couper le son'} onClick={() => cmd.mute(id)}>
-          {p.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-        </button>
+        <SoloBtn col={`p${id}`} />
       </div>
     </>
   );
@@ -211,8 +209,8 @@ const PlayerList = memo(function PlayerList({ p }: { p: Player }) {
           {n} média{n > 1 ? 's' : ''}
         </span>
         <button type="button" className="mq-link" onClick={() => setUi({ importTo: p.id })}>
-          <FolderOpen size={14} />
-          Importer
+          <FilePlus2 size={14} />
+          Ajouter
         </button>
       </div>
       <div className="mq-list">

@@ -34,14 +34,17 @@ export interface Player {
   /** Position dans le média retaillé (depuis IN), à l'instant `at` si en lecture. */
   pos: number;
   at: number;
-  muted: boolean;
   pick: number | null;
 }
 export interface Take {
   id: number;
   name: string;
   durMs: number;
-  codec: string;
+  profile: string;
+  server: string;
+  rec: string;
+  /** Début (heure du jour). */
+  at: number;
   pic: Pic;
 }
 export interface Recorder {
@@ -49,9 +52,9 @@ export interface Recorder {
   source: string;
   take: string;
   server: string;
-  codec: string;
-  container: string;
-  audio: string;
+  /** Le profil d'enregistrement choisi, parmi ceux permis à ce recorder. */
+  profile: string;
+  profiles: string[];
   rec: boolean;
   at: number;
   /** Octets écrits par les prises précédentes. */
@@ -60,7 +63,7 @@ export interface Recorder {
   takes: Take[];
 }
 
-export type View = 'all' | 'players' | 'recs';
+export type View = 'all' | 'players' | 'recs' | 'clips';
 
 // ---------- Les données fictives ----------
 
@@ -82,36 +85,95 @@ export const SOURCES: { value: string; label: string; pic: Pic }[] = [
   { value: 'ndi1', label: 'NDI · Régie PC', pic: 'jt' },
   { value: 'mire', label: 'Mire', pic: 'mire' },
 ];
-export const SERVERS: { value: string; label: string; free: number; total: number }[] = [
-  { value: 'nas1', label: 'NAS 01 · Production', free: 3160e9, total: 8000e9 },
-  { value: 'nas2', label: 'NAS 02 · Archives', free: 5420e9, total: 16000e9 },
-  { value: 'san2', label: 'SAN 02 · Régie', free: 12240e9, total: 24000e9 },
-  { value: 'air', label: 'Air · Local', free: 820e9, total: 2000e9 },
+/** Les serveurs de fichiers du Core permis à Air : pour la lecture, pour l'enregistrement (deux listes). */
+export interface FileServer {
+  value: string;
+  label: string;
+  kind: 'smb' | 'nfs' | 'sftp' | 'webdav' | 'dir';
+  free: number;
+  total: number;
+  play: boolean;
+  record: boolean;
+}
+export const SERVERS: FileServer[] = [
+  { value: 'nas1', label: 'NAS 01 · Production', kind: 'smb', free: 3160e9, total: 8000e9, play: true, record: true },
+  { value: 'mam', label: 'MAM · Diffusion', kind: 'webdav', free: 9800e9, total: 20000e9, play: true, record: false },
+  { value: 'pad', label: 'NAS 03 · PAD', kind: 'nfs', free: 2210e9, total: 6000e9, play: true, record: false },
+  { value: 'san2', label: 'SAN 02 · Régie', kind: 'smb', free: 12240e9, total: 24000e9, play: false, record: true },
+  { value: 'air', label: 'Air · Local', kind: 'dir', free: 820e9, total: 2000e9, play: false, record: true },
 ];
-export const CODECS: { value: string; label: string; mbps: number }[] = [
-  { value: 'xdcam', label: 'XDCAM HD422 · 50', mbps: 50 },
-  { value: 'prores-hq', label: 'ProRes 422 HQ', mbps: 184 },
-  { value: 'prores', label: 'ProRes 422', mbps: 122 },
-  { value: 'dnxhd', label: 'DNxHD 120', mbps: 120 },
-  { value: 'h264', label: 'H.264 · 10', mbps: 10 },
+export const PLAY_SERVERS = SERVERS.filter((x) => x.play);
+export const REC_SERVERS = SERVERS.filter((x) => x.record);
+
+/** Les profils d'enregistrement (Core › Profils) : chacun fixe codec, conteneur et audio. */
+export interface Profile {
+  value: string;
+  label: string;
+  codec: string;
+  container: string;
+  audio: string;
+  mbps: number;
+}
+export const PROFILES: Profile[] = [
+  { value: 'xdcam', label: 'XDCAM HD 50', codec: 'MPEG-2 4:2:2 · 50 Mb/s', container: 'MXF', audio: 'PCM 24 bits · 8 canaux', mbps: 59.2 },
+  { value: 'prores-hq', label: 'ProRes 422 HQ', codec: 'ProRes 422 HQ · 184 Mb/s', container: 'MOV', audio: 'PCM 24 bits · 2 canaux', mbps: 186.3 },
+  { value: 'prores', label: 'ProRes 422', codec: 'ProRes 422 · 122 Mb/s', container: 'MOV', audio: 'PCM 24 bits · 2 canaux', mbps: 124.3 },
+  { value: 'dnxhd', label: 'DNxHD 120', codec: 'DNxHD · 120 Mb/s', container: 'MXF', audio: 'PCM 24 bits · 8 canaux', mbps: 129.2 },
+  { value: 'proxy', label: 'Proxy H.264', codec: 'H.264 · 5 Mb/s', container: 'MP4', audio: 'AAC · 256 kb/s', mbps: 5.3 },
 ];
-export const CONTAINERS = ['MXF', 'MOV', 'MP4'].map((v) => ({ value: v, label: v }));
-export const AUDIOS: { value: string; label: string; mbps: number }[] = [
-  { value: 'pcm2', label: 'PCM 24 bits · 2 canaux', mbps: 2.3 },
-  { value: 'pcm8', label: 'PCM 24 bits · 8 canaux', mbps: 9.2 },
-  { value: 'aac', label: 'AAC · 256 kb/s', mbps: 0.256 },
-];
+export const profileOf = (id: string) => PROFILES.find((p) => p.value === id) ?? PROFILES[0];
+
+/** Un fichier d'un serveur de lecture. */
+export interface FileEntry {
+  id: number;
+  server: string;
+  dir: string;
+  name: string;
+  durMs: number;
+  format: string;
+  size: number;
+  pic: Pic;
+}
 
 let seq = 1;
-const media = (name: string, mode: Mode): Media => {
-  const m = LIBRARY.find((x) => x.name === name)!;
+const media = (name: string, mode: Mode, from?: { durMs: number; pic: Pic }): Media => {
+  const m = from ?? LIBRARY.find((x) => x.name === name)!;
   return { id: seq++, name, durMs: m.durMs, pic: m.pic, mode, inMs: 0, outMs: null };
 };
+
+// Les fichiers des serveurs de lecture.
+const file = (server: string, dir: string, name: string, ext: string, profile: string, durMs?: number, pic?: Pic): FileEntry => {
+  const lib = LIBRARY.find((x) => x.name === name);
+  const d = durMs ?? lib?.durMs ?? 60_000;
+  const p = profileOf(profile);
+  return { id: seq++, server, dir, name: `${name}.${ext}`, durMs: d, format: `1080i50 · ${p.label}`, size: ((d / 1000) * p.mbps * 1e6) / 8, pic: pic ?? lib?.pic ?? 'mire' };
+};
+const FILES: FileEntry[] = [
+  file('nas1', '/JT', 'Générique 20H', 'mxf', 'xdcam'),
+  file('nas1', '/JT', 'Plateau JT', 'mxf', 'xdcam'),
+  file('nas1', '/JT', 'Météo', 'mxf', 'xdcam'),
+  file('nas1', '/JT/Archives', 'Générique 13H', 'mxf', 'xdcam', 22_000, 'jt'),
+  file('nas1', '/JT/Archives', 'Météo · Week-end', 'mxf', 'xdcam', 75_000, 'meteo'),
+  file('nas1', '/Sujets', 'Paris · Drone', 'mxf', 'xdcam'),
+  file('nas1', '/Sujets', 'Côte bretonne', 'mxf', 'xdcam'),
+  file('nas1', '/Sujets', 'Lyon · Nuit', 'mxf', 'xdcam'),
+  file('nas1', '/Sujets', 'Lyon · Jour', 'mxf', 'xdcam', 96_000, 'lyon'),
+  file('nas1', '/Habillage', 'Mire', 'mxf', 'xdcam'),
+  file('nas1', '/Habillage', 'Virgule météo', 'mxf', 'xdcam', 8_000, 'meteo'),
+  file('mam', '/Magazines', 'Concert live', 'mov', 'prores-hq'),
+  file('mam', '/Magazines', 'Concert · Rappel', 'mov', 'prores-hq', 312_000, 'concert'),
+  file('mam', '/Magazines/Bretagne', 'Côte bretonne · Long', 'mov', 'prores', 610_000, 'cote'),
+  file('mam', '/Bandes-annonces', 'BA · Concert', 'mov', 'prores', 30_000, 'concert'),
+  file('mam', '/Bandes-annonces', 'BA · 20H', 'mov', 'prores', 20_000, 'jt'),
+  file('pad', '/', 'PAD · Plateau', 'mxf', 'dnxhd', 1_520_000, 'plateau'),
+  file('pad', '/', 'PAD · Paris', 'mxf', 'dnxhd', 106_000, 'paris'),
+  file('pad', '/Proxy', 'Plateau · proxy', 'mp4', 'proxy', 1_520_000, 'plateau'),
+];
 const tab = (name: string, items: [string, Mode][]): PlTab => ({ id: seq++, name, items: items.map(([n, m]) => media(n, m)) });
 
 function player(id: string, tabs: PlTab[], state: PState, pos: number): Player {
   const cur = tabs[0].items[0].id;
-  return { id, tabs, tab: tabs[0].id, cur, state, pos, at: performance.now(), muted: id !== 'A', pick: null };
+  return { id, tabs, tab: tabs[0].id, cur, state, pos, at: performance.now(), pick: null };
 }
 
 const PLAYERS: Player[] = [
@@ -152,11 +214,19 @@ const PLAYERS: Player[] = [
     0,
   ),
 ];
-PLAYERS[1].muted = false;
 
 const RECORDERS: Recorder[] = [
-  { id: 'A', source: 'sdi1', take: 'Plateau_001', server: 'nas1', codec: 'xdcam', container: 'MXF', audio: 'pcm2', rec: false, at: 0, used: 0, tab: 'set', takes: [] },
-  { id: 'B', source: 'sdi2', take: 'Concert_001', server: 'san2', codec: 'prores-hq', container: 'MOV', audio: 'pcm2', rec: false, at: 0, used: 0, tab: 'set', takes: [] },
+  { id: 'A', source: 'sdi1', take: 'Plateau_001', server: 'nas1', profile: 'xdcam', profiles: ['xdcam', 'proxy'], rec: false, at: 0, used: 0, tab: 'set', takes: [] },
+  { id: 'B', source: 'sdi2', take: 'Concert_001', server: 'san2', profile: 'prores-hq', profiles: ['prores-hq', 'prores', 'dnxhd', 'proxy'], rec: false, at: 0, used: 0, tab: 'set', takes: [] },
+];
+
+// Les enregistrements d'avant.
+const hour = (h: number, m: number) => (h * 60 + m) * 60_000;
+const ARCHIVE: Take[] = [
+  { id: seq++, name: 'Plateau_JT13.mxf', durMs: 1_840_000, profile: 'XDCAM HD 50', server: 'NAS 01 · Production', rec: 'A', at: hour(13, 0), pic: 'plateau' },
+  { id: seq++, name: 'Duplex_Lyon.mxf', durMs: 312_000, profile: 'XDCAM HD 50', server: 'NAS 01 · Production', rec: 'A', at: hour(12, 41), pic: 'lyon' },
+  { id: seq++, name: 'Balance_Concert.mov', durMs: 905_000, profile: 'ProRes 422 HQ', server: 'SAN 02 · Régie', rec: 'B', at: hour(11, 20), pic: 'concert' },
+  { id: seq++, name: 'Mire_Essai.mp4', durMs: 60_000, profile: 'Proxy H.264', server: 'Air · Local', rec: 'B', at: hour(9, 5), pic: 'mire' },
 ];
 
 // ---------- Les calculs ----------
@@ -179,7 +249,7 @@ function neighbour(p: Player, d: 1 | -1): Media | undefined {
   return t.items[i + d];
 }
 
-export const bitrate = (r: Recorder) => ((CODECS.find((c) => c.value === r.codec)?.mbps ?? 50) + (AUDIOS.find((a) => a.value === r.audio)?.mbps ?? 0)) * 1e6;
+export const bitrate = (r: Recorder) => profileOf(r.profile).mbps * 1e6;
 export const recMs = (r: Recorder, now: number) => (r.rec ? now - r.at : 0);
 export function space(r: Recorder, now: number) {
   const s = SERVERS.find((x) => x.value === r.server) ?? SERVERS[0];
@@ -187,7 +257,7 @@ export function space(r: Recorder, now: number) {
   const free = Math.max(0, s.free - written);
   return { free, total: s.total, seconds: (free * 8) / bitrate(r) };
 }
-export const ext = (r: Recorder) => r.container.toLowerCase();
+export const ext = (r: Recorder) => profileOf(r.profile).container.toLowerCase();
 
 // ---------- Le magasin ----------
 
@@ -201,7 +271,11 @@ interface S {
   recorders: Recorder[];
   trim: { player: string; media: number } | null;
   importTo: string | null;
-  keys: boolean;
+  /** La voie écoutée au casque, et le volume du casque. */
+  solo: string | null;
+  phones: number;
+  files: FileEntry[];
+  archive: Take[];
 }
 
 export const useAir = create<S>(() => ({
@@ -214,13 +288,17 @@ export const useAir = create<S>(() => ({
   recorders: RECORDERS,
   trim: null,
   importTo: null,
-  keys: false,
+  solo: 'pA',
+  phones: 0.7,
+  files: FILES,
+  archive: ARCHIVE,
 }));
 
 const set = useAir.setState;
 const get = useAir.getState;
 
-export const setUi = (patch: Partial<Pick<S, 'view' | 'sel' | 'big' | 'theme' | 'trim' | 'importTo' | 'keys'>>) => set(patch);
+export const setUi = (patch: Partial<Pick<S, 'view' | 'sel' | 'big' | 'theme' | 'trim' | 'importTo' | 'solo' | 'phones'>>) => set(patch);
+export const toggleSolo = (col: string) => set((s) => ({ solo: s.solo === col ? null : col }));
 
 /** Change un player (une copie). */
 function edit(id: string, f: (p: Player, now: number) => void) {
@@ -315,9 +393,6 @@ export const cmd = {
     const p = get().players.find((x) => x.id === id);
     if (p) cmd.seek(id, posOf(p, performance.now()) + ms);
   },
-  mute(id: string) {
-    edit(id, (p) => void (p.muted = !p.muted));
-  },
   cueItem(id: string, mid: number, playNow = false) {
     edit(id, (p) => {
       const m = allItems(p).find((x) => x.id === mid);
@@ -389,11 +464,11 @@ export const cmd = {
       }
     });
   },
-  importItems(id: string, names: string[]) {
+  addFiles(id: string, files: FileEntry[]) {
     edit(id, (p) => {
       const t = p.tabs.find((x) => x.id === p.tab);
       if (!t) return;
-      for (const n of names) t.items.push(media(n, 'next'));
+      for (const f of files) t.items.push(media(f.name.replace(/\.[^.]+$/, ''), 'next', f));
       if (p.cur == null && t.items[0]) load(p, t.items[0], 'cue');
     });
   },
@@ -409,9 +484,12 @@ export const cmd = {
   },
 };
 
+let newFiles: FileEntry[] = [];
 function editRec(id: string, f: (r: Recorder, now: number) => void) {
   const now = performance.now();
+  newFiles = [];
   set((s) => ({ recorders: s.recorders.map((r) => (r.id === id ? (f((r = structuredClone(r)), now), r) : r)) }));
+  if (newFiles.length) set((s) => ({ files: [...s.files, ...newFiles] }));
 }
 
 /** Le nom suivant : Plateau_001 → Plateau_002. */
@@ -429,11 +507,19 @@ export const rec = {
       const ms = now - r.at;
       r.used += (ms / 1000) * (bitrate(r) / 8);
       r.rec = false;
-      r.takes.unshift({ id: seq++, name: `${r.take}.${ext(r)}`, durMs: ms, codec: CODECS.find((c) => c.value === r.codec)?.label ?? '', pic: SOURCES.find((s) => s.value === r.source)?.pic ?? 'mire' });
+      const pic = SOURCES.find((s) => s.value === r.source)?.pic ?? 'mire';
+      const d = new Date();
+      const at = ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 - ms;
+      r.takes.unshift({ id: seq++, name: `${r.take}.${ext(r)}`, durMs: ms, profile: profileOf(r.profile).label, server: SERVERS.find((x) => x.value === r.server)?.label ?? '', rec: r.id, at, pic });
+      // Sur un serveur aussi permis en lecture : la prise s'y lit tout de suite (dossier Prises).
+      if (SERVERS.find((x) => x.value === r.server)?.play) {
+        const p = profileOf(r.profile);
+        newFiles.push({ id: seq++, server: r.server, dir: '/Prises', name: `${r.take}.${ext(r)}`, durMs: ms, format: `1080i50 · ${p.label}`, size: ((ms / 1000) * p.mbps * 1e6) / 8, pic });
+      }
       r.take = bump(r.take);
     });
   },
-  set(id: string, patch: Partial<Pick<Recorder, 'source' | 'take' | 'server' | 'codec' | 'container' | 'audio' | 'tab'>>) {
+  set(id: string, patch: Partial<Pick<Recorder, 'source' | 'take' | 'server' | 'profile' | 'tab'>>) {
     editRec(id, (r) => {
       if (patch.server && patch.server !== r.server) r.used = 0;
       Object.assign(r, patch);
@@ -444,9 +530,11 @@ export const rec = {
       const t = r.takes.find((x) => x.id === tid);
       if (t) t.name = name;
     });
+    set((s) => ({ archive: s.archive.map((t) => (t.id === tid ? { ...t, name } : t)) }));
   },
   removeTake(id: string, tid: number) {
     editRec(id, (r) => void (r.takes = r.takes.filter((x) => x.id !== tid)));
+    set((s) => ({ archive: s.archive.filter((t) => t.id !== tid) }));
   },
 };
 
@@ -517,6 +605,7 @@ export function parseTc(v: string): number | null {
   return ((h * 3600 + mi * 60 + s) * FPS + f) * FRAME;
 }
 export const go = (n: number) => `${Math.round(n / 1e9).toLocaleString('fr-FR')} Go`;
+export const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go` : `${Math.max(1, Math.round(n / 1e6)).toLocaleString('fr-FR')} Mo`);
 /** L'heure du jour en timecode. */
 export function tod() {
   const d = new Date();

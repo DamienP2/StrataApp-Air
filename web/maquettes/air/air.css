@@ -2,10 +2,15 @@
 html, body, #root { height: 100%; margin: 0; }
 .mq-air { min-width: 0; }
 
-/* Barre du haut : la régie, les vues au centre. */
-.mq-views { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.mq-views button { font-size: 13px; }
-@media (max-width: 1100px) { .mq-views { position: static; transform: none; } }
+/* Le rail des vues à gauche : celui des applis Strata (Core, Probe). */
+.mq-air .air-rail { gap: 4px; padding: 8px 0; box-sizing: border-box; }
+.mq-air .air-rail button { position: relative; border-radius: 9px; }
+.mq-air .air-rail button:hover { background: var(--panel-2); color: var(--text); }
+.mq-air .air-rail button.on { background: var(--accent-soft); color: var(--accent-2); }
+.mq-air .air-rail button.on::before { content: ''; position: absolute; left: -7px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+.mq-air .air-shell > .mq-grid, .mq-air .air-shell > .air-clips { flex: 1; min-width: 0; }
+.mq-solo-r { color: var(--t-red); }
+.mq-ib.mq-solo.on { background: var(--accent); color: var(--on-accent); }
 
 /* Les colonnes : même largeur, chacune défile. */
 .mq-grid { flex: 1; min-height: 0; display: flex; gap: 8px; padding: 10px; overflow-x: auto; overflow-y: hidden; }
@@ -182,11 +187,63 @@ html, body, #root { height: 100%; margin: 0; }
 .mq-trim-dur b { margin-left: 6px; font-family: var(--mono); font-size: 14px; color: var(--text); }
 .st-modal:has(.mq-trim) > footer .st-spacer { flex: 1; }
 
-/* Importer, clavier. */
-.mq-import { height: min(56vh, 520px); }
-.mq-keys { display: flex; flex-direction: column; }
-.mq-keys > div { display: flex; align-items: center; gap: 12px; padding: 7px 2px; font-size: 13px; border-bottom: 1px solid var(--line); }
-.mq-keys > div:last-child { border-bottom: 0; }
+/* Profil d'enregistrement : ce qu'il fixe, en lecture seule. */
+.mq-spec { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: -4px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); font-size: 11.5px; }
+.mq-spec dt { color: var(--text-3); }
+.mq-spec dd { margin: 0; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; text-align: right; }
+@container (min-width: 440px) { .mq-spec { grid-column: 1 / -1; margin: 0; } }
+
+/* Recherche. */
+.mq-search { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); color: var(--text-3); box-sizing: border-box; min-width: 0; }
+.mq-search:focus-within { border-color: var(--text-3); }
+.mq-search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 12.5px; padding: 0; min-height: 0 !important; }
+.mq-search.wide { width: 300px; }
+
+/* Ajouter des fichiers : serveur, dossiers, fichiers, aperçu. */
+.st-modal:has(.mq-br) { width: min(1000px, 100%); }
+.mq-br { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.mq-br-bar { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mq-br-srv { width: 230px; flex: none; }
+.mq-br-srv .st-dd-btn { height: 30px; }
+.mq-crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; color: var(--text-3); }
+.mq-crumbs > span { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.mq-crumbs button { border: 0; border-radius: 5px; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; padding: 4px 6px; cursor: pointer; white-space: nowrap; }
+.mq-crumbs button:hover { background: var(--panel-2); color: var(--text); }
+.mq-crumbs button.on { color: var(--text); font-weight: 600; }
+.mq-br .mq-search { width: 220px; flex: none; }
+.mq-br-main { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; height: min(56vh, 520px); }
+.mq-br-list { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; }
+.mq-br-head, .mq-br-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 92px 150px 62px; align-items: center; gap: 10px; padding: 0 10px; }
+.mq-br-head { position: sticky; top: 0; z-index: 1; height: 30px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.mq-br-head span:nth-child(n + 3) { text-align: right; }
+.mq-br-row { min-height: 46px; flex: none; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.mq-br-row:hover { background: var(--panel-2); }
+.mq-br-row.focus { background: var(--panel-2); }
+.mq-br-row.on, .mq-br-row.on:hover { background: var(--accent-soft); }
+.mq-br-row .box { width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-2); display: grid; place-items: center; color: var(--on-accent); }
+.mq-br-row.on .box { background: var(--accent); box-shadow: none; }
+.mq-br-row .nm { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; }
+.mq-br-row.dir .nm { font-weight: 500; color: var(--text-2); }
+.mq-br-row.dir .nm svg { color: var(--text-3); flex: none; }
+.mq-br-row .th { width: 56px; aspect-ratio: 16 / 9; flex: none; border-radius: 3px; overflow: hidden; background: #05060a; }
+.mq-br-row .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mq-br-row .t { min-width: 0; display: flex; flex-direction: column; gap: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mq-br-row .t small { font-size: 11px; font-weight: 400; color: var(--text-3); }
+.mq-br-row .mono, .mq-br-row .sz { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); text-align: right; font-variant-numeric: tabular-nums; }
+.mq-br-row .fmt { font-size: 11.5px; color: var(--text-3); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mq-br-list .st-empty { min-height: 200px; }
+.mq-br-side { min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+.mq-br-side .pv { position: relative; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #05060a; }
+.mq-br-side .pv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mq-br-side .pv .d { position: absolute; right: 5px; bottom: 5px; font-family: var(--mono); font-size: 10.5px; padding: 1px 4px; border-radius: 3px; background: #000a; color: #fff; }
+.mq-br-side h3 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.mq-br-side .mono, .air-cl-kv .mono { font-family: var(--mono); }
+.mq-br-sum { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.st-modal:has(.mq-br) > footer .st-spacer { flex: 1; }
+
+/* Enregistrements. */
+.mq-cl-act { display: flex; gap: 8px; flex-wrap: wrap; }
+.air-cl-side .pv img { object-fit: cover; }
 .mq-col.large .mq-transport { justify-content: center; gap: 10px; }
 .mq-col.large .mq-ib { width: 42px; height: 42px; }
 .mq-col.large .air-btn.mq-play { flex: 0 0 96px; height: 44px; }

@@ -1,9 +1,9 @@
 // Les morceaux communs aux colonnes : en-tête, moniteur et vumètre.
 import { type ReactNode } from 'react';
-import { Maximize2, Minimize2, Play } from 'lucide-react';
+import { Headphones, Maximize2, Minimize2, Play } from 'lucide-react';
 import { Vu, dbPos } from '@strata/ui';
 import { PICS, type Pic } from './pics';
-import { setUi, useAir } from './store';
+import { setUi, toggleSolo, useAir } from './store';
 
 /** Deux niveaux qui bougent comme un programme (une suite fixe, pas de vrai son). */
 function levels(now: number, seed: number): number[] {
@@ -62,5 +62,15 @@ export function Column({ col, large, className = '', children }: { col: string; 
     <section className={`air-ch mq-col ${className}${sel ? ' sel' : ''}${large ? ' large' : ''}`} data-col={col} onPointerDown={() => setUi({ sel: col })}>
       {children}
     </section>
+  );
+}
+
+/** L'écoute au casque : une voie à la fois. */
+export function SoloBtn({ col }: { col: string }) {
+  const on = useAir((s) => s.solo === col);
+  return (
+    <button type="button" className={`mq-ib mq-solo${on ? ' on' : ''}`} title={on ? 'Écoute' : 'Écouter'} aria-pressed={on} onClick={() => toggleSolo(col)}>
+      <Headphones size={15} />
+    </button>
   );
 }

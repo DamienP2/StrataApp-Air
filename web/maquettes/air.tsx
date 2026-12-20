@@ -7,14 +7,15 @@ import { createRoot } from 'react-dom/client';
 import '@strata/ui/styles.css';
 import '../src/air.css';
 import './air/air.css';
-import { CircleDot, Keyboard, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
-import { ContextMenuHost, DialogHost, ServerClock, Toasts, TopBar, addTranslations, installEscape, installTooltips, setLang, setTheme } from '@strata/ui';
+import { CircleDot, Film, Headphones, LayoutDashboard, Moon, SquarePlay, Sun } from 'lucide-react';
+import { ContextMenuHost, DialogHost, ServerClock, Toasts, TopBar, UserMenu, addTranslations, installEscape, installTooltips, setLang, setTheme } from '@strata/ui';
 import { fr } from '../src/fr';
 import { PlayerCol } from './air/Player';
 import { RecorderCol } from './air/Recorder';
 import { Trim } from './air/Trim';
-import { Import, Keys } from './air/Dialogs';
-import { cmd, curMedia, rec, setUi, useAir, type View } from './air/store';
+import { Browse } from './air/Dialogs';
+import { ClipsView } from './air/Clips';
+import { cmd, curMedia, rec, setUi, toggleSolo, useAir, type View } from './air/store';
 
 addTranslations('fr', fr);
 setLang('fr');
@@ -23,11 +24,14 @@ installTooltips();
 installEscape();
 
 const COLS = ['pA', 'pB', 'pC', 'pD', 'rA', 'rB'];
+// Les vues d'Air, dans le rail à gauche (comme l'appli).
 const VIEWS: [View, string, typeof LayoutDashboard][] = [
-  ['all', 'Ensemble', LayoutDashboard],
+  ['all', 'Tout', LayoutDashboard],
   ['players', 'Players', SquarePlay],
   ['recs', 'Recorders', CircleDot],
+  ['clips', 'Enregistrements', Film],
 ];
+const shownOf = (view: View) => (view === 'clips' ? [] : COLS.filter((c) => view === 'all' || (view === 'players') === (c[0] === 'p')));
 
 const column = (c: string, large = false) => (c[0] === 'p' ? <PlayerCol key={c} id={c[1]} large={large} /> : <RecorderCol key={c} id={c[1]} large={large} />);
 
@@ -39,7 +43,7 @@ function useKeys() {
       const tg = e.target as HTMLElement | null;
       if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
       const s = useAir.getState();
-      const shown = COLS.filter((c) => s.view === 'all' || (s.view === 'players') === (c[0] === 'p'));
+      const shown = shownOf(s.view);
       if (/^[1-6]$/.test(e.key)) {
         const c = shown[Number(e.key) - 1];
         if (c) {
@@ -67,8 +71,9 @@ function useKeys() {
                 if (m) setUi({ trim: { player: id, media: m.id } });
               },
               f: () => setUi({ big: s.big ? null : c }),
+              s: () => toggleSolo(c),
             }
-          : { r: () => rec.toggle(id), f: () => setUi({ big: s.big ? null : c }) };
+          : { r: () => rec.toggle(id), f: () => setUi({ big: s.big ? null : c }), s: () => toggleSolo(c) };
       const f = act[k];
       if (!f) return;
       e.preventDefault();
@@ -77,7 +82,7 @@ function useKeys() {
     addEventListener('keydown', key);
     // Un clic hors d'une colonne (et hors d'un menu ou d'une fenêtre) : plus de colonne choisie.
     const down = (e: PointerEvent) => {
-      if (!(e.target as Element | null)?.closest('.mq-col, .st-modal, .st-ctx-menu, .st-menu, .st-topbar')) setUi({ sel: null });
+      if (!(e.target as Element | null)?.closest('.mq-col, .st-modal, .st-ctx-menu, .st-menu, .st-topbar, .air-rail')) setUi({ sel: null });
     };
     document.addEventListener('pointerdown', down);
     return () => {
@@ -87,22 +92,37 @@ function useKeys() {
   }, []);
 }
 
+/** L'écoute : la voie écoutée, le volume du casque, CLEAR SOLO (comme l'appli). */
+function SoloBar() {
+  const solo = useAir((s) => s.solo);
+  const vol = useAir((s) => s.phones);
+  return (
+    <div className="air-solo">
+      <Headphones size={14} />
+      <b className={solo?.[0] === 'r' ? 'mq-solo-r' : ''}>{solo ? solo[1] : '–'}</b>
+      <input type="range" className="air-dim" min={0} max={1} step={0.01} value={vol} aria-label="Casque" title={`${Math.round(vol * 100)} %`} onChange={(e) => setUi({ phones: Number(e.target.value) })} />
+      <button type="button" className="air-clear-solo" disabled={!solo} onClick={() => setUi({ solo: null })}>
+        CLEAR SOLO
+      </button>
+    </div>
+  );
+}
+
 function App() {
   const view = useAir((s) => s.view);
   const big = useAir((s) => s.big);
   const theme = useAir((s) => s.theme);
   useKeys();
-  const shown = COLS.filter((c) => view === 'all' || (view === 'players') === (c[0] === 'p'));
+  const shown = shownOf(view);
   return (
     <div className="air mq-air">
       <TopBar
         module="Air"
         end={
           <>
+            <span className="air-station">Régie 01</span>
+            <SoloBar />
             <ServerClock name="strata-01" />
-            <button type="button" className="st-icon-btn ghost" title="Clavier" onClick={() => setUi({ keys: true })}>
-              <Keyboard size={16} />
-            </button>
             <button
               type="button"
               className="st-icon-btn ghost"
@@ -115,28 +135,29 @@ function App() {
             >
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
+            <UserMenu name="Opérateur" named onSignOut={() => location.reload()} />
           </>
         }
       >
-        <span className="air-station">Régie 01</span>
-        <div className="st-tabs mq-views" role="tablist">
+        <div className="air-title">{VIEWS.find(([v]) => v === view)?.[1]}</div>
+      </TopBar>
+      <div className="air-shell">
+        <nav className="air-rail">
           {VIEWS.map(([v, label, Icon]) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setUi({ view: v, sel: null })}>
-              <Icon size={14} />
-              {label}
+            <button key={v} type="button" className={view === v ? 'on' : ''} aria-current={view === v || undefined} aria-label={label} title={label} onClick={() => setUi({ view: v, sel: null })}>
+              <Icon size={18} />
             </button>
           ))}
-        </div>
-      </TopBar>
-      <main className={`mq-grid v-${view}`}>{shown.map((c) => column(c))}</main>
+        </nav>
+        {view === 'clips' ? <ClipsView /> : <main className={`mq-grid v-${view}`}>{shown.map((c) => column(c))}</main>}
+      </div>
       {big && (
         <div className="air-big" onMouseDown={(e) => e.target === e.currentTarget && setUi({ big: null })}>
           <div className="air-big-box">{column(big, true)}</div>
         </div>
       )}
       <Trim />
-      <Import />
-      <Keys />
+      <Browse />
     </div>
   );
 }
