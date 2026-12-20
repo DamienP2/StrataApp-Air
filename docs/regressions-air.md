@@ -34,7 +34,7 @@ Lancer l'essai : le faux Core (`python3 web/e2e/fakecore.py 18999 <dossier des s
 | K3 | Flèches : suivant / précédent | [x] e2e K3 |
 | K4 | J K L | [x] e2e K4 |
 | K5 | , . : image par image | [x] gestionnaire du clavier inchangé (App.tsx) |
-| K6 | I / O : points (aussi dans le Retaillage) | [x] e2e K6 |
+| K6 | I / O : points (aussi dans Modifier) | [x] e2e K6 |
 | K7 | R, Maj+R : REC, arrêt | [x] gestionnaire inchangé (App.tsx) |
 | K8 | S : écoute | [x] e2e K8 |
 | K9 | Suppr / Retour : retirer l'élément choisi | [x] e2e K9 |
@@ -49,16 +49,16 @@ Lancer l'essai : le faux Core (`python3 web/e2e/fakecore.py 18999 <dossier des s
 | P3 | Vumètre et casque | à droite du moniteur | [x] cap 01 |
 | P4 | Clic droit sur l'image : Décharger | inchangé (image) | [x] e2e P4 |
 | P5 | Temps restant (rouge sous 10 s), écoulé | temps restant au premier plan ; Écoulé / Durée dessous | [x] e2e P5 · cap 06 |
-| P6 | Barre : clic / glissé, à l'antenne avec Alt (cadenas) | barre sous le temps (IN → OUT), cadenas à droite | [x] e2e P6 |
-| P7 | IN / OUT : glissés, clic droit efface ; son : Modifier… | Retaillage (ciseaux du transport ou de la ligne) ; son : menu « … » › Modifier… | [x] e2e K6/P7 |
-| P8 | Boutons IN, OUT, aller au IN / OUT | Retaillage : Mark IN / OUT, aller au IN / OUT, champs IN / OUT | [x] e2e K6/P8 |
+| P6 | Barre : clic / glissé, à l'antenne avec Alt (cadenas) | barre sous le temps (IN → OUT) ; en lecture (PLAYING) verrouillée, cadenas, curseur neutre, plus d’Alt ; libre à l’arrêt, en pause, CUED ; le serveur refuse un déplacement en lecture (409) ; J sans effet en lecture | [x] e2e P6 · rs `the_timeline_is_locked_while_playing` · cap 12 |
+| P7 | IN / OUT : glissés, clic droit efface ; son : Modifier… | Modifier (ciseaux du transport ou de la ligne, menu « … » › Modifier…) : poignées des pistes glissées, clic droit efface ; son à part | [x] e2e K6/P7 |
+| P8 | Boutons IN, OUT, aller au IN / OUT | Modifier : IN / OUT (boutons, touches I / O), champs IN / OUT tapés, aller au IN / OUT, Lire IN → OUT, Réinitialiser ; ouvert à la position du player | [x] e2e K6/P8 |
 | P9 | Précédent, lecture / pause, stop, suivant, gang | transport d’une ligne (+ ciseaux, casque) ; gang : menu de la voie (clic sur la lettre) › Lien | [x] e2e P9 ×2 |
 | P10 | Réglages de la voie (type, source / sortie en lecture) | menu de la voie (clic sur la lettre ou clic droit sur l’en-tête) › Réglages de la voie… ; la sortie y est montrée | [x] e2e P10 |
 | P11 | Onglets : conducteurs (MOS), playlists, en cours, +, renommer / dupliquer / supprimer, dépôt sur un onglet | onglets à liseret ; menu : clic droit sur l’onglet | [x] e2e P11 |
 | P12 | Lignes : n°, en cours, poignée, vignette, nom, REC, manquant, attendu (MOS), ajouté, IN→OUT, mode, durée | lignes de la maquette (durée · qualité) ; mode : menu du badge ; IN→OUT : ciseaux allumés, durée retaillée ; poignée : la ligne entière se glisse ; n° : ordre de la liste | [x] e2e P12 · cap 10 |
-| P13 | Choisir, charger (double clic), glisser (ordre, autre onglet, autre player), menu (Lecture, Charger, Retaillage, Modifier, Monter, Descendre, Dupliquer, Remplacer, Déplacer vers, Retirer) | bouton « … » de la ligne (et clic droit) | [x] e2e P13 ×3 · cap 08 |
+| P13 | Choisir, charger (double clic), glisser (ordre, autre onglet, autre player), menu (Lecture, Charger, Modifier, Monter, Descendre, Dupliquer, Remplacer, Déplacer vers, Retirer) | bouton « … » de la ligne (et clic droit) | [x] e2e P13 ×3 · cap 08 |
 | P14 | Ajouter, vider la playlist (garde le conducteur) | « n médias · Ajouter » ; vider : menu de l’onglet | [x] e2e P14 |
-| P15 | Modifier (Editor : IN/OUT, son, nom) | Retaillage (ciseaux) ; fenêtre de montage : menu « … » › Modifier… | [x] e2e P15 ×2 · cap 07 |
+| P15 | Modifier (Editor : IN/OUT, son, nom) | ciseaux (transport, ligne) et menu « … » › Modifier… : la fenêtre de montage (le Retaillage est retiré) ; la même dans la maquette | [x] e2e P15 ×2 · cap 07 |
 | P16 | Fenêtre Ajouter : recherche, Tout / Air / LiveCut / MAM, plusieurs, double clic, remplacer, import MAM, Importer, glisser-déposer, PAS PRÊT, REC | même fenêtre, + serveurs de lecture, + progression des envois | [x] e2e P16 ×5 · cap 02 à 05 |
 
 ## Recorder

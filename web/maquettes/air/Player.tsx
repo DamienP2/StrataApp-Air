@@ -6,7 +6,7 @@ import { ColBody, Column, Pair, Scrub } from '../../src/cols/parts';
 import { ModeDot, PlayerList, PlayerTop, Row, modeLabel } from '../../src/cols/Player';
 import { PICS } from './pics';
 import { DemoHead, DemoMonitor } from './parts';
-import { MODES, cmd, curMedia, len, posOf, setUi, tc, tcLeft, toggleSolo, useAir, type Media, type Player, type PState } from './store';
+import { MODES, allItems, cmd, curMedia, len, posOf, setUi, tc, tcLeft, toggleSolo, useAir, type Media, type Player, type PState } from './store';
 
 const PILL: Record<PState, [string, string] | null> = {
   play: ['PLAYING', 'playing'],
@@ -27,6 +27,11 @@ function PlayerTopOf({ id }: { id: string }) {
   const left = total - pos;
   const end = !!m && left < 10_000 && p.state !== 'stop';
   const playing = p.state === 'play';
+  // En lecture, la barre est verrouillée.
+  const at = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    cmd.seek(id, Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * total);
+  };
   return (
     <PlayerTop
       monitor={<DemoMonitor pic={m?.pic} live={playing} seed={id.charCodeAt(0)} black={p.state === 'stop' || !m} zoom={m && total ? pos / total : 0} />}
@@ -36,17 +41,16 @@ function PlayerTopOf({ id }: { id: string }) {
       scrub={
         <Scrub
           frac={total ? pos / total : 0}
+          locked={playing}
           bar={{
             onPointerDown: (e) => {
-              if (!m) return;
+              if (!m || playing || e.button !== 0) return;
               e.currentTarget.setPointerCapture(e.pointerId);
-              const r = e.currentTarget.getBoundingClientRect();
-              cmd.seek(id, Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * total);
+              at(e);
             },
             onPointerMove: (e) => {
-              if (!(e.buttons & 1) || !m) return;
-              const r = e.currentTarget.getBoundingClientRect();
-              cmd.seek(id, Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * total);
+              if (!(e.buttons & 1) || !m || playing) return;
+              at(e);
             },
           }}
         />
@@ -58,7 +62,7 @@ function PlayerTopOf({ id }: { id: string }) {
         onPlayPause: () => cmd.playPause(id),
         onStop: () => cmd.stop(id),
         onNext: () => cmd.step(id, 1),
-        onTrim: () => m && setUi({ trim: { player: id, media: m.id } }),
+        onTrim: () => m && openEdit(id, m.id),
         off: { trim: !m },
         solo,
         onSolo: () => toggleSolo(`p${id}`),
@@ -66,6 +70,14 @@ function PlayerTopOf({ id }: { id: string }) {
       }}
     />
   );
+}
+
+/** Modifier un média (celui en cours : à la position du player). */
+export function openEdit(pid: string, mid: number) {
+  const p = useAir.getState().players.find((x) => x.id === pid);
+  const m = p ? allItems(p).find((x) => x.id === mid) : undefined;
+  if (!p || !m) return;
+  setUi({ edit: { player: pid, media: mid, start: p.cur === mid ? m.inMs + posOf(p, performance.now()) : undefined } });
 }
 
 function modeMenu(e: React.MouseEvent, pid: string, m: Media) {
@@ -81,7 +93,7 @@ function rowMenu(e: React.MouseEvent, pid: string, m: Media, cur: boolean) {
   const items: MenuEntry[] = [
     { label: t('Play'), icon: <Play size={14} />, onClick: () => cmd.cueItem(pid, m.id, true) },
     { label: t('Load'), icon: <SkipForward size={14} />, disabled: cur, onClick: () => cmd.cueItem(pid, m.id) },
-    { label: t('Trim'), icon: <Scissors size={14} />, onClick: () => setUi({ trim: { player: pid, media: m.id } }) },
+    { label: t('Edit…'), icon: <Scissors size={14} />, onClick: () => openEdit(pid, m.id) },
     'sep',
     { label: t('Move up'), onClick: () => cmd.move(pid, m.id, -1) },
     { label: t('Move down'), onClick: () => cmd.move(pid, m.id, 1) },
@@ -103,7 +115,7 @@ const DemoRow = memo(function DemoRow({ pid, m, cur, pick }: { pid: string; m: M
       cur={cur}
       pick={pick}
       onMode={(e) => modeMenu(e, pid, m)}
-      onTrim={() => setUi({ trim: { player: pid, media: m.id } })}
+      onTrim={() => openEdit(pid, m.id)}
       onMore={(e) => rowMenu(e, pid, m, cur)}
       row={{ onClick: () => cmd.pick(pid, m.id), onDoubleClick: () => cmd.cueItem(pid, m.id), onContextMenu: (e) => rowMenu(e, pid, m, cur) }}
       label={t}

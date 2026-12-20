@@ -1,6 +1,6 @@
 // Essai de bout en bout d'Air (l'appli réelle, derrière un faux Core : web/e2e/fakecore.py) : chaque
 // fonction de docs/regressions-air.md, la fenêtre Ajouter (serveur de lecture, import du poste,
-// glisser-déposer), les recorders, le Retaillage. Une ligne « ok <id> » ou « KO <id> » par fonction.
+// glisser-déposer), les recorders, Modifier (ciseaux), la barre verrouillée en lecture. Une ligne « ok <id> » ou « KO <id> » par fonction.
 // Usage : node air.e2e.mjs <url d'Air> <dossier des captures> <dossier des fichiers à envoyer> [--dist <web/dist>]
 import { readFileSync, existsSync } from 'node:fs';
 import { join, extname } from 'node:path';
@@ -218,22 +218,24 @@ const itemA = async (k = 0) => {
   const a = (await api('/api/state')).channels.find((c) => c.id === 'A');
   return (a.tabs.find((x) => x.id === a.active) ?? a.tabs[0]).items[k];
 };
-await check('K6 I / O : points (clavier) ; P7 P8 Retaillage : IN / OUT, clic droit efface', async () => {
+await check('K6 I / O : points (clavier) ; P7 P8 ciseaux → Modifier : IN / OUT, clic droit efface', async () => {
   await p.keyboard.press('i');
   await until(async () => (await itemA()).inMs != null);
   await until(async () => (await rows('A').first().locator('.ax-cut').getAttribute('class')).includes(' on'));
+  // Les ciseaux du transport : la fenêtre Modifier.
   await col('A').locator('.ax-transport .ax-cut').click();
-  const tin = p.locator('.st-modal .ax-tcin').first();
-  await tin.waitFor();
-  if ((await tin.inputValue()) === '00:00:00:00') throw new Error('IN pas repris ' + JSON.stringify(await itemA()) + (await p.locator('.st-modal').innerText()).replace(/\n/g,' | '));
-  await p.locator('.st-modal .ax-tl .mk[data-mk="in"]').click({ button: 'right' });
-  await until(async () => (await tin.inputValue()) === '00:00:00:00');
+  await p.locator('.st-modal .air-ed').waitFor();
+  const tin = p.locator('.st-modal .air-ed-io[data-pt="in"] .air-ed-tcin');
+  if ((await tin.inputValue()) === '--:--:--:--') throw new Error('IN pas repris ' + JSON.stringify(await itemA()));
+  await p.locator('.st-modal .air-lane.v .air-h[data-mk="in"]').click({ button: 'right' });
+  await until(async () => (await tin.inputValue()) === '--:--:--:--');
   // Glissé : OUT à la moitié.
-  const tl = await p.locator('.st-modal .ax-tl').boundingBox();
-  const out = await p.locator('.st-modal .ax-tl .mk[data-mk="out"]').boundingBox();
-  await p.mouse.move(out.x + out.width / 2, out.y + out.height / 2);
+  const lane = await p.locator('.st-modal .air-lane.v').boundingBox();
+  const out = await p.locator('.st-modal .air-lane.v .air-h[data-mk="out"]').boundingBox();
+  // La poignée du OUT, au bord de la piste : sa partie visible.
+  await p.mouse.move(Math.min(out.x + 1, lane.x + lane.width - 1), out.y + out.height / 2);
   await p.mouse.down();
-  await p.mouse.move(tl.x + tl.width / 2, tl.y + 8, { steps: 5 });
+  await p.mouse.move(lane.x + lane.width / 2, lane.y + lane.height / 2, { steps: 5 });
   await p.mouse.up();
   await p.locator('.st-modal button[type="submit"]').click();
   await until(async () => {
@@ -241,19 +243,59 @@ await check('K6 I / O : points (clavier) ; P7 P8 Retaillage : IN / OUT, clic dro
     return it.inMs == null && it.outMs != null && it.outMs < it.durMs;
   });
   await until(async () => (await rows('A').first().locator('.ax-cut').getAttribute('class')).includes(' on'));
-  // Les boutons Aller au IN / OUT, Mark IN / OUT ; Réinitialiser.
+  // Les ciseaux de la ligne : aller au OUT, IN tapé, Lire IN → OUT, Mark IN ; Réinitialiser.
   await rows('A').first().locator('.ax-cut').click();
-  await p.locator('.st-modal .ax-trim-ctl .st-btn').last().click();
-  await p.locator('.st-modal .ax-trim-marks .st-btn').first().click();
+  await p.locator('.st-modal .air-ed').waitFor();
+  await p.locator('.st-modal .air-ed-ctrls button[title="OUT (End)"]').click();
+  await tin.fill('00:00:02:00');
+  await tin.press('Enter');
+  await until(async () => (await tin.inputValue()) === '00:00:02:00');
+  await p.locator('.st-modal .air-ed-range').click();
+  await p.locator('.st-modal .air-ed-io[data-pt="in"] button').click();
+  await p.keyboard.press('o');
   await p.locator('.st-modal footer .st-btn.ghost').click();
+  await until(async () => (await tin.inputValue()) === '--:--:--:--');
   await p.locator('.st-modal button[type="submit"]').click();
-  await until(async () => (await itemA()).outMs == null);
+  await until(async () => {
+    const it = await itemA();
+    return it.inMs == null && it.outMs == null;
+  });
 });
-await check('P6 barre : clic place la lecture', async () => {
+const send = (cmd, extra = {}) =>
+  p.evaluate(
+    (b) => fetch('/api/channels/A/cmd', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.status),
+    { cmd, ...extra },
+  );
+const playA = async () => (await api('/api/state')).channels.find((c) => c.id === 'A').play;
+await check('P6 barre : verrouillée en lecture (clic, glissé, API refusée), libre à l’arrêt', async () => {
   const bar = col('A').locator('.air-bar').first();
+  if ((await send('seek', { ms: 0 })) !== 200) throw new Error('seek en pause refusé');
+  await col('A').locator('.ax-transport .ax-play').click();
+  await until(async () => /PLAYING|ON AIR/.test(await col('A').locator('.ax-meta-line .air-pill').innerText()));
+  await until(async () => (await bar.getAttribute('class')).includes('locked'));
+  if ((await bar.evaluate((e) => getComputedStyle(e).cursor)) !== 'default') throw new Error('curseur');
   const box = await bar.boundingBox();
-  await p.mouse.click(box.x + box.width * 0.2, box.y + box.height / 2);
-  await p.waitForTimeout(400);
+  const before = (await playA()).posMs;
+  await p.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
+  await p.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 5 });
+  await p.mouse.up();
+  await p.waitForTimeout(500);
+  const after = (await playA()).posMs;
+  if (after < before || after - before > 3000) throw new Error(`déplacé en lecture ${before} → ${after}`);
+  const st = await send('seek', { ms: 1000 });
+  if (st !== 409) throw new Error('API : ' + st);
+  if (!/PLAYING|ON AIR/.test(await col('A').locator('.ax-meta-line .air-pill').innerText())) throw new Error('lecture arrêtée');
+  await shot('12-barre-verrouillee.png');
+  // En pause : libre.
+  await col('A').locator('.ax-transport .ax-play').click();
+  await until(async () => /PAUSED/.test(await col('A').locator('.ax-meta-line .air-pill').innerText()));
+  await until(async () => !(await bar.getAttribute('class')).includes('locked'));
+  const p0 = (await playA()).posMs;
+  await p.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+  await until(async () => Math.abs((await playA()).posMs - p0) > 3000);
+  if ((await send('seek', { ms: 1000 })) !== 200) throw new Error('seek en pause refusé');
 });
 await check('K3 flèche : suivant', async () => {
   await col('A').locator('.ax-meta-line').click();
@@ -274,20 +316,22 @@ await check('P4 clic droit sur l’image : Décharger', async () => {
   await p.locator('.st-ctx-menu').waitFor();
   await p.keyboard.press('Escape');
 });
-await check('P15 Retaillage (ciseaux) : la fenêtre IN / OUT', async () => {
+await check('P15 ciseaux : la fenêtre Modifier', async () => {
   await rows('A').first().locator('.ax-acts .ax-cut').click();
-  await p.locator('.st-modal .ax-trim').waitFor();
+  await p.locator('.st-modal .air-ed').waitFor();
+  if (!/Modifier/.test(await p.locator('.st-modal').innerText())) throw new Error('titre');
   await p.waitForTimeout(800);
-  await shot('07-retaillage.png');
+  await shot('07-modifier.png');
   await p.keyboard.press('Escape');
   await p.locator('.st-modal').waitFor({ state: 'detached' });
 });
-await check('P13 menu de ligne (« … ») : Lecture, Charger, Retaillage, Modifier, Monter, Descendre, Dupliquer, Remplacer, Déplacer vers, Retirer', async () => {
+await check('P13 menu de ligne (« … ») : Lecture, Charger, Modifier, Monter, Descendre, Dupliquer, Remplacer, Déplacer vers, Retirer', async () => {
   await rows('A').nth(2).locator('.ax-acts .ax-more').click();
   const m = p.locator('.st-ctx-menu');
   await m.waitFor();
   const txt = await m.innerText();
-  for (const w of [/Lecture/, /Charger/, /Retaillage/, /Modifier/, /Monter/, /Descendre/, /Dupliquer/, /Remplacer/, /Déplacer/, /Retirer/]) if (!w.test(txt)) throw new Error(w + ' ' + txt.replace(/\n/g, ' | '));
+  if (/Retaillage/.test(txt)) throw new Error('Retaillage ' + txt.replace(/\n/g, ' | '));
+  for (const w of [/Lecture/, /Charger/, /Modifier/, /Monter/, /Descendre/, /Dupliquer/, /Remplacer/, /Déplacer/, /Retirer/]) if (!w.test(txt)) throw new Error(w + ' ' + txt.replace(/\n/g, ' | '));
   await shot('08-menu-ligne.png');
   await m.locator('.st-menu-item', { hasText: 'Déplacer' }).click();
   await p.locator('.st-ctx-menu').getByText('Player B').waitFor();

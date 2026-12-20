@@ -1,6 +1,6 @@
 // Les données de la maquette dans l'appli réelle (derrière le faux Core, web/e2e/fakecore.py), puis
 // ses captures à 1600×900, au même cadrage que celles de la maquette : l'ensemble, Ajouter, le
-// Retaillage, une voie en grand (player, recorder), les Enregistrements.
+// Modifier (ciseaux), une voie en grand (player, recorder), les Enregistrements.
 // Usage : node demo.mjs <url d'Air> <dossier des médias (media.mjs)> <dossier des captures>
 // Air est lancé avec un poste « Régie 01 » (en-têtes x-strata-station*) et ses régies (settings.json).
 import { readFileSync } from 'node:fs';
@@ -121,9 +121,9 @@ await pg.locator('.st-modal .ax-br').waitFor();
 await shot('01-ajouter.png');
 await esc();
 await pg.locator('section.ax-col[data-ch="A"] .ax-transport .ax-cut').click();
-await pg.locator('.st-modal .ax-trim').waitFor();
+await pg.locator('.st-modal .air-ed').waitFor();
 await pg.waitForTimeout(1500);
-await shot('02-retaillage.png');
+await shot('02-modifier.png');
 await esc();
 await pg.locator('section.ax-col[data-ch="A"] .ax-full').click();
 await shot('03-grand.png');

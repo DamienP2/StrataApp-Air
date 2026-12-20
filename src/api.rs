@@ -618,6 +618,15 @@ pub struct CmdBody {
     pub tab: Option<String>,
 }
 
+/// En lecture, la ligne de temps est verrouillée : rien ne déplace ce qui sort.
+pub fn seek_allowed(state: &str) -> Result<(), &'static str> {
+    if state == "playing" {
+        Err("the timeline is locked while playing")
+    } else {
+        Ok(())
+    }
+}
+
 /// Le droit qu'une commande demande.
 pub fn right_of(cmd: &str) -> &'static str {
     if matches!(cmd, "rec" | "recStop") {
@@ -699,7 +708,14 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
             let at = std::time::Instant::now() + std::time::Duration::from_millis(80);
             send_all(ganged(), &|| Cmd::PlayAt(at));
         }
-        "pause" => send_all(ganged(), &|| Cmd::Pause),
+        "pause" => {
+            send_all(ganged(), &|| Cmd::Pause);
+            // Répondu une fois la pause faite : un déplacement qui la suit n'est pas refusé.
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+            while p.status().state == "playing" && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         "stop" => send_all(ganged(), &|| Cmd::Stop),
         "next" => send_all(ganged(), &|| Cmd::Next),
         "prev" => send_all(ganged(), &|| Cmd::Prev),
@@ -722,7 +738,10 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
             }
             p.send(Cmd::Unload)
         }
-        "seek" => p.send(Cmd::Seek(b.ms.unwrap_or(0))),
+        "seek" => {
+            seek_allowed(p.status().state).map_err(|e| bad(StatusCode::CONFLICT, e))?;
+            p.send(Cmd::Seek(b.ms.unwrap_or(0)))
+        }
         "in" | "out" | "clearIn" | "clearOut" => {
             // Le point d'entrée ou de sortie de l'élément en cours, à l'instant lu.
             let st = p.status();
@@ -1900,6 +1919,14 @@ async fn send_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_timeline_is_locked_while_playing() {
+        assert!(seek_allowed("playing").is_err());
+        for st in ["paused", "held", "cued", "stopped", "idle", "ready"] {
+            assert!(seek_allowed(st).is_ok(), "{st}");
+        }
+    }
 
     #[test]
     fn outputs_for_the_players() {

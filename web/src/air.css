@@ -1,8 +1,11 @@
 /* Strata Air : la disposition de la maquette validée (design 1). Jetons uniquement. */
 html, body, #root { height: 100%; }
 body { margin: 0; background: var(--page-bg, var(--bg)); }
-:root { --m-next: #3ddc84; --m-loop: #38bdf8; --m-cue: #fbbf24; --m-stop: #ff5a6e; --m-hold: #c084fc; }
-:root[data-theme="light"] { --m-next: #15803d; --m-loop: #0284c7; --m-cue: #b45309; --m-stop: #e11d48; --m-hold: #9333ea; }
+/* Le rouge d'Air (temps restant, REC, pastilles, indicateurs) : franc, saturé, l'appli et la maquette. */
+:root { --live: #ff2a2a; --live-soft: rgba(255, 42, 42, .2); --live-btn: #e3141b; --t-red: #ff3b3b; }
+:root[data-theme="light"] { --live: #d3121a; --live-soft: rgba(211, 18, 26, .14); --live-btn: #d3121a; --t-red: #c8101a; }
+:root { --m-next: #3ddc84; --m-loop: #38bdf8; --m-cue: #fbbf24; --m-stop: #ff3b3b; --m-hold: #c084fc; }
+:root[data-theme="light"] { --m-next: #15803d; --m-loop: #0284c7; --m-cue: #b45309; --m-stop: #c8101a; --m-hold: #9333ea; }
 .air { display: flex; flex-direction: column; height: 100%; }
 .air-warn { margin: 10px 14px 0; font-size: var(--fs-12); color: var(--warn); }
 
@@ -75,7 +78,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-btn:disabled { opacity: .45; cursor: default; }
 .air-btn.play { flex: 1.4; background: var(--op-4); }
 .air-btn.play.on { background: var(--pvw); color: #052e14; }
-.air-btn.rec { flex: 1.6; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; background: var(--live-soft, rgba(255, 59, 92, .16)); color: var(--t-red); }
+.air-btn.rec { flex: 1.6; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; background: var(--live-soft); color: var(--t-red); }
 .air-btn.rec.on { background: var(--live-btn); color: #fff; }
 .air-btn.rec i { width: 10px; height: 10px; border-radius: 5px; background: currentColor; }
 
@@ -94,7 +97,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-row .d { font-family: var(--mono); font-size: 11px; color: var(--text-2); flex: none; }
 .air-tag { font-size: 10px; font-weight: 600; background: var(--panel-3); color: var(--text-2); border-radius: 4px; padding: 2px 5px; border: 0; font-family: inherit; cursor: pointer; flex: none; min-width: 38px; }
 .air-tag:disabled { cursor: default; }
-.air-tag.live { background: rgba(255, 59, 92, .16); color: var(--t-red); }
+.air-tag.live { background: var(--live-soft); color: var(--t-red); }
 .air-add { display: flex; align-items: center; justify-content: center; width: 100%; height: 28px; margin-top: 4px; border: 1px dashed var(--line-2); border-radius: 6px; background: none; color: var(--text-3); cursor: pointer; }
 .air-add:hover { color: var(--text); border-color: var(--text-3); }
 
@@ -159,7 +162,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .air-ed-wait { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-12); }
 .air-ed-vu { position: absolute; right: 6px; top: 6px; bottom: 6px; }
-.air-ed-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.air-ed-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .air-ed-tc { font-size: 20px; font-variant-numeric: tabular-nums; min-width: 132px; }
 .air-ed-ctrls { display: flex; gap: 2px; }
 .air-ed-pt { display: inline-flex; gap: 6px; align-items: center; background: var(--panel-2); color: var(--text-3); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; font-size: var(--fs-12); font-weight: 600; cursor: pointer; }
@@ -273,6 +276,12 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-tl-head { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; margin-left: -1px; will-change: transform; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); pointer-events: none; }
 .air-tl-head::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
 .air-ed-pt svg { margin-right: -2px; }
+.air-ed-io { gap: 0; padding: 0 8px 0 0; cursor: default; }
+.air-ed-io > button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.air-ed-tcin { width: 11ch; min-height: 0; height: auto; padding: 0; border: 0; background: none; color: inherit; font-size: var(--fs-12); font-weight: 400; outline: none; box-shadow: none; }
+.air-ed-tcin:focus { color: var(--text); }
+.air-ed-tcin[aria-invalid="true"] { color: var(--t-red); }
+.st-modal:has(.air-ed) > footer .st-spacer { flex: 1; }
 .air-unlinked { color: var(--text); }
 .air-ed-foot .air-solo { margin-left: auto; }
 
@@ -542,7 +551,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 /* IN / OUT sous la barre : aller au point, le poser à la tête. */
 .air-barrow { display: flex; align-items: center; gap: 6px; }
 .air-barrow .air-bar { flex: 1; min-width: 0; }
-.air-bar.locked { cursor: not-allowed; }
+.air-bar.locked { cursor: default; }
 .air-lk { display: inline-grid; place-items: center; color: var(--text-3); flex: none; }
 .air-lk.off { visibility: hidden; }
 .air-io { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }

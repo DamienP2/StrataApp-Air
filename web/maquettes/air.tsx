@@ -11,9 +11,9 @@ import { Moon, Sun } from 'lucide-react';
 import { ContextMenuHost, DialogHost, ServerClock, Toasts, TopBar, UserMenu, addTranslations, installEscape, installTooltips, setLang, setTheme, t } from '@strata/ui';
 import { Rail, SoloBar as SoloView, VIEWS } from '../src/cols/parts';
 import { fr } from '../src/fr';
-import { PlayerCol } from './air/Player';
+import { PlayerCol, openEdit } from './air/Player';
 import { RecorderCol } from './air/Recorder';
-import { Trim } from './air/Trim';
+import { Edit } from './air/Edit';
 import { Browse } from './air/Dialogs';
 import { ClipsView } from './air/Clips';
 import { cmd, curMedia, rec, setUi, toggleSolo, useAir, type View } from './air/store';
@@ -62,7 +62,7 @@ function useKeys() {
               l: () => cmd.play(id),
               x: () => {
                 const m = curMedia(s.players.find((p) => p.id === id)!);
-                if (m) setUi({ trim: { player: id, media: m.id } });
+                if (m) openEdit(id, m.id);
               },
               f: () => setUi({ big: s.big ? null : c }),
               s: () => toggleSolo(c),
@@ -135,7 +135,7 @@ function App() {
           <div className="air-big-box">{column(big, true)}</div>
         </div>
       )}
-      <Trim />
+      <Edit />
       <Browse />
     </div>
   );

@@ -13,7 +13,6 @@ import { downloadClip, sendClip } from './send';
 import { levels, onFrame } from './live';
 import { AddDialog, Schedule } from './Dialogs';
 import { Editor } from './Editor';
-import { TrimItem } from './Trim';
 import { Ticker } from './clock';
 import { DestPicker } from './RecDest';
 import { useSmooth } from './playhead';
@@ -445,7 +444,8 @@ function PlayerBody({
   const running = play?.state === 'playing' && !play.starved;
   const shownOnAir = !!play && ['playing', 'paused', 'held'].includes(play.state);
   const [stat, statCls] = statusOf(ch);
-  const onAir = statCls === 'onair';
+  // En lecture, la barre est verrouillée (rien ne déplace ce qui sort).
+  const locked = play?.state === 'playing';
   // La barre : de IN à OUT.
   const barRef = useRef<HTMLDivElement>(null);
   const span = Math.max(1, outMs - inMs);
@@ -471,10 +471,9 @@ function PlayerBody({
         void cmd('seek', { ms });
       }, 120 - (t0 - sc.last));
   };
-  // À l'antenne, la tête ne bouge qu'avec Alt (chaque mouvement passe à l'antenne).
   const bar = {
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!loaded || !a.play || length <= 0 || e.button !== 0 || (onAir && !e.altKey)) return;
+      if (!loaded || !a.play || length <= 0 || e.button !== 0 || locked) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       scrub.current = { last: 0, timer: 0 };
       const ms = msAt(e.clientX);
@@ -482,7 +481,7 @@ function PlayerBody({
       seekTo(ms);
     },
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!scrub.current) return;
+      if (!scrub.current || locked) return;
       const ms = msAt(e.clientX);
       smooth.hold(ms);
       seekTo(ms);
@@ -492,6 +491,7 @@ function PlayerBody({
       if (!sc) return;
       clearTimeout(sc.timer);
       scrub.current = null;
+      if (locked) return smooth.hold(pos, true);
       const ms = msAt(e.clientX);
       smooth.hold(ms, true);
       seekTo(ms, true);
@@ -569,8 +569,7 @@ function PlayerBody({
   // Où va le clip choisi (MAM, import) : ajouté, ou à la place de l'élément `replace`.
   const target = useRef<number | null>(null);
   const [adding, setAdding] = useState<{ at: number | null } | null>(null);
-  const [edit, setEdit] = useState<Item | null>(null);
-  const [trim, setTrim] = useState<{ item: Item; start?: number } | null>(null);
+  const [edit, setEdit] = useState<{ item: Item; start?: number } | null>(null);
   const put = (ids: string[]) => {
     const i = target.current;
     if (!ids.length) return;
@@ -584,16 +583,16 @@ function PlayerBody({
     target.current = replace;
     setAdding({ at: replace });
   };
-  /** Le Retaillage d'un élément (celui en cours : à la position du player). */
-  const openTrim = (it: Item) => {
+  /** Modifier un élément (celui en cours : à la position du player). */
+  const openEdit = (it: Item) => {
     if (it.mos && !it.clip) return;
-    setTrim({ item: it, start: cur && it.id === cur.id && loaded ? pos : undefined });
+    setEdit({ item: it, start: cur && it.id === cur.id && loaded ? pos : undefined });
   };
-  const trimCur = () => {
+  const editCur = () => {
     if (!cur) return;
-    // La liste montrée : celle du player (le Retaillage s'y enregistre).
+    // La liste montrée : celle du player (la modification s'y enregistre).
     setView(ch.active ?? '');
-    openTrim(cur);
+    openEdit(cur);
   };
   const saveItem = (it: Item) => {
     const into = tabs.find((x) => x.items.some((y) => y.id === it.id))?.id ?? tabId;
@@ -635,8 +634,7 @@ function PlayerBody({
       { note: it.name || t('Missing clip') },
       { label: t('Play'), icon: <Play size={14} />, disabled: !a.play || wait, onClick: () => void cmd('load', { index: i, tab: tabId }).then(() => cmd('play')) },
       { label: t('Load'), icon: <SkipForward size={14} />, disabled: !a.play || wait || isCur, onClick: () => void cmd('load', { index: i, tab: tabId }) },
-      { label: t('Trim'), icon: <Scissors size={14} />, disabled: wait, onClick: () => openTrim(it) },
-      { label: t('Edit…'), disabled: wait, onClick: () => setEdit(it) },
+      { label: t('Edit…'), icon: <Scissors size={14} />, disabled: wait, onClick: () => openEdit(it) },
       'sep',
       { label: t('Move up'), disabled: i === 0, onClick: () => move(i, i - 1) },
       { label: t('Move down'), disabled: i >= items.length - 1, onClick: () => move(i, i + 2) },
@@ -730,7 +728,7 @@ function PlayerBody({
           cls={(v) => (loaded && shownOnAir && v < 10000 ? 'end' : '')}
         />
       }
-      scrub={<Scrub barRef={barRef} doneRef={doneRef} headRef={headRef} locked={onAir} lockTitle={t('On air: Alt + drag')} bar={{ ...bar, onPointerCancel: barUp }} />}
+      scrub={<Scrub barRef={barRef} doneRef={doneRef} headRef={headRef} locked={locked} bar={{ ...bar, onPointerCancel: barUp }} />}
       pair={
         <Pair
           a={[
@@ -748,7 +746,7 @@ function PlayerBody({
         onPlayPause: () => void cmd(playing ? 'pause' : 'play'),
         onStop: () => void cmd('stop'),
         onNext: () => void cmd('next'),
-        onTrim: trimCur,
+        onTrim: editCur,
         off: { prev: !a.play || !loadedItems.length, play: !a.play || (!playing && !loadedItems.length), stop: !a.play || !loaded, next: !a.play || !loadedItems.length, trim: !r.play || !cur || (cur.mos && !cur.clip) },
         solo,
         onSolo,
@@ -828,7 +826,7 @@ function PlayerBody({
             note={<span className="nf">{t('Not provided')}</span>}
             can={r.play}
             onMode={(e) => modeMenu(e, i)}
-            onTrim={() => openTrim(it)}
+            onTrim={() => openEdit(it)}
             onMore={(e) => rowMenu(e, i)}
             extra={
               !isHand(tab ?? ({ hand: true } as Tab)) && !it.mos ? (
@@ -878,17 +876,7 @@ function PlayerBody({
     <Column {...colProps} className={mineCh ? '' : 'locked'}>
       {head}
       <ColBody large={large} top={top} bottom={bottom} />
-      {trim && (
-        <TrimItem
-          item={trim.item}
-          clip={clipOf(trim.item.clip)}
-          fps={fps}
-          start={trim.start}
-          onSave={(i0, o0) => saveItem({ ...(tabs.flatMap((x) => x.items).find((y) => y.id === trim.item.id) ?? trim.item), inMs: i0, outMs: o0 })}
-          onClose={() => setTrim(null)}
-        />
-      )}
-      {edit && <Editor item={edit} clip={clipOf(edit.clip)} fps={fps} onClose={() => setEdit(null)} onSave={saveItem} />}
+      {edit && <Editor item={edit.item} clip={clipOf(edit.item.clip)} fps={fps} start={edit.start} onClose={() => setEdit(null)} onSave={saveItem} />}
       {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       {adding && (
         <AddDialog

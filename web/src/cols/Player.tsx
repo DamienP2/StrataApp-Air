@@ -51,7 +51,7 @@ export function PlayerTop({ monitor, name, nameTitle, pill, pillTitle, left, scr
         <button type="button" className="ax-ib" title={L('Next')} aria-label={L('Next')} disabled={t.off?.next} onClick={t.onNext}>
           <SkipForward size={15} />
         </button>
-        <button type="button" className="ax-ib ax-cut" title={L('Trim')} aria-label={L('Trim')} disabled={t.off?.trim} onClick={t.onTrim}>
+        <button type="button" className="ax-ib ax-cut" title={L('Edit')} aria-label={L('Edit')} disabled={t.off?.trim} onClick={t.onTrim}>
           <Scissors size={15} />
         </button>
         <SoloBtn on={t.solo} onClick={t.onSolo} title={L(t.solo ? 'Listening' : 'Listen')} />
@@ -159,8 +159,8 @@ export function Row({ thumb, name, sub, mode, trimmed, cur, pick, wait, missing,
               <button
                 type="button"
                 className={`ax-ib sm ax-cut${trimmed ? ' on' : ''}`}
-                title={L('Trim')}
-                aria-label={L('Trim')}
+                title={L('Edit')}
+                aria-label={L('Edit')}
                 disabled={!can}
                 onClick={(e) => {
                   e.stopPropagation();

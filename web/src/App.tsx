@@ -131,7 +131,8 @@ function Main({ me }: { me: Me }) {
             ArrowDown: () => go('next'),
             ArrowLeft: () => go('prev'),
             ArrowUp: () => go('prev'),
-            j: () => go('seek', { ms: Math.max(0, (p?.posMs ?? 0) - 1000) }),
+            // En lecture, la position ne bouge pas (la barre est verrouillée).
+            j: () => p?.state !== 'playing' && go('seek', { ms: Math.max(0, (p?.posMs ?? 0) - 1000) }),
             k: () => go('pause'),
             l: () => go('play'),
             ',': () => go('pause').then(() => go('seek', { ms: Math.max(0, Math.round((p?.posMs ?? 0) - frame)) })),

@@ -18,6 +18,9 @@ export interface Media {
   inMs: number;
   /** Fin (exclue) ; null : la fin du média. */
   outMs: number | null;
+  /** Le son coupé autrement que l'image (null : comme elle). */
+  audioInMs?: number | null;
+  audioOutMs?: number | null;
 }
 export interface PlTab {
   id: number;
@@ -269,7 +272,8 @@ interface S {
   theme: 'dark' | 'light';
   players: Player[];
   recorders: Recorder[];
-  trim: { player: string; media: number } | null;
+  /** La fenêtre Modifier : le média, et où l'ouvrir. */
+  edit: { player: string; media: number; start?: number } | null;
   importTo: string | null;
   /** La voie écoutée au casque, et le volume du casque. */
   solo: string | null;
@@ -286,7 +290,7 @@ export const useAir = create<S>(() => ({
   theme: 'dark',
   players: PLAYERS,
   recorders: RECORDERS,
-  trim: null,
+  edit: null,
   importTo: null,
   solo: 'pA',
   phones: 0.7,
@@ -297,7 +301,7 @@ export const useAir = create<S>(() => ({
 const set = useAir.setState;
 const get = useAir.getState;
 
-export const setUi = (patch: Partial<Pick<S, 'view' | 'sel' | 'big' | 'theme' | 'trim' | 'importTo' | 'solo' | 'phones'>>) => set(patch);
+export const setUi = (patch: Partial<Pick<S, 'view' | 'sel' | 'big' | 'theme' | 'edit' | 'importTo' | 'solo' | 'phones'>>) => set(patch);
 export const toggleSolo = (col: string) => set((s) => ({ solo: s.solo === col ? null : col }));
 
 /** Change un player (une copie). */
@@ -384,7 +388,8 @@ export const cmd = {
   seek(id: string, ms: number) {
     edit(id, (p) => {
       const m = curMedia(p);
-      if (!m) return;
+      // En lecture, la position ne bouge pas (la barre est verrouillée).
+      if (!m || p.state === 'play') return;
       p.pos = Math.min(Math.max(0, ms), len(m) - FRAME);
       if (p.state === 'stop' || p.state === 'hold') p.state = 'pause';
     });
@@ -472,14 +477,19 @@ export const cmd = {
       if (p.cur == null && t.items[0]) load(p, t.items[0], 'cue');
     });
   },
-  trim(id: string, mid: number, inMs: number, outMs: number | null) {
+  /** Ce que Modifier garde : le nom, IN / OUT de l'image et du son, le mode de fin. */
+  save(id: string, mid: number, v: { name: string; inMs: number; outMs: number | null; audioInMs: number | null; audioOutMs: number | null; mode: Mode }) {
     edit(id, (p) => {
       const m = allItems(p).find((x) => x.id === mid);
       if (!m) return;
       const was = p.cur === mid ? p.pos + m.inMs : 0;
-      m.inMs = inMs;
-      m.outMs = outMs != null && outMs >= m.durMs ? null : outMs;
-      if (p.cur === mid) p.pos = Math.min(Math.max(0, was - inMs), len(m) - FRAME);
+      m.name = v.name || m.name;
+      m.mode = v.mode;
+      m.inMs = v.inMs;
+      m.outMs = v.outMs != null && v.outMs >= m.durMs ? null : v.outMs;
+      m.audioInMs = v.audioInMs;
+      m.audioOutMs = v.audioOutMs;
+      if (p.cur === mid) p.pos = Math.min(Math.max(0, was - v.inMs), len(m) - FRAME);
     });
   },
 };
