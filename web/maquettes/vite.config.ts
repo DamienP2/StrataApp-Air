@@ -1,5 +1,5 @@
-// Les maquettes : vite build --config maquettes/vite.config.ts, MAQUETTE=canaux (par défaut)
-// (voir docs/maquettes/build-canaux.mjs).
+// Les maquettes : vite build --config maquettes/vite.config.ts, MAQUETTE=canaux (par défaut) ou air
+// (voir docs/maquettes/build-canaux.mjs et build-air.mjs).
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
