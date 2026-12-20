@@ -73,7 +73,7 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 /// Une écriture refusée : le disque des clips est plein (507), sinon `code`.
-fn refused(code: StatusCode, e: String) -> (StatusCode, String) {
+pub(crate) fn refused(code: StatusCode, e: String) -> (StatusCode, String) {
     if e == crate::full::FULL {
         bad(StatusCode::INSUFFICIENT_STORAGE, e)
     } else {
@@ -81,11 +81,11 @@ fn refused(code: StatusCode, e: String) -> (StatusCode, String) {
     }
 }
 
-fn bad(code: StatusCode, m: impl Into<String>) -> (StatusCode, String) {
+pub(crate) fn bad(code: StatusCode, m: impl Into<String>) -> (StatusCode, String) {
     (code, m.into())
 }
 
-fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
+pub(crate) fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
     if s.can(me, right) {
         Ok(())
     } else {
@@ -263,6 +263,14 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             .as_ref()
             .map(|r| crate::recorder::video_profiles(r))
             .unwrap_or_default();
+        let every: Vec<Value> = rt
+            .as_ref()
+            .and_then(|r| r["profiles"].as_array().cloned())
+            .unwrap_or_default();
+        let parts = |x: &str| {
+            let (codec, container, audio) = crate::recorder::parts(x, &every);
+            json!({ "codec": codec, "container": container, "audio": audio })
+        };
         let servers: Vec<Value> = rt
             .as_ref()
             .and_then(|r| r["sends"].as_array().cloned())
@@ -296,7 +304,7 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                         .iter()
                         .map(|x| {
                             let (name, spec) = crate::recorder::label(x, format, &profiles);
-                            json!({ "codec": x, "name": name, "spec": spec })
+                            json!({ "codec": x, "name": name, "spec": spec, "parts": parts(x) })
                         })
                         .collect()
                 } else {
@@ -337,8 +345,10 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
             "profiles": profiles.iter().map(|p| {
                 let id = format!("{}{}", crate::recorder::PROFILE, p["id"].as_str().unwrap_or_default());
                 let (name, spec) = crate::recorder::label(&id, "", &profiles);
-                json!({ "id": id, "name": name, "spec": spec })
+                json!({ "id": id, "name": name, "spec": spec, "parts": parts(&id) })
             }).collect::<Vec<_>>(),
+            // Les codecs d'Air, ce qu'ils fixent.
+            "codecs": crate::recorder::CODECS.iter().map(|(c, _)| json!({ "id": c, "parts": parts(c) })).collect::<Vec<_>>(),
             "channels": chans,
             "sent": sent(&all, &servers),
         })
@@ -1020,17 +1030,29 @@ struct UploadQuery {
     name: String,
 }
 
-/// Un fichier importé (le corps de la requête), lu par ffprobe : gardé s'il a une image.
+/// Un fichier importé (le corps de la requête), lu par ffprobe : gardé s'il a une image. Écrit sous
+/// un nom provisoire (caché) puis renommé : jamais un clip à moitié là.
 async fn upload(
     State(s): State<Arc<App>>,
     me: User,
     Query(q): Query<UploadQuery>,
+    headers: axum::http::HeaderMap,
     body: Body,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
     s.full
         .check()
         .map_err(|e| refused(StatusCode::CONFLICT, e))?;
+    // Plus gros que la place qui reste : refusé d'emblée.
+    let announced = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if let (Some(n), (Some(left), _)) = (announced, space(&s)) {
+        if n > left {
+            return Err(bad(StatusCode::INSUFFICIENT_STORAGE, crate::full::FULL));
+        }
+    }
     let full = q.name.trim().to_string();
     let (stem, ext) = match full.rsplit_once('.') {
         Some((a, b))
@@ -1043,7 +1065,7 @@ async fn upload(
         _ => (full.clone(), "mp4".into()),
     };
     let file = s.clips.new_file(&stem, &ext);
-    let path = s.clips.dir.join(&file);
+    let path = s.clips.dir.join(format!(".{file}.part"));
     let err = |e: std::io::Error| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let mut f = tokio::fs::File::create(&path).await.map_err(err)?;
     let mut stream = body.into_data_stream();
@@ -1067,6 +1089,18 @@ async fn upload(
     }
     f.flush().await.map_err(err)?;
     drop(f);
+    // Le bon nom (un autre clip a pu le prendre entre-temps : le suivant de libre).
+    let file = if s.clips.dir.join(&file).exists() {
+        s.clips.new_file(&stem, &ext)
+    } else {
+        file
+    };
+    let done = s.clips.dir.join(&file);
+    if let Err(e) = tokio::fs::rename(&path, &done).await {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(err(e));
+    }
+    let path = done;
     let p2 = path.clone();
     let p = match blocking(move || media::check(&p2)).await? {
         Ok(p) => p,

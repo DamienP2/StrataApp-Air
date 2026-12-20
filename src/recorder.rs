@@ -229,6 +229,49 @@ pub fn label(codec: &str, format: &str, profiles: &[Value]) -> (String, String) 
     (format.to_string(), spec)
 }
 
+/// Ce que fixe un codec ou un profil, en lecture : (codec, conteneur, son). `all` : tous les
+/// profils du Core (le son d'un profil vidéo est un profil de son).
+pub fn parts(codec: &str, all: &[Value]) -> (String, String, String) {
+    if codec.starts_with(PROFILE) {
+        let Some(p) = profile_of(codec, all) else {
+            return Default::default();
+        };
+        let s = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let rate = p["rate"]
+            .as_u64()
+            .filter(|r| *r > 0)
+            .map(|r| format!("{r} Mb/s"));
+        let c = [Some(s(p, "codec")), rate]
+            .into_iter()
+            .flatten()
+            .filter(|x| !x.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let audio = all
+            .iter()
+            .find(|a| a["id"] == p["audio"] && a["kind"] == "audio")
+            .map(|a| {
+                let sum = s(a, "summary");
+                if sum.is_empty() {
+                    s(a, "name")
+                } else {
+                    sum
+                }
+            })
+            .unwrap_or_else(|| s(p, "audio"));
+        return (c, s(p, "container").to_uppercase(), audio);
+    }
+    let (c, k, a) = match codec {
+        "copy" => ("Copy", "TS", "Copy"),
+        "h264" => ("H.264 · 50 Mb/s", "TS", "AAC · 192 kb/s"),
+        "prores" => ("ProRes 422", "MOV", "PCM 24 bits"),
+        "dnxhr" => ("DNxHR HQ", "MXF", "PCM 24 bits"),
+        "xdcam" => ("XDCAM HD422 · 50 Mb/s", "MXF", "PCM 24 bits"),
+        _ => ("", "", ""),
+    };
+    (c.into(), k.into(), a.into())
+}
+
 /// Les options de sortie d'un codec (`height` et `interlaced` : le format de la source).
 pub fn codec_args(codec: &str, height: u32, interlaced: bool) -> Vec<String> {
     let mut a: Vec<&str> = vec!["-map", "0:v:0", "-map", "0:a?"];
@@ -734,6 +777,24 @@ fn finish(app: &App, id: &str) -> Option<Clip> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_profile_sets() {
+        let all = vec![
+            serde_json::json!({ "id": "x", "kind": "video", "name": "XDCAM", "codec": "mpeg2", "rate": 50, "container": "mxf", "audio": "a" }),
+            serde_json::json!({ "id": "a", "kind": "audio", "name": "PCM", "summary": "PCM 24 bits · 8 canaux" }),
+        ];
+        assert_eq!(
+            parts("profile:x", &all),
+            (
+                "mpeg2 · 50 Mb/s".into(),
+                "MXF".into(),
+                "PCM 24 bits · 8 canaux".into()
+            )
+        );
+        assert_eq!(parts("prores", &all).1, "MOV");
+        assert_eq!(parts("profile:none", &all), Default::default());
+    }
 
     #[test]
     fn codecs() {

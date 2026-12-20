@@ -1,7 +1,8 @@
 // Ajouter des fichiers à une playlist : on parcourt les serveurs de fichiers permis à Air pour la
-// lecture (pas ceux de l'enregistrement).
-import { useMemo, useState } from 'react';
-import { Check, ChevronRight, FilePlus2, Folder, Search, X } from 'lucide-react';
+// lecture (pas ceux de l'enregistrement), ou on envoie des fichiers du poste (Importer : l'explorateur
+// de fichiers ; ou un glisser-déposer sur la fenêtre), chacun avec son avancement (simulé ici).
+import { useMemo, useRef, useState } from 'react';
+import { Check, ChevronRight, FilePlus2, Folder, Search, Upload, X } from 'lucide-react';
 import { Dropdown, Empty, Modal } from '@strata/ui';
 import { PICS } from './pics';
 import { PLAY_SERVERS, cmd, setUi, size, tc, useAir, type FileEntry } from './store';
@@ -27,7 +28,27 @@ function BrowseBox({ to }: { to: string }) {
   const [q, setQ] = useState('');
   const [on, setOn] = useState<number[]>([]);
   const [focus, setFocus] = useState<number | null>(null);
+  const [ups, setUps] = useState<{ id: number; name: string; pct: number; error?: string }[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const close = () => setUi({ importTo: null });
+  // Depuis le poste : l'envoi est simulé (une seconde et demie), puis le fichier va dans la playlist.
+  const upload = (list: File[]) => {
+    for (const f of list) {
+      const id = Math.random();
+      const video = /\.(mxf|mov|mp4|m4v|ts|mts|mpg|mkv|avi|webm|jpe?g|png)$/i.test(f.name);
+      setUps((u) => [...u, { id, name: f.name, pct: 0, error: video ? undefined : 'Pas une vidéo' }]);
+      if (!video) continue;
+      const t0 = performance.now();
+      const tick = setInterval(() => {
+        const pct = Math.min(1, (performance.now() - t0) / 1500);
+        setUps((u) => u.map((x) => (x.id === id ? { ...x, pct } : x)));
+        if (pct < 1) return;
+        clearInterval(tick);
+        cmd.addFiles(to, [{ id: Math.floor(id * 1e9), server: 'poste', dir: '/', name: f.name, durMs: 30_000, format: '1080i50', size: f.size, pic: 'mire' }]);
+      }, 100);
+    }
+  };
   const add = (list = files.filter((f) => on.includes(f.id))) => {
     if (!list.length) return;
     cmd.addFiles(to, list);
@@ -83,7 +104,20 @@ function BrowseBox({ to }: { to: string }) {
         </>
       }
     >
-      <div className="mq-br">
+      <div
+        className={`mq-br${dropping ? ' dropping' : ''}`}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          setDropping(true);
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropping(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDropping(false);
+          upload(Array.from(e.dataTransfer.files));
+        }}
+      >
         <div className="mq-br-bar">
           <div className="mq-br-srv">
             <Dropdown
@@ -118,9 +152,45 @@ function BrowseBox({ to }: { to: string }) {
               </button>
             )}
           </label>
+          <button type="button" className="st-btn" onClick={() => input.current?.click()}>
+            <Upload size={14} />
+            Importer
+          </button>
+          <input
+            ref={input}
+            type="file"
+            hidden
+            multiple
+            accept="video/*,image/*,.mxf,.ts"
+            onChange={(e) => {
+              upload(Array.from(e.target.files ?? []));
+              e.target.value = '';
+            }}
+          />
         </div>
+        {ups.length > 0 && (
+          <div className="mq-ups">
+            {ups.map((u) => (
+              <div key={u.id} className={`mq-up${u.error ? ' error' : u.pct >= 1 ? ' done' : ''}`}>
+                <span className="nm">{u.name}</span>
+                <span className="bar">
+                  <i style={{ width: `${Math.round(u.pct * 100)}%` }} />
+                </span>
+                <span className="pc">{u.error ?? (u.pct >= 1 ? <Check size={13} /> : `${Math.round(u.pct * 100)} %`)}</span>
+                <button type="button" className="mq-ib sm" title="Fermer" onClick={() => setUps((l) => l.filter((x) => x.id !== u.id))}>
+                  <X size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="mq-br-main">
           <div className="mq-br-list" role="listbox" aria-multiselectable>
+            {dropping && (
+              <div className="mq-drop">
+                <Upload size={22} />
+              </div>
+            )}
             <div className="mq-br-head">
               <span />
               <span>Nom</span>

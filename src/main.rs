@@ -8,6 +8,7 @@ mod clips;
 mod control;
 mod core;
 mod dests;
+mod files;
 mod full;
 mod live;
 mod mam;
@@ -501,6 +502,7 @@ async fn main() {
         .merge(strata::routes())
         .merge(full::routes())
         .merge(api::routes())
+        .merge(files::routes())
         .merge(control::routes())
         .fallback(web)
         .with_state(app.clone());

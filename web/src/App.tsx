@@ -185,6 +185,7 @@ function Main({ me }: { me: Me }) {
       sources={sources}
       clips={clips}
       profiles={st?.profiles}
+      codecs={st?.codecs}
       players={players}
       selected={sel === c.id}
       onSelect={() => setSel(c.id)}
@@ -230,8 +231,8 @@ function Main({ me }: { me: Me }) {
         {view === 'clips' ? (
           <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} />
         ) : (
-          // Une colonne de 320 px par voie ; Tout : toutes les voies, qui se partagent la largeur (320 px au moins).
-          <main className={`air-grid cols${view === 'all' ? ' all' : ''}`}>
+          // Une colonne par voie, de même largeur, qui défile chacune (maquette validée).
+          <main className={`air-grid ax-grid v-${view}`}>
             {(view === 'recs' ? [] : players).map((c) => panel(c))}
             {(view === 'players' ? [] : recs).map((c) => panel(c))}
           </main>

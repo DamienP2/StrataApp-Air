@@ -19,7 +19,9 @@ source.
   (suivi en direct pour un `.ts`, jusqu'où il est écrit pour les autres). Un profil retiré du Core
   n'est plus enregistré (la copie si plus rien).
 - **Destinations** d'un recorder : le disque d'Air (toujours là) et les serveurs de stockage du
-  Core permis à Air (*Accès › Envois*), chacun avec ses profils. Le recorder en montre une ligne
+  Core permis à Air pour l'envoi (*Réglages › Air › Fichiers*, colonne Envoi), chacun avec ses
+  profils. Réglages du recorder : la source, le nom de la prise, le profil d'enregistrement (son
+  codec, son conteneur et son son, en lecture), ses serveurs de fichiers et la place qui reste. Le recorder en montre une ligne
   par destination choisie : icône et pastille d'état, nom, puces des profils (leur détail au
   survol), puis le temps qui reste au débit des profils (jauge), « Injoignable » ou la flèche
   d'envoi. Le « + » ouvre le choix : une case par destination, ses profils en puces ; ce qui n'est
@@ -82,8 +84,11 @@ source.
   (pas pendant la lecture ; en pause, d'un poste de la régie).
   « + » ouvre
   **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
-  plugins donnent au MOS du Core), l'import de fichiers (ou les glisser dans la fenêtre) ; plusieurs
-  à la fois, dans l'ordre choisi. La corbeille vide l'onglet (les vidéos d'un conducteur
+  plugins donnent au MOS du Core), les **serveurs de fichiers permis à Air pour la lecture**
+  (*Réglages › Air › Fichiers*, colonne Lecture, à part de ceux de l'envoi : dossiers, recherche,
+  aperçu ; le fichier choisi est copié dans les clips par le Core), et l'**import depuis le poste**
+  (Importer : l'explorateur de fichiers, ou les glisser dans la fenêtre ; chaque envoi avec son
+  avancement, les clips reçus vont dans la playlist) ; plusieurs à la fois, dans l'ordre choisi. La corbeille vide l'onglet (les vidéos d'un conducteur
   restent).
 - **Montage d'un élément** : pistes image (V, avec ses vignettes) et son (A1, A2, avec leur forme d'onde), IN / OUT de
   l'image et du son, liés ou non (le son peut commencer après ou finir avant l'image : il est coupé
@@ -198,8 +203,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   enregistrer, choisir les destinations et les profils, changer le type des voies, gérer les
   clips, et chaque voie).
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
-- *Réglages › Air › Stockage* : le disque des clips et sa limite ; les serveurs où envoyer les
-  clips.
+- *Réglages › Air › Fichiers* : le disque des clips et sa limite ; les serveurs de fichiers où les
+  players lisent, et ceux où les recorders et les envois écrivent (deux listes).
 - *Production › Régies* : les voies d'Air de chaque régie ; les sorties suivent leur player.
 
 ## Ce que fait le Core

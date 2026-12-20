@@ -153,12 +153,34 @@ export interface SentClip {
   error?: string | null;
 }
 
+/** Ce que fixe un codec ou un profil, en lecture. */
+export interface Parts {
+  codec: string;
+  container: string;
+  audio: string;
+}
+
 /** Un codec d'enregistrement ou un profil du Core (`profile:<id>`), nommé et décrit. */
 export interface Spec {
   codec?: string;
   id?: string;
   name: string;
   spec: string;
+  parts?: Parts;
+}
+
+/** Un serveur de fichiers où les players lisent (Core › Air › Fichiers). */
+export interface FileServer {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/** Un dossier ou un fichier d'un serveur de lecture. */
+export interface FileEntry {
+  name: string;
+  dir: boolean;
+  size?: number | null;
 }
 
 export interface AirState {
@@ -168,6 +190,8 @@ export interface AirState {
   disk: { bytes: number | null; seconds: number | null; full?: boolean };
   /** Les profils vidéo du Core. */
   profiles?: Spec[];
+  /** Les codecs d'Air et ce qu'ils fixent. */
+  codecs?: { id: string; parts: Parts }[];
   channels: Channel[];
   sent?: SentClip[];
 }

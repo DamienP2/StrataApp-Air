@@ -3,6 +3,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@strata/ui/styles.css';
 import './air.css';
+import './cols.css';
 import { ContextMenuHost, DialogHost, Toasts, addTranslations, installEscape, installTooltips } from '@strata/ui';
 import { fr } from './fr';
 import { App } from './App';

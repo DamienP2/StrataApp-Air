@@ -1,13 +1,13 @@
 id = "air"
 name = "Strata Air"
-version = "0.5.39"
+version = "0.5.40"
 icon = "recplay"
 port = 8105
 access = "/strata/access"
 settings = "/strata/settings"
 
 [requires]
-core = ">=0.5.157, <1"
+core = ">=0.5.172, <1"
 
 [run]
 command = "bin/strata-air"
@@ -26,6 +26,10 @@ objects = "/strata/mos/objects"
 
 [sends]
 name = "Envois de clips"
+
+# Les serveurs de fichiers où les players lisent (à part de ceux où l'on envoie).
+[reads]
+name = "Lecture des players"
 
 [relay]
 public = ["/control/"]
