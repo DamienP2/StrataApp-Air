@@ -77,7 +77,7 @@ function Settings({ r }: { r: Recorder }) {
       <Field label="Nom de la prise">
         <TextInput className="mq-input" value={r.take} disabled={off} onChange={(v) => set({ take: v.replace(/[\\/:*?"<>|]/g, '') })} />
       </Field>
-      <Field label="Serveur de stockage" group>
+      <Field label="Serveur de fichiers" group>
         <Dropdown value={r.server} options={SERVERS.map((s) => ({ value: s.value, label: s.label, note: go(s.free) }))} onChange={(v) => set({ server: v })} disabled={off} />
       </Field>
       <Field label="Codec vidéo" group>
