@@ -171,7 +171,9 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-dur { color: var(--text-3); font-size: var(--fs-12); }
 .air-ed-bar .sp { flex: 1; }
 .air-ed-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.air-ed-foot input { flex: 1; min-width: 180px; }
+.air-ed-name { flex: 1; min-width: 260px; display: flex; align-items: center; gap: 10px; }
+.air-ed-name span { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.air-ed-name input { flex: 1; min-width: 0; }
 .air-station { font-size: var(--fs-12); font-weight: 600; color: var(--text-2); background: var(--panel-2); border-radius: 4px; padding: 3px 8px; white-space: nowrap; }
 
 /* Réglages d'une voie */

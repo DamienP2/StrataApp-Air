@@ -773,7 +773,12 @@ export function Editor({ item, clip, fps: roomFps, start, source, part = 'cut', 
         </div>
         {!ro && (
           <div className="air-ed-foot">
-            {!sound && <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />}
+            {!sound && (
+              <label className="air-ed-name">
+                <span>{t('Clip name')}</span>
+                <input value={label} onChange={(e) => setLabel(e.target.value)} />
+              </label>
+            )}
             {ears}
           </div>
         )}

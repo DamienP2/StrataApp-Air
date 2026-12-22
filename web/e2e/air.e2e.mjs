@@ -422,11 +422,11 @@ await check('P18 ouvrir, modifier, enregistrer pendant la lecture : la sortie co
   // IN après la tête, OUT juste après : ni l'un ni l'autre ne coupe le passage.
   await type('out', '00:00:05:00');
   await type('in', '00:00:04:00');
-  await m.locator('.air-ed-foot input').first().fill('Titre à l’antenne');
+  await m.locator('.air-ed-foot input').first().fill('Générique du soir');
   await p.waitForTimeout(300);
   await shot('14-modifier-a-l-antenne.png');
   await m.locator('button[type="submit"]').click();
-  await until(async () => (await itemA()).inMs === 4000 && (await itemA()).label === 'Titre à l’antenne');
+  await until(async () => (await itemA()).inMs === 4000 && (await itemA()).label === 'Générique du soir');
   await until(async () => (await playA()).posMs > 6000, 10000);
   const s = await p.evaluate(() => (clearInterval(window.__run), window.__pos));
   if (s.length < 15) throw new Error(`relevés : ${s.length}`);
