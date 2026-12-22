@@ -4,7 +4,7 @@
 // montre pas se trouve dans des menus : celui de la voie (un clic sur sa lettre, ou un clic droit sur
 // l'en-tête : réglages, lien, programmation), ceux d'une ligne, d'un onglet, de l'image.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Play, Scissors, SkipForward } from 'lucide-react';
+import { AudioLines, ChevronDown, Play, Scissors, SkipForward } from 'lucide-react';
 import { Dropdown, TextInput, VuLive, confirmDialog, locale, openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
 import { api } from './api';
 import { report } from './errors';
@@ -12,14 +12,14 @@ import { CODECS, ChannelSettings, codecName } from './Setup';
 import { downloadClip, sendClip } from './send';
 import { levels, onFrame } from './live';
 import { AddDialog, Schedule } from './Dialogs';
-import { Editor } from './Editor';
+import { Editor, type EditPatch } from './Editor';
 import { Ticker } from './clock';
 import { DestPicker } from './RecDest';
 import { useSmooth } from './playhead';
 import { ColBody, ColHead, Column, Monitor, Pair, Scrub } from './cols/parts';
 import { ModeDot, PlayerList, PlayerTop, Row, modeLabel } from './cols/Player';
 import { RecBottom, RecSettings, RecTop, Takes } from './cols/Recorder';
-import { MODES, dur, hms, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Sched, type Source, type Spec, type Tab } from './types';
+import { MODES, dur, hms, onAir, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -47,6 +47,8 @@ interface Props {
   codecs?: { id: string; parts: Parts }[];
   /** L'heure du serveur (ms). */
   now: () => number;
+  /** Les clips à l'image sur un player : ils ne se suppriment pas. */
+  used: Set<string>;
 }
 
 /** « 820 Go ». */
@@ -164,7 +166,7 @@ const tod = (ms: number, fps: number) => {
   return tc(((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds(), fps);
 };
 
-export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, solo, onSolo, selected, onSelect, profiles, codecs, players = [], large, onFull, now }: Props) {
+export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, solo, onSolo, selected, onSelect, profiles, codecs, players = [], large, onFull, now, used }: Props) {
   // Les droits de la personne, et ceux sur cette voie.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
@@ -173,7 +175,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
   const player = ch.kind === 'player';
   const play = ch.play;
   const rec = ch.rec;
-  const busy = player ? !!play && ['playing', 'paused', 'held'].includes(play.state) : rec.active;
+  const busy = player ? onAir(play) : rec.active;
   const set = (patch: Partial<Pick<Channel, 'kind' | 'source' | 'name' | 'codecs' | 'gang' | 'split' | 'schedule'>>) => run(api('PUT', `/api/channels/${ch.id}`, patch));
   const cmd = (c: string, extra?: object) => run(api('POST', `/api/channels/${ch.id}/cmd`, { cmd: c, ...extra }));
   const [cfg, setCfg] = useState(false);
@@ -242,7 +244,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
       {
         label: t('Delete'),
         danger: true,
-        disabled: c.recording,
+        disabled: c.recording || used.has(c.id),
         onClick: async () => {
           if (await confirmDialog({ title: t('Delete {name}?', { name: c.name }), danger: true, confirm: t('Delete') })) void run(api('DELETE', `/api/clips/${c.id}`));
         },
@@ -354,7 +356,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
     );
   }
 
-  return <PlayerBody {...{ ch, letter, letterOf, fps, me, clips, solo, onSolo, players, large, r, a, cmd, head, colProps, cfg, setCfg, busy, sources, error, detail }} />;
+  return <PlayerBody {...{ ch, letter, letterOf, fps, me, clips, solo, onSolo, players, large, r, a, cmd, head, colProps, cfg, setCfg, busy, sources, error, detail, used }} />;
 }
 
 /** Un player : le haut (image, temps, transport) et ses playlists. */
@@ -380,6 +382,7 @@ function PlayerBody({
   sources,
   error,
   detail,
+  used,
 }: {
   ch: Channel;
   letter: string;
@@ -402,6 +405,7 @@ function PlayerBody({
   sources: Source[];
   error?: string | null;
   detail?: string;
+  used: Set<string>;
 }) {
   const play = ch.play;
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
@@ -442,7 +446,7 @@ function PlayerBody({
   const outMs = play?.outMs ?? (cur ? length : 0);
   const loaded = !!play?.item;
   const running = play?.state === 'playing' && !play.starved;
-  const shownOnAir = !!play && ['playing', 'paused', 'held'].includes(play.state);
+  const shownOnAir = onAir(play);
   const [stat, statCls] = statusOf(ch);
   // En lecture, la barre est verrouillée (rien ne déplace ce qui sort).
   const locked = play?.state === 'playing';
@@ -546,7 +550,7 @@ function PlayerBody({
   // Un clic choisit l'élément, un double clic le charge ; Suppr / ← l'enlève.
   const [pick, setPick] = useState<number | null>(null);
   useEffect(() => setPick(null), [items.length, tabId]);
-  const remove = (i: number) => !items[i]?.mos && void savePlaylist(items.filter((_, k) => k !== i));
+  const remove = (i: number) => !items[i]?.mos && !isLive(i) && void savePlaylist(items.filter((_, k) => k !== i));
   const pickRef = useRef({ pick, selected: colProps.sel, can: r.play, remove });
   pickRef.current = { pick, selected: colProps.sel, can: r.play, remove };
   useEffect(() => {
@@ -562,14 +566,14 @@ function PlayerBody({
     return () => removeEventListener('keydown', key);
   }, []);
   const clear = async () => {
-    const keep = items.filter((i) => i.mos);
+    const keep = items.filter((i, k) => i.mos || isLive(k));
     if (keep.length === items.length) return;
     if (await confirmDialog({ title: t('Clear the playlist?'), danger: true, confirm: t('Clear') })) void savePlaylist(keep);
   };
   // Où va le clip choisi (MAM, import) : ajouté, ou à la place de l'élément `replace`.
   const target = useRef<number | null>(null);
   const [adding, setAdding] = useState<{ at: number | null } | null>(null);
-  const [edit, setEdit] = useState<{ item: Item; start?: number } | null>(null);
+  const [edit, setEdit] = useState<{ item: Item; start?: number; part?: 'sound' } | null>(null);
   const put = (ids: string[]) => {
     const i = target.current;
     if (!ids.length) return;
@@ -583,10 +587,10 @@ function PlayerBody({
     target.current = replace;
     setAdding({ at: replace });
   };
-  /** Modifier un élément (celui en cours : à la position du player). */
-  const openEdit = (it: Item) => {
+  /** Modifier un élément, ou son son (celui en cours : à la position du player, qui continue). */
+  const openEdit = (it: Item, part?: 'sound') => {
     if (it.mos && !it.clip) return;
-    setEdit({ item: it, start: cur && it.id === cur.id && loaded ? pos : undefined });
+    setEdit({ item: it, part, start: cur && it.id === cur.id && loaded ? pos : undefined });
   };
   const editCur = () => {
     if (!cur) return;
@@ -594,17 +598,30 @@ function PlayerBody({
     setView(ch.active ?? '');
     openEdit(cur);
   };
-  const saveItem = (it: Item) => {
-    const into = tabs.find((x) => x.items.some((y) => y.id === it.id))?.id ?? tabId;
+  // Seulement ce que la fenêtre a changé : le reste de l'élément a pu bouger entre-temps.
+  const saveItem = (id: number, p: EditPatch) => {
+    const into = tabs.find((x) => x.items.some((y) => y.id === id))?.id ?? tabId;
     const list = tabs.find((x) => x.id === into)?.items ?? items;
     void savePlaylist(
-      list.map((x) => (x.id === it.id ? it : x)),
+      list.map((x) => (x.id === id ? { ...x, ...p } : x)),
       into,
     );
   };
 
+  /** Supprimer le clip (son fichier) ; « Retirer » ne l'enlève que de la playlist. */
+  const deleteClip = async (it: Item) => {
+    if (!(await confirmDialog({ title: t('Delete {name}?', { name: it.clipName }), danger: true, confirm: t('Delete') }))) return false;
+    try {
+      await api('DELETE', `/api/clips/${it.clip}`);
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
+  };
+
   // Le mode de fin d'un élément : son menu (une pastille par mode).
-  const modeMenu = (e: React.MouseEvent, i: number) => {
+  const modeMenu = (e: { clientX: number; clientY: number }, i: number) => {
     const it = items[i];
     openContextMenu(
       e,
@@ -635,6 +652,8 @@ function PlayerBody({
       { label: t('Play'), icon: <Play size={14} />, disabled: !a.play || wait, onClick: () => void cmd('load', { index: i, tab: tabId }).then(() => cmd('play')) },
       { label: t('Load'), icon: <SkipForward size={14} />, disabled: !a.play || wait || isCur, onClick: () => void cmd('load', { index: i, tab: tabId }) },
       { label: t('Edit…'), icon: <Scissors size={14} />, disabled: wait, onClick: () => openEdit(it) },
+      { label: t('Sound…'), icon: <AudioLines size={14} />, disabled: wait, onClick: () => openEdit(it, 'sound') },
+      { label: t('End of the clip…'), icon: <ModeDot m={it.mode} />, onClick: () => setTimeout(() => modeMenu(at, i)) },
       'sep',
       { label: t('Move up'), disabled: i === 0, onClick: () => move(i, i - 1) },
       { label: t('Move down'), disabled: i >= items.length - 1, onClick: () => move(i, i + 2) },
@@ -646,7 +665,7 @@ function PlayerBody({
         { label: t('Replace…'), onClick: () => openAdd(i) },
         { label: t('Move to…'), disabled: isLive(i), onClick: () => setTimeout(() => moveMenu(at, it)) },
         'sep',
-        { label: t('Remove'), danger: true, keys: 'Suppr', onClick: () => remove(i) },
+        { label: t('Remove'), danger: true, disabled: isLive(i), keys: 'Suppr', onClick: () => remove(i) },
       );
     openContextMenu(e, entries);
   };
@@ -698,7 +717,7 @@ function PlayerBody({
   };
   const clearTab = async (x: Tab) => {
     if (x.id === tabId) return clear();
-    const keep = x.items.filter((i) => i.mos);
+    const keep = x.items.filter((i) => i.mos || (x.id === (ch.active ?? '') && shownOnAir && i.id === play?.item));
     if (keep.length === x.items.length) return;
     if (await confirmDialog({ title: t('Clear the playlist?'), danger: true, confirm: t('Clear') })) void savePlaylist(keep, x.id);
   };
@@ -876,7 +895,7 @@ function PlayerBody({
     <Column {...colProps} className={mineCh ? '' : 'locked'}>
       {head}
       <ColBody large={large} top={top} bottom={bottom} />
-      {edit && <Editor item={edit.item} clip={clipOf(edit.item.clip)} fps={fps} start={edit.start} onClose={() => setEdit(null)} onSave={saveItem} />}
+      {edit && <Editor item={edit.item} clip={clipOf(edit.item.clip)} fps={fps} start={edit.start} part={edit.part} onAir={used.has(edit.item.clip)} onClose={() => setEdit(null)} onSave={(p) => saveItem(edit.item.id, p)} onDelete={me.rights.clips && edit.item.clip ? () => deleteClip(edit.item) : undefined} />}
       {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
       {adding && (
         <AddDialog

@@ -130,6 +130,8 @@ fn items(list: &[Item], clips: &HashMap<String, Clip>) -> Vec<Value> {
             let clip_name = c.map(|c| c.name.clone()).unwrap_or_default();
             json!({
                 "id": i.id, "clip": i.clip, "mode": i.mode, "inMs": i.in_ms, "outMs": i.out_ms,
+                // Le son à part : sans eux, l'interface les perdrait en réenregistrant la liste.
+                "audioInMs": i.audio_in_ms, "audioOutMs": i.audio_out_ms,
                 "label": i.label,
                 "name": if i.label.is_empty() { clip_name.clone() } else { i.label.clone() },
                 "clipName": clip_name,
@@ -734,7 +736,7 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         // Décharger : pas ce qui passe à l'antenne.
         "unload" => {
             if p.status().state == "playing" {
-                return Err(bad(StatusCode::CONFLICT, "this item is on air"));
+                return Err(bad(StatusCode::CONFLICT, ITEM_ON_AIR));
             }
             p.send(Cmd::Unload)
         }
@@ -870,12 +872,30 @@ async fn set_playlist(
             }
         }
     }
+    let live = s.players().get(&id).and_then(|p| p.on_air()).map(|x| x.0);
     let c = s
         .update_channel(&id, |c| {
+            // Celui à l'antenne ne se retire pas.
+            let has = |c: &crate::state::Channel| {
+                c.tab(&b.tab)
+                    .is_some_and(|t| t.items.iter().any(|i| Some(i.id) == live))
+            };
+            let held = c.active == b.tab && has(c);
             // Un élément d'un conducteur le reste, et ne sort pas par là.
-            c.put_tab(&b.tab, items)
+            c.put_tab(&b.tab, items)?;
+            if held && !has(c) {
+                return Err(ITEM_ON_AIR.into());
+            }
+            Ok(())
         })
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+        .map_err(|e| {
+            let code = if e == ITEM_ON_AIR {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            bad(code, e)
+        })?;
     Ok(Json(json!(c)))
 }
 
@@ -936,7 +956,7 @@ fn move_to(s: &App, from: &str, b: &MoveBody) -> ApiResult<()> {
             st.item == Some(it.id) && matches!(st.state, "playing" | "paused" | "held")
         });
         if live && c.tabs[t].id == c.active {
-            return Err("this item is on air".into());
+            return Err(ITEM_ON_AIR.into());
         }
         src_tab = c.tabs[t].id.clone();
         let it = c.tabs[t].items.remove(k);
@@ -1184,6 +1204,10 @@ async fn rename_clip(
     Ok(Json(json!(c)))
 }
 
+/// Un clip à l'image sur un player (en pause aussi) : refusé.
+const CLIP_ON_AIR: &str = "this clip is on air";
+const ITEM_ON_AIR: &str = "this item is on air";
+
 async fn delete_clip(
     State(s): State<Arc<App>>,
     UrlPath(id): UrlPath<String>,
@@ -1197,12 +1221,15 @@ async fn delete_clip(
     if c.recording {
         return Err(bad(StatusCode::CONFLICT, "this clip is being recorded"));
     }
+    if s.clips_on_air().contains(&id) {
+        return Err(bad(StatusCode::CONFLICT, CLIP_ON_AIR));
+    }
     forget_clips(&s, &HashSet::from([id]));
     tracing::info!("clip {} deleted by {}", c.file, me.name);
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Des clips supprimés : retirés des playlists d'abord (un player qui en lit un s'arrête), puis
+/// Des clips supprimés (aucun à l'antenne, voir `clips_on_air`) : retirés des playlists, puis
 /// leurs fichiers et leurs copies légères, et les players prévenus une fois.
 fn forget_clips(s: &App, ids: &HashSet<String>) -> Vec<Clip> {
     for ch in s.channels() {
@@ -1226,13 +1253,18 @@ struct Ids {
     ids: Vec<String>,
 }
 
-/// Plusieurs clips supprimés d'un coup ; ceux qui s'enregistrent (ou partis) restent de côté.
+/// Plusieurs clips supprimés d'un coup ; ceux qui s'enregistrent (ou partis) restent de côté. Un
+/// seul à l'antenne : rien n'est supprimé.
 async fn delete_clips(
     State(s): State<Arc<App>>,
     me: User,
     Json(b): Json<Ids>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    let on_air = s.clips_on_air();
+    if b.ids.iter().any(|id| on_air.contains(id)) {
+        return Err(bad(StatusCode::CONFLICT, CLIP_ON_AIR));
+    }
     let v = blocking(move || {
         let mut ids = HashSet::new();
         let mut skipped = Vec::new();

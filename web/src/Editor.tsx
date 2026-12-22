@@ -1,18 +1,17 @@
-// Modifier un élément de playlist : le clip à l'image près (copie légère du serveur), avec son son et
-// son vumètre ; les pistes image et son (A1, A2) avec leurs IN / OUT, le son liable à l'image ou coupé
-// à part ; l'écoute (une seule à la fois avec celle des voies), le nom et le mode de fin. Sans
-// `onSave` : la lecture seule d'un clip (pistes, tête, transport, écoute ; ni points, ni nom, ni mode).
+// Modifier un élément de playlist : le clip à l'image près (copie légère du serveur, sans toucher à ce
+// qui sort), avec ses pistes, son vumètre et son écoute (une seule à la fois avec celle des voies) ;
+// MARK IN / MARK OUT, le nom, Supprimer. `part="sound"` (menu de la ligne › Son…) : la même fenêtre
+// sur les points du son, liés à l'image ou à part. Sans `onSave` : la lecture seule d'un clip.
 // Le même code dans la maquette (`source` : un lecteur simulé à la place de la copie du serveur).
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AudioLines, ChevronFirst, ChevronLast, CirclePlay, Film, Headphones, Link2, Pause, Play, StepBack, StepForward, Unlink2 } from 'lucide-react';
+import { AudioLines, ChevronFirst, ChevronLast, CirclePlay, Film, Headphones, Link2, Pause, Play, StepBack, StepForward, Trash2, Unlink2, X } from 'lucide-react';
 import { Modal, VuLive, t, toast } from '@strata/ui';
 import { api } from './api';
 import { friendly } from './errors';
-import { MODE_LABEL } from './Dialogs';
 import { onPhones, phones, setPhones, setSolo, solo } from './live';
 import { Glide } from './playhead';
 import { seekVideo, useScrub } from './scrub';
-import { MODES, parseTc, tc, type Clip, type Item, type Mode } from './types';
+import { parseTc, tc, type Clip, type Item } from './types';
 
 /** La copie légère et ce qui va avec (`/media`) : prête, ses images par seconde, les crêtes du son
  *  et la bande des vignettes ; `version` 1 : une copie d'avant (refaite en fond). */
@@ -76,6 +75,25 @@ function TcField({ value, fps, onCommit, label }: { value: number | null; fps: n
   );
 }
 
+/** Un point : le poser à la tête (MARK IN, MARK OUT), le taper, l'effacer (× ou clic droit). */
+function Point({ which, value, set, fps, onMark, onType, onClear }: { which: 'in' | 'out'; value: number | null; set: boolean; fps: number; onMark: () => void; onType: (ms: number) => boolean; onClear: () => void }) {
+  const name = which.toUpperCase();
+  return (
+    <span className={`air-ed-pt air-ed-io${set ? ' on' : ''}`} data-pt={which}>
+      <button type="button" title={name[0]} onClick={onMark} onContextMenu={(e) => (e.preventDefault(), onClear())}>
+        MARK {name}
+      </button>
+      <TcField value={value} fps={fps} onCommit={onType} label={name} />
+      <button type="button" className="x" aria-label={`${t('Erase')} ${name}`} title={t('Erase')} disabled={!set} onClick={onClear}>
+        <X size={12} />
+      </button>
+    </span>
+  );
+}
+
+/** Ce que la fenêtre enregistre : le nom et les points de l'image, ou ceux du son. */
+export type EditPatch = Partial<Pick<Item, 'label' | 'inMs' | 'outMs' | 'audioInMs' | 'audioOutMs'>>;
+
 /** Le son d'une <video> par Web Audio : crêtes des deux canaux et volume. */
 function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean, again = 0) {
   const [read, setRead] = useState<(() => number[]) | null>(null);
@@ -125,13 +143,14 @@ function useMeter(video: React.RefObject<HTMLVideoElement | null>, on: boolean, 
   return { read, gain, mix };
 }
 
-/** `start` : où ouvrir (l'élément en cours : la position du player) ; sinon au IN. */
-export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClose }: { item: Item; clip?: Clip; fps: number; start?: number; source?: EditSource; onSave?: (i: Item) => void; onClose: () => void }) {
+/** `start` : où ouvrir (l'élément en cours : la position du player) ; sinon au IN. `onDelete` :
+ *  supprimer le clip (vrai : fait) ; `onAir` : il est à l'image sur un player, pas maintenant. */
+export function Editor({ item, clip, fps: roomFps, start, source, part = 'cut', onAir, onSave, onDelete, onClose }: { item: Item; clip?: Clip; fps: number; start?: number; source?: EditSource; part?: 'cut' | 'sound'; onAir?: boolean; onSave?: (p: EditPatch) => void; onDelete?: () => Promise<boolean>; onClose: () => void }) {
   const ro = !onSave;
+  const sound = part === 'sound';
   const [label, setLabel] = useState(item.label || item.clipName);
   const [inMs, setIn] = useState<number | null>(item.inMs);
   const [outMs, setOut] = useState<number | null>(item.outMs);
-  const [mode, setMode] = useState<Mode>(item.mode);
   // Le son : lié à l'image, ou ses propres points (null : ceux de l'image).
   const [linked, setLinked] = useState(item.audioInMs == null && item.audioOutMs == null);
   const [aIn, setAIn] = useState<number | null>(item.audioInMs ?? null);
@@ -189,6 +208,9 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
   // Les points du son en vigueur.
   const audA = linked ? (inMs ?? 0) : (aIn ?? inMs ?? 0);
   const audB = linked ? (outMs ?? durMs) : (aOut ?? outMs ?? durMs);
+  // Les points réglés ici : ceux de l'image, ou du son (null : le bout du clip).
+  const from = sound ? audA : (inMs ?? 0);
+  const to = sound ? (audB < durMs ? audB : null) : outMs;
   // Le son entendu : écouté, au volume du casque, et seulement entre ses points.
   const hear = useRef({ listen, vol, audA, audB });
   hear.current = { listen, vol, audA, audB };
@@ -231,8 +253,8 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
   }, [item.clip]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // L'image montrée suit la lecture, à l'image près ; arrêt sur OUT.
-  const outRef = useRef(outMs);
-  outRef.current = outMs;
+  const outRef = useRef(to);
+  outRef.current = to;
   useEffect(() => {
     const v = video.current as (HTMLVideoElement & { requestVideoFrameCallback?: (cb: (n: number, m: { mediaTime: number }) => void) => number; cancelVideoFrameCallback?: (h: number) => void }) | null;
     if (!v || !showVideo) return;
@@ -354,11 +376,11 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
       setRate(r);
       v.playbackRate = r;
       const pos = posRef.current;
-      if (outMs != null && pos >= outMs - frame) seekVideo(v, inMs ?? 0);
+      if (to != null && pos >= to - frame) seekVideo(v, from);
       else if (pos >= durMs - frame) seekVideo(v, 0);
       void v.play().catch(() => {});
     },
-    [showVideo, stopBack, setRate, outMs, inMs, durMs, frame],
+    [showVideo, stopBack, setRate, to, from, durMs, frame],
   );
   // Lecture / pause (K, Espace) ; en lecture rapide ou en arrière : la vitesse normale, comme LiveCut.
   const toggle = useCallback(() => {
@@ -385,16 +407,15 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
       const step = Math.max(1, Math.round((-r * fps * every) / 1000));
       setPlaying(true);
       back.current = window.setInterval(() => {
-        const to = posRef.current - step * frame;
-        const from = inMs ?? 0;
-        if (to <= from) {
+        const next = posRef.current - step * frame;
+        if (next <= from) {
           seek(from);
           return;
         }
-        seek(to, undefined, true);
+        seek(next, undefined, true);
       }, every);
     },
-    [showVideo, play, stopBack, setRate, seek, fps, frame, inMs],
+    [showVideo, play, stopBack, setRate, seek, fps, frame, from],
   );
   /** Des secondes en avant ou en arrière ; la lecture continue si elle était en cours. */
   const jump = useCallback(
@@ -408,9 +429,9 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
   );
   /** Lit du IN au OUT (arrêt sur le OUT). */
   const playRange = useCallback(() => {
-    seek(inMs ?? 0, 'drop');
+    seek(from, 'drop');
     play(1);
-  }, [seek, play, inMs]);
+  }, [seek, play, from]);
   // Sans <video> (la maquette) : l'image de départ tout de suite.
   useEffect(() => {
     if (source) seek(start ?? inMs ?? 0, 'drop');
@@ -430,13 +451,16 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
     seek(m - frame, 'drop');
     return true;
   };
-  const reset = () => {
-    setIn(null);
-    setOut(null);
+  const relink = () => {
     setAIn(null);
     setAOut(null);
     setLinked(true);
   };
+  const clearCut = () => {
+    setIn(null);
+    setOut(null);
+  };
+  const reset = sound ? relink : clearCut;
   const setInAt = useCallback(() => {
     const pos = posRef.current;
     if (outMs != null && pos >= outMs) return toast(t('The out point must be after the in point'), 'error');
@@ -467,16 +491,32 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
     setLinked(false);
     setAOut(pos < durMs - frame ? pos + frame : null);
   }, [pos, audA, linked, inMs, durMs, frame]);
+  // Un point du son tapé.
+  const typeA = (which: 'in' | 'out') => (ms: number) => {
+    const m = Math.round(ms / frame) * frame;
+    if (which === 'in' ? m < 0 || m >= audB : m <= audA || m > durMs + frame / 2) return false;
+    if (linked) {
+      setAIn(inMs);
+      setAOut(outMs);
+      setLinked(false);
+    }
+    if (which === 'in') setAIn(m > 0 ? m : null);
+    else setAOut(m < durMs - frame / 2 ? m : null);
+    seek(which === 'in' ? m : m - frame, 'drop');
+    return true;
+  };
 
   // Le clavier de la fenêtre (les raccourcis des voies sont coupés tant qu'elle est ouverte).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Une confirmation par-dessus : ses touches à elle.
+      if (document.querySelectorAll('.st-modal').length > 1) return;
       const pos = posRef.current;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       const sec = 1000;
       // Ceux de LiveCut : K / Espace, J L et ↓ ↑ (10 s), ← → (une image), F R (vite), M (son), I O,
-      // ⌫ (efface les points) ; et ceux d'Air : ⇧ ← → (1 s), Début / Fin (IN / OUT), ⇧ I O (le son).
+      // ⌫ (efface les points) ; et ceux d'Air : ⇧ ← → (1 s), Début / Fin (IN / OUT).
       const act: Record<string, () => void> = {
         ' ': toggle,
         k: toggle,
@@ -491,16 +531,13 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
         ArrowRight: () => seek(pos + (e.shiftKey ? sec : frame)),
         ',': () => seek(pos - frame),
         '.': () => seek(pos + frame),
-        Home: () => seek(inMs ?? 0),
-        End: () => seek(outMs != null ? outMs - frame : durMs),
+        Home: () => seek(from),
+        End: () => seek(to != null ? to - frame : durMs),
       };
       if (!ro) {
-        act.i = e.shiftKey ? setAInAt : setInAt;
-        act.o = e.shiftKey ? setAOutAt : setOutAt;
-        act.Backspace = () => {
-          setIn(null);
-          setOut(null);
-        };
+        act.i = sound ? setAInAt : setInAt;
+        act.o = sound ? setAOutAt : setOutAt;
+        act.Backspace = reset;
       }
       const f = act[k];
       if (!f) return;
@@ -510,7 +547,7 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
     };
     addEventListener('keydown', key, true);
     return () => removeEventListener('keydown', key, true);
-  }, [toggle, seek, jump, fast, pos, frame, inMs, outMs, durMs, setInAt, setOutAt, setAInAt, setAOutAt, ro]);
+  }, [toggle, seek, jump, fast, pos, frame, from, to, durMs, setInAt, setOutAt, setAInAt, setAOutAt, ro]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Les pistes : un clic ou un glissé déplace la tête ; les poignées, les points, et la tête les suit
   // (l'image et le son du point, comme un logiciel de montage) ; lâchée, à l'image près.
@@ -582,6 +619,11 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
         <>
           <span className="air-off" style={{ left: 0, width: pct(a) }} />
           <span className="air-off" style={{ left: pct(b), right: 0 }} />
+        </>
+      )}
+      {/* Les poignées : sur les pistes qu'on règle ici. */}
+      {!ro && sound === (kind === 'a') && (
+        <>
           <span className="air-h" data-mk="in" style={{ left: pct(a) }} onPointerDown={(e) => (e.button ? e.stopPropagation() : (grab(e, set('in')), show('in', a)))} onContextMenu={(e) => (e.preventDefault(), clear(kind, 'in'))} />
           <span className="air-h" data-mk="out" style={{ left: pct(b) }} onPointerDown={(e) => (e.button ? e.stopPropagation() : (grab(e, set('out')), show('out', b)))} onContextMenu={(e) => (e.preventDefault(), clear(kind, 'out'))} />
         </>
@@ -590,10 +632,10 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
   );
 
   const save = () => {
-    onSave?.({ ...item, label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs, audioInMs: linked ? null : aIn, audioOutMs: linked ? null : aOut, mode });
+    onSave?.(sound ? { audioInMs: linked ? null : aIn, audioOutMs: linked ? null : aOut } : { label: label.trim() === item.clipName ? '' : label.trim(), inMs, outMs });
     onClose();
   };
-  const usedMs = (outMs ?? durMs) - (inMs ?? 0);
+  const usedMs = (to ?? durMs) - from;
   const ears = (
     <div className="air-solo">
       <button type="button" className={`air-ico${listen ? ' on' : ''}`} aria-label={t('Listen')} title={t('Listen')} onClick={() => setListen(!listen)}>
@@ -608,13 +650,19 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
 
   return (
     <Modal
-      title={ro ? item.label || item.clipName : t('Edit')}
+      title={ro ? item.label || item.clipName : t(sound ? 'Sound' : 'Edit')}
       wide
       onClose={onClose}
       onSubmit={ro ? undefined : save}
       footer={
         ro ? undefined : (
           <>
+            {onDelete && !sound && (
+              <button type="button" className="st-btn danger air-ed-del" disabled={onAir} title={onAir ? t('This clip is on air') : undefined} onClick={() => void onDelete().then((ok) => ok && onClose())}>
+                <Trash2 size={14} />
+                {t('Delete')}
+              </button>
+            )}
             <button type="button" className="st-btn ghost" onClick={reset}>
               {t('Reset')}
             </button>
@@ -676,7 +724,7 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
         <div className="air-ed-bar">
           <b ref={tcRef} className="air-ed-tc mono" />
           <div className="air-ed-ctrls">
-            <button type="button" className="st-icon-btn ghost" title={ro ? 'Home' : 'IN (Home)'} onClick={() => seek(inMs ?? 0)}>
+            <button type="button" className="st-icon-btn ghost" title={ro ? 'Home' : 'IN (Home)'} onClick={() => seek(from)}>
               <ChevronFirst size={16} />
             </button>
             <button type="button" className="st-icon-btn ghost" title="←" onClick={() => seek(posRef.current - frame)}>
@@ -688,7 +736,7 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
             <button type="button" className="st-icon-btn ghost" title="→" onClick={() => seek(posRef.current + frame)}>
               <StepForward size={16} />
             </button>
-            <button type="button" className="st-icon-btn ghost" title={ro ? 'End' : 'OUT (End)'} onClick={() => seek(outMs != null ? outMs - frame : durMs)}>
+            <button type="button" className="st-icon-btn ghost" title={ro ? 'End' : 'OUT (End)'} onClick={() => seek(to != null ? to - frame : durMs)}>
               <ChevronLast size={16} />
             </button>
             {!ro && (
@@ -701,31 +749,21 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
             <span className="sp" />
           ) : (
             <>
-              <span className={`air-ed-pt air-ed-io${inMs != null ? ' on' : ''}`} data-pt="in">
-                <button type="button" title="I" onClick={setInAt} onContextMenu={(e) => (e.preventDefault(), setIn(null))}>
-                  <Film size={12} />
-                  IN
-                </button>
-                <TcField value={inMs} fps={fps} onCommit={typeIn} label="IN" />
-              </span>
-              <span className={`air-ed-pt air-ed-io${outMs != null ? ' on' : ''}`} data-pt="out">
-                <button type="button" title="O" onClick={setOutAt} onContextMenu={(e) => (e.preventDefault(), setOut(null))}>
-                  <Film size={12} />
-                  OUT
-                </button>
-                <TcField value={outMs} fps={fps} onCommit={typeOut} label="OUT" />
-              </span>
-              <button type="button" className={`st-icon-btn ghost${linked ? '' : ' air-unlinked'}`} title={linked ? t('Unlink the sound') : t('Link the sound to the picture')} onClick={() => (linked ? unlink() : setLinked(true))}>
-                {linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
-              </button>
-              <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧I" onClick={setAInAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAIn(null))}>
-                <AudioLines size={12} />
-                IN <span className="mono">{tc(audA, fps)}</span>
-              </button>
-              <button type="button" className={`air-ed-pt${!linked ? ' on' : ''}`} title="⇧O" onClick={setAOutAt} onContextMenu={(e) => (e.preventDefault(), !linked && setAOut(null))}>
-                <AudioLines size={12} />
-                OUT <span className="mono">{tc(audB, fps)}</span>
-              </button>
+              {sound ? (
+                <>
+                  <Point which="in" value={audA} set={!linked} fps={fps} onMark={setAInAt} onType={typeA('in')} onClear={() => !linked && setAIn(null)} />
+                  <Point which="out" value={audB} set={!linked} fps={fps} onMark={setAOutAt} onType={typeA('out')} onClear={() => !linked && setAOut(null)} />
+                  <button type="button" className={`st-icon-btn ghost${linked ? '' : ' air-unlinked'}`} title={linked ? t('Unlink the sound') : t('Link the sound to the picture')} onClick={() => (linked ? unlink() : relink())}>
+                    {linked ? <Link2 size={15} /> : <Unlink2 size={15} />}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Point which="in" value={inMs} set={inMs != null} fps={fps} onMark={setInAt} onType={typeIn} onClear={() => setIn(null)} />
+                  <Point which="out" value={outMs} set={outMs != null} fps={fps} onMark={setOutAt} onType={typeOut} onClear={() => setOut(null)} />
+                </>
+              )}
+              <span className="sp" />
             </>
           )}
           <span className="air-ed-dur mono" title={t('Duration')}>
@@ -735,14 +773,7 @@ export function Editor({ item, clip, fps: roomFps, start, source, onSave, onClos
         </div>
         {!ro && (
           <div className="air-ed-foot">
-            <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />
-            <span role="group" aria-label={t('End of the clip')} className="air-ed-modes">
-              {MODES.map((m) => (
-                <button key={m} type="button" className={`air-tag m-${m}${mode === m ? ' sel' : ''}`} onClick={() => setMode(m)}>
-                  {MODE_LABEL[m]}
-                </button>
-              ))}
-            </span>
+            {!sound && <input aria-label={t('Name')} value={label} onChange={(e) => setLabel(e.target.value)} />}
             {ears}
           </div>
         )}

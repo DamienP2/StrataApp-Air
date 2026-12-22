@@ -61,10 +61,11 @@ const chMenu = async (id, label) => {
 };
 const rows = (id) => col(id).locator('.ax-list > .air-row');
 const until = async (f, ms = 8000) => {
+  const from = new Error('timeout').stack.split('\n').find((l) => l.includes('air.e2e.mjs') && !l.includes('until'))?.match(/:(\d+):\d+\)?$/)?.[1];
   const end = Date.now() + ms;
   for (;;) {
     if (await f()) return;
-    if (Date.now() > end) throw new Error('timeout');
+    if (Date.now() > end) throw new Error(`timeout (ligne ${from})`);
     await p.waitForTimeout(150);
   }
 };
@@ -251,7 +252,7 @@ await check('K6 I / O : points (clavier) ; P7 P8 ciseaux → Modifier : IN / OUT
   await tin.press('Enter');
   await until(async () => (await tin.inputValue()) === '00:00:02:00');
   await p.locator('.st-modal .air-ed-range').click();
-  await p.locator('.st-modal .air-ed-io[data-pt="in"] button').click();
+  await p.locator('.st-modal .air-ed-io[data-pt="in"] button').first().click();
   await p.keyboard.press('o');
   await p.locator('.st-modal footer .st-btn.ghost').click();
   await until(async () => (await tin.inputValue()) === '--:--:--:--');
@@ -331,18 +332,183 @@ await check('P13 menu de ligne (« … ») : Lecture, Charger, Modifier, Monter,
   await m.waitFor();
   const txt = await m.innerText();
   if (/Retaillage/.test(txt)) throw new Error('Retaillage ' + txt.replace(/\n/g, ' | '));
-  for (const w of [/Lecture/, /Charger/, /Modifier/, /Monter/, /Descendre/, /Dupliquer/, /Remplacer/, /Déplacer/, /Retirer/]) if (!w.test(txt)) throw new Error(w + ' ' + txt.replace(/\n/g, ' | '));
+  for (const w of [/Lecture/, /Charger/, /Modifier/, /Son…/, /Fin du clip/, /Monter/, /Descendre/, /Dupliquer/, /Remplacer/, /Déplacer/, /Retirer/]) if (!w.test(txt)) throw new Error(w + ' ' + txt.replace(/\n/g, ' | '));
   await shot('08-menu-ligne.png');
   await m.locator('.st-menu-item', { hasText: 'Déplacer' }).click();
   await p.locator('.st-ctx-menu').getByText('Player B').waitFor();
   await p.keyboard.press('Escape');
 });
-await check('P15 Modifier… (son, nom : la fenêtre de montage)', async () => {
+await check('P15 Modifier : aperçu, nom, MARK IN / OUT, Supprimer ; ni son, ni mode', async () => {
   await rows('A').first().click({ button: 'right' });
   await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Modifier' }).click();
-  await p.locator('.st-modal').waitFor();
+  const m = p.locator('.st-modal');
+  await m.waitFor();
+  if ((await m.locator('.air-ed-io').count()) !== 2) throw new Error('points');
+  if (await m.locator('.air-tag, .air-lane.a .air-h, .air-ed-io[data-pt] .lucide-audio-lines').count()) throw new Error('son ou mode');
+  if (!(await m.locator('.air-ed-del').isEnabled())) throw new Error('supprimer');
   await p.keyboard.press('Escape');
-  await p.locator('.st-modal').waitFor({ state: 'detached' });
+  await m.waitFor({ state: 'detached' });
+});
+await check('P17 « … » › Son… : points du son à part, liés de nouveau ; Fin du clip…', async () => {
+  const open = async (what) => {
+    await rows('A').first().locator('.ax-more').click();
+    await p.locator('.st-ctx-menu .st-menu-item', { hasText: what }).click();
+  };
+  await open('Son…');
+  const m = p.locator('.st-modal');
+  await m.locator('.air-ed').waitFor();
+  if ((await m.locator('.air-lane.a .air-h').count()) !== 4 || (await m.locator('.air-lane.v .air-h').count())) throw new Error('poignées');
+  const f = m.locator('.air-ed-io[data-pt="in"] .air-ed-tcin');
+  await f.fill('00:00:01:00');
+  await f.press('Enter');
+  await m.locator('.air-unlinked').waitFor();
+  await shot('13-son.png');
+  await m.locator('button[type="submit"]').click();
+  await until(async () => (await itemA()).audioInMs === 1000 && (await itemA()).inMs == null);
+  // La liste montrée est relue 4 fois par seconde.
+  await p.waitForTimeout(500);
+  await open('Son…');
+  await m.locator('.air-unlinked').click();
+  await m.locator('button[type="submit"]').click();
+  await until(async () => (await itemA()).audioInMs == null);
+  await p.waitForTimeout(500);
+  await open('Fin du clip');
+  await p.locator('.st-ctx-menu .st-menu-item', { hasText: 'HOLD' }).click();
+  await until(async () => (await itemA()).mode === 'hold');
+});
+
+// ---------- À l'antenne : Modifier ne touche pas la sortie, rien ne s'y supprime ----------
+const call = (method, path, body) =>
+  p.evaluate(
+    ([m, x, b]) => fetch(x, { method: m, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then((r) => r.status),
+    [method, path, body],
+  );
+const items = (l, cut = {}) => l.map(({ id, clip, mode, inMs, outMs, audioInMs, audioOutMs, label }) => ({ id, clip, mode, inMs, outMs, audioInMs, audioOutMs, label, ...cut }));
+const loadA = async (cmd) => {
+  await send('load', { index: 0 });
+  await until(async () => (await playA()).state === 'cued');
+  if (cmd) await send(cmd);
+  if (cmd) await until(async () => (await playA()).state === 'playing');
+};
+await check('P18 ouvrir, modifier, enregistrer pendant la lecture : la sortie continue', async () => {
+  // Le plus long clip de A en tête.
+  const ch = (await api('/api/state')).channels.find((c) => c.id === 'A');
+  const list = [...ch.playlist].sort((x, y) => y.durMs - x.durMs);
+  if ((await call('PUT', '/api/channels/A/playlist', { tab: ch.active, items: items(list, { inMs: null, outMs: null }) })) !== 200) throw new Error('playlist');
+  await loadA('play');
+  await until(async () => (await playA()).posMs > 1000);
+  // La position, relevée tout du long.
+  await p.evaluate(() => {
+    window.__pos = [];
+    window.__run = setInterval(async () => {
+      const t0 = performance.now();
+      const s = await fetch('/api/state').then((r) => r.json());
+      const q = s.channels.find((c) => c.id === 'A').play;
+      window.__pos.push({ t: (t0 + performance.now()) / 2, pos: q.posMs, state: q.state, item: q.item, bad: q.fluid.repeated + q.fluid.skipped });
+    }, 100);
+  });
+  const m = p.locator('.st-modal');
+  await col('A').locator('.ax-transport .ax-cut').click();
+  await m.locator('.air-ed').waitFor();
+  if (await m.locator('.air-ed-del').isEnabled()) throw new Error('supprimer permis');
+  // La timeline de l'aperçu est libre.
+  const lane = await m.locator('.air-lane.v').boundingBox();
+  await p.mouse.click(lane.x + lane.width * 0.8, lane.y + lane.height / 2);
+  const type = async (pt, v) => {
+    const f = m.locator(`.air-ed-io[data-pt="${pt}"] .air-ed-tcin`);
+    await f.fill(v);
+    await f.press('Enter');
+  };
+  // IN après la tête, OUT juste après : ni l'un ni l'autre ne coupe le passage.
+  await type('out', '00:00:05:00');
+  await type('in', '00:00:04:00');
+  await m.locator('.air-ed-foot input').first().fill('Titre à l’antenne');
+  await p.waitForTimeout(300);
+  await shot('14-modifier-a-l-antenne.png');
+  await m.locator('button[type="submit"]').click();
+  await until(async () => (await itemA()).inMs === 4000 && (await itemA()).label === 'Titre à l’antenne');
+  await until(async () => (await playA()).posMs > 6000, 10000);
+  const s = await p.evaluate(() => (clearInterval(window.__run), window.__pos));
+  if (s.length < 15) throw new Error(`relevés : ${s.length}`);
+  for (const x of s) {
+    if (x.state !== 'playing' || x.item !== s[0].item) throw new Error(`arrêt : ${JSON.stringify(x)}`);
+    const drift = x.pos - s[0].pos - (x.t - s[0].t);
+    if (Math.abs(drift) > 250) throw new Error(`saut de ${Math.round(drift)} ms à ${x.pos}`);
+  }
+  if (s.at(-1).bad !== s[0].bad) throw new Error(`images perdues ${s.at(-1).bad - s[0].bad}`);
+  if ((await playA()).inMs !== 0) throw new Error('IN pris en cours de passage');
+  console.log(`P18 : ${s.length} relevés, ${s[0].pos} → ${s.at(-1).pos} ms`);
+  // Au prochain chargement : les nouveaux points.
+  await loadA();
+  await until(async () => (await playA()).posMs === 4000 && (await playA()).outMs === 5000);
+});
+await check('P19 supprimer ou retirer : refusé en lecture et en pause (Modifier, menu, Suppr, Enregistrements, API)', async () => {
+  const it = await itemA();
+  await call('PUT', '/api/channels/A/playlist', { tab: '', items: items((await api('/api/state')).channels.find((c) => c.id === 'A').playlist, { inMs: null, outMs: null }) });
+  await loadA('play');
+  const n = await rows('A').count();
+  const refused = async (what) => {
+    const others = items((await api('/api/state')).channels.find((c) => c.id === 'A').playlist.slice(1));
+    for (const [m, x, b] of [
+      ['DELETE', `/api/clips/${it.clip}`],
+      ['POST', '/api/clips/delete', { ids: [it.clip] }],
+      ['PUT', '/api/channels/A/playlist', { tab: '', items: others }],
+    ]) {
+      const s = await call(m, x, b);
+      if (s !== 409) throw new Error(`${what} ${m} ${x} : ${s}`);
+    }
+    await rows('A').first().locator('.ax-cut').click();
+    await p.locator('.st-modal .air-ed-del').waitFor();
+    if (await p.locator('.st-modal .air-ed-del').isEnabled()) throw new Error(`${what} : Supprimer permis`);
+    await p.keyboard.press('Escape');
+    await p.locator('.st-modal').waitFor({ state: 'detached' });
+    await rows('A').first().click({ button: 'right' });
+    const rm = p.locator('.st-ctx-menu .st-menu-item', { hasText: 'Retirer' });
+    if (!(await rm.evaluate((e) => e.matches(':disabled, .disabled, .off, [aria-disabled="true"]')))) throw new Error(`${what} : Retirer permis`);
+    await p.keyboard.press('Escape');
+    await rows('A').first().click();
+    await p.keyboard.press('Delete');
+    await p.waitForTimeout(300);
+    if ((await rows('A').count()) !== n) throw new Error(`${what} : Suppr l'a retiré`);
+    if (!(await api('/api/clips')).clips.some((c) => c.id === it.clip)) throw new Error('clip parti');
+  };
+  await refused('lecture');
+  if ((await playA()).state !== 'playing') throw new Error('arrêtée');
+  await send('pause');
+  await until(async () => (await playA()).state === 'paused');
+  await refused('pause');
+  await p.locator('.air-rail button').nth(3).click();
+  await p.locator('.air-cl-grid > *', { hasText: it.clipName }).first().click();
+  const del = p.locator('.ax-cl-act .st-btn.danger');
+  await until(async () => !(await del.isEnabled()));
+  await p.locator('.air-rail button').nth(0).click();
+});
+await check('P20 Supprimer : permis une fois arrêté, après confirmation ; le fichier part', async () => {
+  const it = await itemA();
+  await send('stop');
+  await until(async () => (await playA()).state === 'stopped');
+  const n = await rows('A').count();
+  await rows('A').first().locator('.ax-cut').click();
+  const del = p.locator('.st-modal .air-ed-del');
+  await until(async () => del.isEnabled());
+  await del.click();
+  await p.locator('.st-modal .st-btn.danger-solid').waitFor();
+  await shot('15-supprimer.png');
+  // Annulée : rien ne part, Modifier reste.
+  await p.locator('.st-modal').last().locator('footer .st-btn').first().click();
+  await p.waitForTimeout(300);
+  if (!(await api('/api/clips')).clips.some((c) => c.id === it.clip)) throw new Error('parti sans confirmation');
+  await del.click();
+  await p.locator('.st-modal .st-btn.danger-solid').click();
+  await p.locator('.st-modal').first().waitFor({ state: 'detached' });
+  await until(async () => (await rows('A').count()) < n);
+  if ((await api('/api/clips')).clips.some((c) => c.id === it.clip)) throw new Error('clip encore là');
+});
+await check('F1 /strata/outputs : le flux de chaque player, sans destination', async () => {
+  const l = (await api('/strata/outputs')).channels;
+  const ids = (await api('/api/state')).channels.filter((c) => c.kind === 'player').map((c) => c.id);
+  if (l.length !== ids.length) throw new Error(JSON.stringify(l));
+  for (const c of l) if (c.flow !== `air/${c.id}` || c.outputs.length) throw new Error(JSON.stringify(c));
 });
 await check('P13 Monter, Dupliquer', async () => {
   const n = await rows('A').count();
@@ -492,6 +658,34 @@ await check('C1 Enregistrements : grille, recherche, jour, menu, renommer, suppr
   await p.locator('.air-clips .st-empty').waitFor();
   await p.locator('.air-cl-bar .ax-search input').fill('');
   await p.locator('.air-rail button').nth(0).click();
+});
+await check('A9 barre du haut : la vue ne touche jamais ses voisins (nom long, 1280 à 1920)', async () => {
+  const q = await ctx.newPage();
+  await q.route('**/api/me', async (r) => {
+    const v = await (await r.fetch()).json();
+    v.user.display = 'Développement';
+    v.user.station = { id: 'r1', name: 'Régie 01', rooms: [], any: false };
+    await r.fulfill({ json: v });
+  });
+  if (dist) throw new Error('sans --dist');
+  await q.goto(base + '/');
+  await q.locator('.air-rail button').nth(3).click();
+  for (const w of [1280, 1366, 1440, 1520, 1600, 1920]) {
+    await q.setViewportSize({ width: w, height: 760 });
+    await q.waitForTimeout(150);
+    const g = await q.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const [a, t, e, c, bar] = ['.st-topbar .st-brand', '.air-title', '.air-end', '.air-station', '.st-topbar'].map(r);
+      const el = document.querySelector('.air-title');
+      return { left: t.left - a.right, right: Math.min(e.left, c.left) - t.right, cut: el.scrollWidth > el.clientWidth, over: e.right - bar.right, off: (t.left + t.right) / 2 - w0() };
+      function w0() { return bar.left + bar.width / 2; }
+    });
+    console.log(`A9 ${w} : ${JSON.stringify(g)}`);
+    if (g.left < 8 || g.right < 8 || g.cut || g.over > 0) throw new Error(`${w} : ${JSON.stringify(g)}`);
+    if (w === 1280) await q.screenshot({ path: join(shots, '16-titre-1280.png') });
+    if (w === 1520) await q.screenshot({ path: join(shots, '17-titre-1520.png') });
+  }
+  await q.close();
 });
 await check('A8 page Canaux', async () => {
   const q = await ctx.newPage();

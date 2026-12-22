@@ -55,6 +55,8 @@ export interface Play {
   state: 'idle' | 'cued' | 'playing' | 'paused' | 'held' | 'stopped';
   index: number | null;
   item: number | null;
+  /** Le clip lu. */
+  clip?: string | null;
   posMs: number;
   inMs: number;
   outMs: number | null;
@@ -280,3 +282,6 @@ export function quality(format?: string | null): string {
   const h = Number(/(\d{3,4})[ip]/.exec(format ?? '')?.[1] ?? /\d+[x×](\d{3,4})/.exec(format ?? '')?.[1] ?? 0);
   return !h ? '' : h >= 2160 ? 'UHD' : h >= 720 ? 'HD' : 'SD';
 }
+
+/** À l'image : en lecture, en pause ou tenu (rien ne s'y supprime). */
+export const onAir = (p: Play | null | undefined): boolean => !!p && ['playing', 'paused', 'held'].includes(p.state);

@@ -1,6 +1,7 @@
 //! Un player : sa playlist lue par ffmpeg (image v210 sur stdout, son float sur fd 3), écrite au
 //! rythme des images dans ses flux MXL (`air/<voie>`, `air/<voie>/audio`), que le Core envoie vers
-//! les sorties choisies (le même flux vers chacune). Un clip en cours d'enregistrement se lit
+//! les sorties choisies (le même flux vers chacune) ou prend comme source : écrits dès qu'un
+//! élément est chargé, même sans sortie. Un clip en cours d'enregistrement se lit
 //! pendant qu'il grandit.
 //!
 //! **Le format suit le clip** : chaque élément chargé fait sortir le player au format standard le
@@ -95,13 +96,15 @@ pub struct Status {
     pub state: &'static str,
     pub index: Option<usize>,
     pub item: Option<u64>,
+    /// Le clip lu (celui du décodeur, même si l'élément en a changé depuis).
+    pub clip: Option<String>,
     pub pos_ms: u64,
     pub in_ms: u64,
     pub out_ms: Option<u64>,
     pub error: Option<String>,
     /// La lecture attend des images (le bout d'un clip qui s'enregistre).
     pub starved: bool,
-    /// Les flux MXL sont écrits.
+    /// La voie a une sortie et ses flux MXL sont écrits.
     pub output: bool,
     /// Le format qui sort (celui du clip : « 1080i50 ») et ses images par seconde.
     pub format: String,
@@ -253,6 +256,15 @@ impl Player {
 
     pub fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
+    }
+
+    /// L'élément et le clip à l'image : en lecture, en pause ou tenu sur sa dernière image.
+    pub fn on_air(&self) -> Option<(u64, String)> {
+        let st = self.status.lock().unwrap();
+        if !matches!(st.state, "playing" | "paused" | "held") {
+            return None;
+        }
+        Some((st.item?, st.clip.clone()?))
     }
 }
 

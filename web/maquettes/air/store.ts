@@ -37,6 +37,9 @@ export interface Player {
   /** Position dans le média retaillé (depuis IN), à l'instant `at` si en lecture. */
   pos: number;
   at: number;
+  /** Les points du passage en cours, quand le média a été modifié à l'antenne (les nouveaux valent
+   *  au prochain chargement). */
+  run?: Pick<Media, 'inMs' | 'outMs'>;
   pick: number | null;
 }
 export interface Take {
@@ -236,7 +239,10 @@ const ARCHIVE: Take[] = [
 
 export const len = (m: Media) => (m.outMs ?? m.durMs) - m.inMs;
 export const allItems = (p: Player) => p.tabs.flatMap((t) => t.items);
-export const curMedia = (p: Player) => (p.cur == null ? undefined : allItems(p).find((m) => m.id === p.cur));
+export const curMedia = (p: Player): Media | undefined => {
+  const m = p.cur == null ? undefined : allItems(p).find((x) => x.id === p.cur);
+  return m && p.run ? { ...m, ...p.run } : m;
+};
 export const tabOf = (p: Player, id: number) => p.tabs.find((t) => t.items.some((m) => m.id === id));
 export function posOf(p: Player, now: number) {
   const m = curMedia(p);
@@ -273,7 +279,7 @@ interface S {
   players: Player[];
   recorders: Recorder[];
   /** La fenêtre Modifier : le média, et où l'ouvrir. */
-  edit: { player: string; media: number; start?: number } | null;
+  edit: { player: string; media: number; start?: number; part?: 'sound' } | null;
   importTo: string | null;
   /** La voie écoutée au casque, et le volume du casque. */
   solo: string | null;
@@ -304,6 +310,9 @@ const get = useAir.getState;
 export const setUi = (patch: Partial<Pick<S, 'view' | 'sel' | 'big' | 'theme' | 'edit' | 'importTo' | 'solo' | 'phones'>>) => set(patch);
 export const toggleSolo = (col: string) => set((s) => ({ solo: s.solo === col ? null : col }));
 
+/** Ce média est à l'image (en lecture, en pause ou tenu) : il ne se retire ni ne se supprime. */
+export const isLive = (p: Player, mid: number) => p.cur === mid && ['play', 'pause', 'hold'].includes(p.state);
+
 /** Change un player (une copie). */
 function edit(id: string, f: (p: Player, now: number) => void) {
   const now = performance.now();
@@ -327,6 +336,7 @@ function load(p: Player, m: Media | undefined, state: PState) {
     return;
   }
   p.cur = m.id;
+  p.run = undefined;
   p.pos = 0;
   p.state = state;
 }
@@ -371,6 +381,7 @@ export const cmd = {
     edit(id, (p) => {
       if (!curMedia(p)) return;
       p.state = 'stop';
+      p.run = undefined;
       p.pos = 0;
     });
   },
@@ -452,6 +463,7 @@ export const cmd = {
   },
   remove(id: string, mid: number) {
     edit(id, (p) => {
+      if (isLive(p, mid)) return;
       for (const t of p.tabs) t.items = t.items.filter((x) => x.id !== mid);
       if (p.cur === mid) {
         p.cur = null;
@@ -477,19 +489,20 @@ export const cmd = {
       if (p.cur == null && t.items[0]) load(p, t.items[0], 'cue');
     });
   },
-  /** Ce que Modifier garde : le nom, IN / OUT de l'image et du son, le mode de fin. */
-  save(id: string, mid: number, v: { name: string; inMs: number; outMs: number | null; audioInMs: number | null; audioOutMs: number | null; mode: Mode }) {
+  /** Ce que Modifier (le nom, IN / OUT) ou Son (ses points) garde. À l'antenne, le passage continue
+   *  là où il en est. */
+  save(id: string, mid: number, v: Partial<Pick<Media, 'name' | 'inMs' | 'outMs' | 'audioInMs' | 'audioOutMs'>>) {
     edit(id, (p) => {
       const m = allItems(p).find((x) => x.id === mid);
       if (!m) return;
-      const was = p.cur === mid ? p.pos + m.inMs : 0;
-      m.name = v.name || m.name;
-      m.mode = v.mode;
-      m.inMs = v.inMs;
-      m.outMs = v.outMs != null && v.outMs >= m.durMs ? null : v.outMs;
-      m.audioInMs = v.audioInMs;
-      m.audioOutMs = v.audioOutMs;
-      if (p.cur === mid) p.pos = Math.min(Math.max(0, was - v.inMs), len(m) - FRAME);
+      const live = isLive(p, mid);
+      const run = p.run ?? { inMs: m.inMs, outMs: m.outMs };
+      const outMs = 'outMs' in v && v.outMs != null && v.outMs >= m.durMs ? null : v.outMs;
+      Object.assign(m, v, 'outMs' in v ? { outMs } : {});
+      if (p.cur !== mid) return;
+      if (!live) p.pos = 0;
+      // Un OUT assez loin devant vaut tout de suite, comme dans l'appli (3 s).
+      else p.run = { inMs: run.inMs, outMs: (m.outMs ?? m.durMs) >= run.inMs + p.pos + 3000 ? m.outMs : run.outMs };
     });
   },
 };
@@ -570,7 +583,8 @@ function tick() {
         else (c.state = 'stop'), (c.pos = 0);
         break;
       case 'loop':
-        c.pos = over % len(m);
+        c.run = undefined;
+        c.pos = over % len(curMedia(c)!);
         break;
       case 'cue':
         if (n) load(c, n, 'cue');

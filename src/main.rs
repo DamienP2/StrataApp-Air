@@ -244,6 +244,14 @@ impl App {
         Ok(out)
     }
 
+    /// Les clips à l'image sur un player (en lecture, en pause ou tenus) : ils ne se suppriment pas.
+    pub fn clips_on_air(&self) -> std::collections::HashSet<String> {
+        self.players()
+            .values()
+            .filter_map(|p| p.on_air().map(|(_, c)| c))
+            .collect()
+    }
+
     /// Tous les players prévenus (un clip a changé).
     pub fn reload_players(&self) {
         for p in self.players().values() {

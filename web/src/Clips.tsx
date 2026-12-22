@@ -111,7 +111,7 @@ function Preview({ clip, onPlay }: { clip: Clip; onPlay: () => void }) {
   );
 }
 
-export function ClipsView({ clips, me, fps, profiles = [], letterOf = (id) => id }: { clips: Clip[]; me: Me; fps: number; profiles?: Spec[]; letterOf?: (id: string) => string }) {
+export function ClipsView({ clips, me, fps, profiles = [], letterOf = (id) => id, used }: { clips: Clip[]; me: Me; fps: number; profiles?: Spec[]; letterOf?: (id: string) => string; used: Set<string> }) {
   const [q, setQ] = useState('');
   const [day, setDay] = useState(() => dayOf(Date.now()));
   const [sel, setSel] = useState<string | null>(null);
@@ -248,7 +248,7 @@ export function ClipsView({ clips, me, fps, profiles = [], letterOf = (id) => id
       <button type="button" className="st-btn" onClick={(e) => downloadClips(e, lot, (c, k) => specOf(c, k, profiles)?.name ?? '')}>
         <Download size={14} /> {t('Download')}
       </button>
-      <button type="button" className="st-btn danger" onClick={() => void removeAll()}>
+      <button type="button" className="st-btn danger" disabled={lot.some((c) => used.has(c.id))} onClick={() => void removeAll()}>
         <Trash2 size={14} /> {t('Delete')}
       </button>
       <span className="vsep" />
@@ -352,7 +352,7 @@ export function ClipsView({ clips, me, fps, profiles = [], letterOf = (id) => id
                 <Pencil size={14} />
                 {t('Rename')}
               </button>
-              <button type="button" className="st-btn danger" disabled={cur.recording} onClick={() => void remove(cur)}>
+              <button type="button" className="st-btn danger" disabled={cur.recording || used.has(cur.id)} onClick={() => void remove(cur)}>
                 <Trash2 size={14} />
                 {t('Delete')}
               </button>

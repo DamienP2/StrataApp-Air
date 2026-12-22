@@ -104,7 +104,7 @@ function App() {
       <TopBar
         module="Air"
         end={
-          <>
+          <div className="air-end">
             <span className="air-station">Régie 01</span>
             <SoloBar />
             <ServerClock name="strata-01" />
@@ -121,7 +121,7 @@ function App() {
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
             <UserMenu name="Opérateur" named onSignOut={() => location.reload()} />
-          </>
+          </div>
         }
       >
         <div className="air-title">{t(VIEWS.find(([v]) => v === view)?.[1] ?? '')}</div>

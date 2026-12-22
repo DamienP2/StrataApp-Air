@@ -158,7 +158,7 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 
 /* Modifier un élément : l'image, les pistes image et son, IN / OUT. */
 .air-ed { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: min(860px, 80vw); }
-.air-ed-view { position: relative; aspect-ratio: 16 / 9; max-height: 58vh; outline: none; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; cursor: pointer; }
+.air-ed-view { position: relative; aspect-ratio: 16 / 9; max-height: min(58vh, calc(100vh - 400px)); outline: none; background: #000; border-radius: 6px; overflow: hidden; display: grid; place-items: center; cursor: pointer; }
 .air-ed-view video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .air-ed-wait { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-12); }
 .air-ed-vu { position: absolute; right: 6px; top: 6px; bottom: 6px; }
@@ -172,8 +172,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-bar .sp { flex: 1; }
 .air-ed-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .air-ed-foot input { flex: 1; min-width: 180px; }
-.air-ed-modes { display: flex; gap: 4px; }
-.air-ed-modes .air-tag { padding: 5px 8px; }
 .air-station { font-size: var(--fs-12); font-weight: 600; color: var(--text-2); background: var(--panel-2); border-radius: 4px; padding: 3px 8px; white-space: nowrap; }
 
 /* Réglages d'une voie */
@@ -278,6 +276,9 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-ed-pt svg { margin-right: -2px; }
 .air-ed-io { gap: 0; padding: 0 8px 0 0; cursor: default; }
 .air-ed-io > button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.air-ed-io > .x { padding: 4px; margin: 0 -4px 0 2px; color: var(--text-3); }
+.air-ed-io > .x:hover:not(:disabled) { color: var(--text); }
+.air-ed-io > .x:disabled { visibility: hidden; }
 .air-ed-tcin { width: 11ch; min-height: 0; height: auto; padding: 0; border: 0; background: none; color: inherit; font-size: var(--fs-12); font-weight: 400; outline: none; box-shadow: none; }
 .air-ed-tcin:focus { color: var(--text); }
 .air-ed-tcin[aria-invalid="true"] { color: var(--t-red); }
@@ -499,9 +500,13 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-expand:hover { color: var(--text); }
 @keyframes air-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .air-big { animation: none; } }
-.air-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 15px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.air-title { min-width: 0; padding: 0 20px; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .air-noico { display: inline-block; width: 14px; }
-.air .st-topbar { position: relative; }
+/* La vue au centre tant qu'il y a la place, sinon poussée : elle ne touche jamais ses voisins. */
+.air .st-topbar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); }
+.air .st-topbar > .st-spacer { display: none; }
+.air-end { display: flex; align-items: center; justify-content: flex-end; gap: inherit; min-width: 0; }
+.air-station { overflow: hidden; text-overflow: ellipsis; max-width: 180px; flex: none; }
 
 /* Une voie seule, en grand : l'image et les commandes à gauche, la liste à droite. */
 .air-big-box { width: calc(100vw - 72px); height: calc(100vh - 60px); display: flex; }
@@ -541,7 +546,6 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-bdest { padding: 0 12px 12px; border-bottom: 1px solid var(--line); }
 .air-none { margin: 8px 4px; font-size: 12.5px; color: var(--text-3); }
 @media (max-width: 900px) { .air-bbody { grid-template-columns: minmax(0, 1fr); overflow: auto; } .air-br { border-left: 0; border-top: 1px solid var(--line); } }
-@media (max-width: 1440px) { .air-title { position: static; transform: none; } }
 
 /* La voie choisie (le clavier la commande) : sa lettre inversée, un trait en haut. */
 .air-ch.sel { box-shadow: inset 0 3px 0 var(--text); }
@@ -577,9 +581,9 @@ body { margin: 0; background: var(--page-bg, var(--bg)); }
 .air-rowmenu { min-width: 200px; }
 .air-modes { display: flex; gap: 4px; padding: 6px 8px; }
 .air-modes .air-tag { height: 24px; min-width: 0; padding: 0 8px; }
-.air-modes .air-tag, .air-ed-modes .air-tag { opacity: .4; transition: opacity .15s ease, background .15s ease, box-shadow .15s ease; }
-.air-modes .air-tag:hover, .air-ed-modes .air-tag:hover { opacity: .8; }
-.air-modes .air-tag.on, .air-ed-modes .air-tag.sel { opacity: 1; color: #fff; background: color-mix(in srgb, var(--m) 72%, var(--panel-2)); box-shadow: 0 0 8px color-mix(in srgb, var(--m) 35%, transparent); }
+.air-modes .air-tag { opacity: .4; transition: opacity .15s ease, background .15s ease, box-shadow .15s ease; }
+.air-modes .air-tag:hover { opacity: .8; }
+.air-modes .air-tag.on { opacity: 1; color: #fff; background: color-mix(in srgb, var(--m) 72%, var(--panel-2)); box-shadow: 0 0 8px color-mix(in srgb, var(--m) 35%, transparent); }
 
 /* Glisser un élément vers un autre onglet ou un autre player. */
 .air-list.dropin, .air-pltab.dropin { background: var(--panel-2); }

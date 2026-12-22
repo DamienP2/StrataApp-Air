@@ -1,12 +1,12 @@
 // Un player de la maquette : la colonne commune (web/src/cols/Player) sur les données simulées.
 import { memo } from 'react';
-import { Play, Scissors, SkipForward } from 'lucide-react';
+import { AudioLines, Play, Scissors, SkipForward } from 'lucide-react';
 import { openContextMenu, promptDialog, t, type MenuEntry } from '@strata/ui';
 import { ColBody, Column, Pair, Scrub } from '../../src/cols/parts';
 import { ModeDot, PlayerList, PlayerTop, Row, modeLabel } from '../../src/cols/Player';
 import { PICS } from './pics';
 import { DemoHead, DemoMonitor } from './parts';
-import { MODES, allItems, cmd, curMedia, len, posOf, setUi, tc, tcLeft, toggleSolo, useAir, type Media, type Player, type PState } from './store';
+import { MODES, allItems, cmd, curMedia, isLive, len, posOf, setUi, tc, tcLeft, toggleSolo, useAir, type Media, type Player, type PState } from './store';
 
 const PILL: Record<PState, [string, string] | null> = {
   play: ['PLAYING', 'playing'],
@@ -72,15 +72,15 @@ function PlayerTopOf({ id }: { id: string }) {
   );
 }
 
-/** Modifier un média (celui en cours : à la position du player). */
-export function openEdit(pid: string, mid: number) {
+/** Modifier un média, ou son son (celui en cours : à la position du player). */
+export function openEdit(pid: string, mid: number, part?: 'sound') {
   const p = useAir.getState().players.find((x) => x.id === pid);
   const m = p ? allItems(p).find((x) => x.id === mid) : undefined;
   if (!p || !m) return;
-  setUi({ edit: { player: pid, media: mid, start: p.cur === mid ? m.inMs + posOf(p, performance.now()) : undefined } });
+  setUi({ edit: { player: pid, media: mid, part, start: p.cur === mid ? m.inMs + posOf(p, performance.now()) : undefined } });
 }
 
-function modeMenu(e: React.MouseEvent, pid: string, m: Media) {
+function modeMenu(e: { clientX: number; clientY: number }, pid: string, m: Media) {
   openContextMenu(
     e,
     MODES.map((x) => ({ label: modeLabel(x), icon: <ModeDot m={x} />, side: x === m.mode ? '✓' : undefined, onClick: () => cmd.setMode(pid, m.id, x) })),
@@ -90,16 +90,20 @@ function modeMenu(e: React.MouseEvent, pid: string, m: Media) {
 function rowMenu(e: React.MouseEvent, pid: string, m: Media, cur: boolean) {
   e.stopPropagation();
   e.preventDefault();
+  const at = { clientX: e.clientX, clientY: e.clientY };
+  const live = isLive(useAir.getState().players.find((x) => x.id === pid)!, m.id);
   const items: MenuEntry[] = [
     { label: t('Play'), icon: <Play size={14} />, onClick: () => cmd.cueItem(pid, m.id, true) },
     { label: t('Load'), icon: <SkipForward size={14} />, disabled: cur, onClick: () => cmd.cueItem(pid, m.id) },
     { label: t('Edit…'), icon: <Scissors size={14} />, onClick: () => openEdit(pid, m.id) },
+    { label: t('Sound…'), icon: <AudioLines size={14} />, onClick: () => openEdit(pid, m.id, 'sound') },
+    { label: t('End of the clip…'), icon: <ModeDot m={m.mode} />, onClick: () => setTimeout(() => modeMenu(at, pid, m)) },
     'sep',
     { label: t('Move up'), onClick: () => cmd.move(pid, m.id, -1) },
     { label: t('Move down'), onClick: () => cmd.move(pid, m.id, 1) },
     { label: t('Duplicate'), onClick: () => cmd.duplicate(pid, m.id) },
     'sep',
-    { label: t('Remove'), danger: true, onClick: () => cmd.remove(pid, m.id) },
+    { label: t('Remove'), danger: true, disabled: live, onClick: () => cmd.remove(pid, m.id) },
   ];
   openContextMenu(e, items);
 }

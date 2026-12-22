@@ -66,9 +66,10 @@ for (const [id, at] of [
   ['A', 7_000],
   ['B', 40_000],
 ]) {
-  await call('POST', `/api/channels/${id}/cmd`, { cmd: 'play' });
-  await sleep(300);
+  // En lecture, la position est verrouillée : placée d'abord.
   await call('POST', `/api/channels/${id}/cmd`, { cmd: 'seek', ms: at });
+  await sleep(300);
+  await call('POST', `/api/channels/${id}/cmd`, { cmd: 'play' });
 }
 
 // ---------- Les recorders : une source, un nom de prise, un profil, un serveur ----------

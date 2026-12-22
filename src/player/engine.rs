@@ -29,6 +29,10 @@ use crate::{
 /// qui s'enregistre, lu à son bord, ne la remplit jamais).
 pub const PRIME_WAIT_MS: u64 = 1000;
 
+/// Un OUT avancé pendant le passage vaut pour ce passage s'il est au moins à ceci devant la tête ;
+/// plus près (ou déjà passé), il vaudra au prochain chargement : rien n'est coupé.
+pub const OUT_MARGIN_MS: u64 = 3000;
+
 /// Ce qu'une voie fait entendre et ses crêtes, pour l'interface : rempli par le fil de cadence
 /// sans verrou, repris par le fil d'à côté.
 pub struct Listen {
@@ -78,6 +82,30 @@ impl Loaded {
         self.item
             .out_ms
             .or((!self.clip.recording && self.clip.dur_ms > 0).then_some(self.clip.dur_ms))
+    }
+
+    /// L'élément modifié pendant qu'il est à l'antenne, lu jusqu'à `pos` : le passage en cours
+    /// garde son point d'entrée et ceux de son son ; un OUT assez loin devant (ou reculé) vaut
+    /// tout de suite. Le reste (nom, mode de fin) aussi. Les autres points valent au prochain
+    /// chargement, qui relit la playlist.
+    fn edited(&mut self, item: &Item, pos: u64) {
+        let was = self.out_ms();
+        let (a, z, sa, sz) = (
+            self.item.in_ms,
+            self.item.out_ms,
+            self.item.audio_in_ms,
+            self.item.audio_out_ms,
+        );
+        self.item.clone_from(item);
+        self.item.in_ms = a;
+        self.item.audio_in_ms = sa;
+        self.item.audio_out_ms = sz;
+        let cuts = self
+            .out_ms()
+            .is_some_and(|o| o < pos + OUT_MARGIN_MS && was.is_none_or(|w| o < w));
+        if cuts {
+            self.item.out_ms = z;
+        }
     }
 
     /// Le son passe-t-il à cet instant du clip ?
@@ -132,8 +160,11 @@ pub struct Engine {
     sink: Box<dyn Sink>,
     /// La demande de sortie en cours (`Job::Open`).
     sink_serial: u64,
-    /// La voie a une sortie : ses flux MXL sont voulus.
+    /// Les flux MXL de la voie sont voulus : elle a une sortie, ou elle a chargé un élément (le
+    /// Core peut alors prendre le player comme source, sans sortie).
     want_out: bool,
+    /// La voie a une sortie (le Core la lui donne).
+    has_out: bool,
     /// La sortie a changé depuis l'attente de ce tour (son grain était celui de l'ancienne) :
     /// rien n'est écrit avant le tour suivant.
     resync: bool,
@@ -197,6 +228,7 @@ impl Engine {
             free,
             sink_serial: 0,
             want_out: false,
+            has_out: false,
             resync: false,
             skipped_before: 0,
             fmt,
@@ -285,8 +317,11 @@ impl Engine {
             Msg::Snap(s) => self.reload(s),
             Msg::Deck { serial, deck } => self.arrived(serial, deck),
             Msg::Output(on) => {
-                if on != self.want_out {
-                    self.want_out = on;
+                self.has_out = on;
+                // Un élément chargé : ses flux sont écrits, sortie ou non (rien ne se rouvre).
+                let want = on || self.cur.is_some();
+                if want != self.want_out {
+                    self.want_out = want;
                     self.reopen();
                 }
             }
@@ -300,7 +335,10 @@ impl Engine {
                     self.blacks = 0;
                 }
                 Ok(s) => self.trash(Trash::Sink(s)),
-                Err(e) if serial == self.sink_serial => self.set_error(Some(e)),
+                Err(e) if serial == self.sink_serial && self.has_out => self.set_error(Some(e)),
+                Err(e) if serial == self.sink_serial => {
+                    tracing::debug!("player {}: {e}", self.ch);
+                }
                 Err(_) => {}
             },
             Msg::Format { fmt, channels } => {
@@ -348,6 +386,15 @@ impl Engine {
         self.reopen();
     }
 
+    /// Un élément se charge : ses flux MXL sont écrits, même sans sortie. Ouverts avant son
+    /// décodeur : aucune de ses images ne se perd.
+    fn open_flow(&mut self) {
+        if !self.want_out {
+            self.want_out = true;
+            self.reopen();
+        }
+    }
+
     /// La sortie refaite : la cadence seule tout de suite, les flux MXL dès qu'ils sont ouverts
     /// (par le fil de préparation : créer un flux ne retient pas la cadence).
     fn reopen(&mut self) {
@@ -385,13 +432,27 @@ impl Engine {
             match snap.items.iter().position(|e| e.item.id == id) {
                 Some(i) => {
                     self.index = Some(i);
+                    let live = matches!(self.state, "playing" | "paused" | "held");
+                    let mut recue = false;
                     if let Some(c) = &mut self.cur {
                         c.index = i;
-                        c.item.clone_from(&snap.items[i].item);
+                        let pos = c.pos_of(c.frames, self.fmt);
+                        if live {
+                            c.edited(&snap.items[i].item, pos);
+                        } else {
+                            c.item.clone_from(&snap.items[i].item);
+                            // Prêt, pas à l'antenne : prêt de nouveau, à son nouveau point d'entrée.
+                            recue = snap.items[i].clip.is_some() && c.in_ms() != c.start_ms;
+                        }
                         let clip = snap.items[i].clip.as_ref();
                         if let Some(clip) = clip.filter(|x| x.id == c.clip.id) {
                             c.clip.clone_from(clip);
                         }
+                    }
+                    if recue {
+                        let state = self.state;
+                        self.load(i, false, true);
+                        self.state = state;
                     }
                 }
                 None => self.idle(),
@@ -518,7 +579,13 @@ impl Engine {
             }
             Cmd::Seek(ms) => {
                 if let (Some(c), Some(i)) = (&self.cur, self.index) {
-                    let ms = ms.max(c.in_ms()).min(c.out_ms().unwrap_or(u64::MAX));
+                    // Un déplacement relit l'élément : ses points d'aujourd'hui.
+                    let (a, z) = match self.snap.items.get(i) {
+                        Some(e) => (e.item.in_ms.unwrap_or(0), e.item.out_ms),
+                        None => (c.in_ms(), None),
+                    };
+                    let end = (c.clip.dur_ms > 0 && !c.clip.recording).then_some(c.clip.dur_ms);
+                    let ms = ms.max(a).min(z.or(end).unwrap_or(u64::MAX));
                     self.go(i, ms, playing, false);
                     if !playing {
                         self.state = "paused";
@@ -596,6 +663,7 @@ impl Engine {
 
     fn go(&mut self, i: usize, start: u64, play: bool, cut: bool) {
         self.drop_take();
+        self.open_flow();
         let Some(mut new) = self.obtain(i, start) else {
             return;
         };
@@ -799,6 +867,11 @@ impl Engine {
                 Got::Empty
             };
         };
+        // La sortie vient de changer (ce tour n'écrit rien) : le départ attend le tour suivant, sa
+        // première image n'est pas perdue.
+        if c.frames == 0 && !c.eager && self.resync {
+            return Got::Empty;
+        }
         // Un départ attend sa réserve pleine (pas un enchaînement, ni au-delà d'une seconde).
         if c.frames == 0 && !c.eager && !d.primed() && self.ticks < c.asked + wait {
             return Got::Empty;
@@ -982,6 +1055,10 @@ impl Engine {
             st.state = self.state;
             st.index = self.index;
             st.item = c.map(|c| c.item.id);
+            let clip = c.map(|c| c.clip.id.as_str());
+            if st.clip.as_deref() != clip {
+                st.clip = clip.map(str::to_string);
+            }
             st.pos_ms = self.pos_ms();
             st.in_ms = c.map(Loaded::in_ms).unwrap_or(0);
             st.out_ms = c.and_then(Loaded::out_ms);
@@ -989,7 +1066,7 @@ impl Engine {
                 st.error.clone_from(&self.error);
             }
             st.starved = self.starved && self.state == "playing";
-            st.output = self.sink.live();
+            st.output = self.has_out && self.sink.live();
             if st.format != self.fmt_name {
                 st.format.clone_from(&self.fmt_name);
             }

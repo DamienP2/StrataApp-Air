@@ -13,7 +13,7 @@ import { ClipsView } from './Clips';
 import { SentToasts } from './RecDest';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
 import { Rail, SoloBar as SoloView, VIEWS, type View } from './cols/parts';
-import type { AirState, Channel, Clip, Me, Source, Station } from './types';
+import { onAir, type AirState, type Channel, type Clip, type Me, type Source, type Station } from './types';
 
 /** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
 function visible(all: Channel[], st?: Station): Channel[] {
@@ -171,6 +171,8 @@ function Main({ me }: { me: Me }) {
   const players = chans.filter((c) => c.kind === 'player');
   const recs = chans.filter((c) => c.kind !== 'player');
   const letters = lettersOf(st?.channels ?? []);
+  // Les clips à l'image sur un player, montré ici ou non.
+  const used = new Set((st?.channels ?? []).flatMap((c) => (onAir(c.play) && c.play?.clip ? [c.play.clip] : [])));
   const soloCh = chans.find((c) => c.id === solo);
   const panel = (c: Channel, large = false) => (
     <ChannelPanel
@@ -181,6 +183,7 @@ function Main({ me }: { me: Me }) {
       letter={letters[c.id] ?? c.id}
       letterOf={(id) => letters[id] ?? id}
       now={serverNow}
+      used={used}
       fps={c.play?.fps || st?.fps || 25}
       me={me}
       sources={sources}
@@ -199,7 +202,12 @@ function Main({ me }: { me: Me }) {
       <TopBar
         module="Air"
         end={
-          <>
+          <div className="air-end">
+            {st && !st.mxl && (
+              <span className="air-warn-ico" role="alert" title={t('MXL is not available: the players cannot send to an output.')} aria-label={t('MXL is not available: the players cannot send to an output.')}>
+                <TriangleAlert size={15} />
+              </span>
+            )}
             {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
             <SoloBar id={solo} letter={soloCh ? letters[soloCh.id] : undefined} recorder={soloCh?.kind === 'recorder'} />
             <ServerClock name={me.server} />
@@ -207,21 +215,16 @@ function Main({ me }: { me: Me }) {
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
             <UserMenu name={me.user.display || me.user.name} role={me.user.admin ? t('Server administrator') : undefined} named onSignOut={() => (location.href = '/')} />
-          </>
+          </div>
         }
       >
-        {st && !st.mxl && (
-          <span className="air-warn-ico" role="alert" title={t('MXL is not available: the players cannot send to an output.')} aria-label={t('MXL is not available: the players cannot send to an output.')}>
-            <TriangleAlert size={15} />
-          </span>
-        )}
         <div className="air-title">{t(VIEWS.find(([v]) => v === view)?.[1] ?? '')}</div>
       </TopBar>
       <SentToasts sent={st?.sent} />
       <div className="air-shell">
         <Rail view={view} onView={setView} label={t} />
         {view === 'clips' ? (
-          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} letterOf={(id) => letters[id] ?? id} />
+          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} letterOf={(id) => letters[id] ?? id} used={used} />
         ) : (
           // Une colonne par voie, de même largeur, qui défile chacune (maquette validée).
           <main className={`ax-grid v-${view}`}>

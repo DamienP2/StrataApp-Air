@@ -689,6 +689,82 @@ fn another_format_reopens_the_output_at_the_cut() {
 }
 
 #[test]
+fn points_changed_on_air_never_move_the_picture() {
+    let mut r = Rig::new();
+    r.film("a", 1, 500, "1080p25");
+    r.film("b", 2, 50, "1080p25");
+    let list = |r: &mut Rig, a, z| {
+        r.playlist(&[("a", Mode::Next, a, z), ("b", Mode::Hold, None, None)]);
+    };
+    list(&mut r, None, None);
+    r.cmd(Cmd::Play);
+    r.turns(60);
+    let t = r.tags();
+    let asked = r.asked.len();
+    // Un IN plus loin que la tête, un OUT déjà passé, un OUT trop près : le passage continue.
+    for (a, z) in [
+        (Some(9000), None),
+        (None, Some(400)),
+        (Some(200), Some(4000)),
+    ] {
+        list(&mut r, a, z);
+        r.turns(10);
+        let st = r.status();
+        assert_eq!((st.state, st.item, st.in_ms), ("playing", Some(1), 0));
+        assert_eq!(st.out_ms, Some(20_000));
+    }
+    assert_eq!(
+        r.tags(),
+        sequence(&[(1, 0..t.len() as u32 + 30)]),
+        "no jump, nothing repeated"
+    );
+    assert_eq!(r.asked.len(), asked, "nothing reloaded");
+    // Un OUT assez loin devant vaut pour ce passage : la suite s'enchaîne à son image.
+    list(&mut r, None, Some(8000));
+    r.turns(1);
+    assert_eq!(r.status().out_ms, Some(8000));
+    r.turns(140);
+    let n = r.tags().iter().filter(|t| **t < tag(2, 0)).count();
+    assert_eq!(n, 200);
+    assert_eq!(r.status().item, Some(2));
+    assert_eq!(r.status().fluid.repeated, 0);
+    // Rechargé : les points d'aujourd'hui.
+    list(&mut r, Some(2000), Some(4000));
+    r.cmd(Cmd::Load(0));
+    r.turns(20);
+    let st = r.status();
+    assert_eq!((st.pos_ms, st.in_ms, st.out_ms), (2000, 2000, Some(4000)));
+    // Prêt, pas à l'antenne : prêt de nouveau à son nouveau IN.
+    list(&mut r, Some(3000), Some(4000));
+    r.turns(20);
+    let st = r.status();
+    assert_eq!((st.state, st.pos_ms), ("cued", 3000));
+    assert_eq!(*r.tags().last().unwrap(), tag(1, 75));
+}
+
+#[test]
+fn a_player_without_an_output_writes_its_flow() {
+    let mut r = Rig::new();
+    r.film("a", 1, 100, "1080i50");
+    r.playlist(&[("a", Mode::Hold, None, None)]);
+    r.turns(5);
+    assert!(r.opened.is_empty(), "nothing loaded, nothing written");
+    r.cmd(Cmd::Play);
+    r.turns(30);
+    assert_eq!(r.opened, [(Format::parse("1080i50"), 2)]);
+    assert!(!r.status().output, "no output");
+    // Une sortie donnée puis reprise en pleine lecture : rien ne se rouvre, aucune image perdue.
+    r.msgs.send(Msg::Output(true)).unwrap();
+    r.turns(10);
+    assert!(r.status().output);
+    r.msgs.send(Msg::Output(false)).unwrap();
+    r.turns(10);
+    assert_eq!(r.opened.len(), 1);
+    let t = r.tags();
+    assert_eq!(t, sequence(&[(1, 0..t.len() as u32)]));
+}
+
+#[test]
 fn the_sound_stays_on_the_picture_across_a_change_of_format() {
     // Un clip sans durée connue (il finit quand ffmpeg finit), puis un autre format : la
     // première image de la suite passe pendant que la sortie change, avec son son.
