@@ -58,8 +58,8 @@ struct Left {
 }
 
 /// Ce qui passe sur un player : son tally (`pgm` ce qui est à l'image, `pvw` ce qui est prêt), l'élément,
-/// le suivant, ce qui en reste, et ce qui reste jusqu'à la fin de la playlist (inconnu avec une
-/// boucle).
+/// les suivants (`inMs` : dans combien de temps), ce qui en reste, et ce qui reste jusqu'à la fin de la
+/// playlist (inconnu avec une boucle).
 fn live_of(id: &str, st: &crate::player::Status, l: &[Left]) -> Value {
     let tally = match st.state {
         "playing" | "paused" | "held" => "pgm",
@@ -78,11 +78,23 @@ fn live_of(id: &str, st: &crate::player::Status, l: &[Left]) -> Value {
     let end = at
         .filter(|i| !l[*i..].iter().any(|x| x.looped))
         .map(|i| left.unwrap_or(0) + l[i + 1..].iter().map(|x| x.ms).sum::<u64>());
+    // Une boucle ne finit pas toute seule : l'heure de ce qui la suit n'est pas connue.
+    let mut due = at.and_then(|i| left.filter(|_| !l[i].looped));
+    let after: Vec<Value> = at
+        .map_or(&[][..], |i| &l[i + 1..])
+        .iter()
+        .take(8)
+        .map(|x| {
+            let v = json!({ "name": x.name, "inMs": due, "ms": (!x.looped).then_some(x.ms) });
+            due = due.filter(|_| !x.looped).map(|d| d + x.ms);
+            v
+        })
+        .collect();
     json!({
         "id": id, "tally": tally, "running": st.state == "playing",
         "title": at.map(|i| l[i].name.as_str()),
         "next": at.and_then(|i| l.get(i + 1)).map(|x| x.name.as_str()),
-        "leftMs": left, "totalMs": total, "endMs": end,
+        "leftMs": left, "totalMs": total, "endMs": end, "after": after,
     })
 }
 
@@ -374,8 +386,17 @@ mod tests {
         assert_eq!(
             v,
             json!({ "id": "A", "tally": "pgm", "running": true, "title": "Reportage", "next": "Plateau",
-                "leftMs": 40_000, "totalMs": 60_000, "endMs": 80_000 })
+                "leftMs": 40_000, "totalMs": 60_000, "endMs": 80_000,
+                "after": [{ "name": "Plateau", "inMs": 40_000, "ms": 30_000 }, { "name": "Pub", "inMs": 70_000, "ms": 10_000 }] })
         );
+        // Après une boucle, l'heure n'est plus connue.
+        l[1].looped = true;
+        let v = live_of("A", &st, &l);
+        assert_eq!(
+            v["after"],
+            json!([{ "name": "Plateau", "inMs": 40_000, "ms": null }, { "name": "Pub", "inMs": null, "ms": 10_000 }])
+        );
+        l[1].looped = false;
         // Prêt, sans point de sortie : la durée du clip.
         (st.state, st.index, st.out_ms, st.in_ms, st.pos_ms) = ("cued", Some(2), None, 0, 0);
         let v = live_of("A", &st, &l);
