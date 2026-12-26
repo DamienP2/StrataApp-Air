@@ -22,7 +22,7 @@ Lancer l'essai : le faux Core (`python3 web/e2e/fakecore.py 18999 <dossier des s
 | A4 | Toasts de fin d'envoi | inchangés | [x] `SentToasts` inchangé (RecDest.tsx), rs `a_finished_clip_goes_to_its_servers` |
 | A5 | Une voie en grand (bouton, Échap, clic à côté) | bouton plein écran de l’en-tête, + touche F | [x] e2e A5 · cap 11 |
 | A6 | Clic hors d'une voie : plus de voie choisie | inchangé | [x] e2e A6 |
-| A7 | Voies du poste (régies) | inchangé | [x] `visible()` inchangé (App.tsx) |
+| A7 | Voies du poste | celles qu'il commande ou prépare | [x] rs `preparing_and_going_on_air_are_two_rights` |
 | A8 | Page Canaux dans les réglages du Core (`/canaux`) | inchangée | [x] e2e A8 |
 
 ## Clavier
@@ -38,7 +38,7 @@ Lancer l'essai : le faux Core (`python3 web/e2e/fakecore.py 18999 <dossier des s
 | K7 | R, Maj+R : REC, arrêt | [x] gestionnaire inchangé (App.tsx) |
 | K8 | S : écoute | [x] e2e K8 |
 | K9 | Suppr / Retour : retirer l'élément choisi | [x] e2e K9 |
-| K10 | Hors de sa régie : rien pour l'antenne | [x] gestionnaire inchangé (App.tsx) |
+| K10 | Sans l'antenne, ou voie tenue par un autre poste : rien pour l'antenne | [x] `inHand` (App.tsx) |
 
 ## Player
 

@@ -118,8 +118,12 @@ export interface Channel {
   rec: Rec;
   /** Ses régies. */
   rooms: string[];
-  /** Mise à l'antenne possible d'ici (un poste d'une de ses régies). */
+  /** L'antenne de cette voie est permise à ce poste. */
   air: boolean;
+  /** Sa préparation aussi (playlists, réglages, charger). */
+  prep: boolean;
+  /** Le poste qui la commande (null : libre). */
+  hand: { name: string; mine: boolean } | null;
   /** Un recorder : ce qu'il enregistre, un profil par ligne. */
   specs?: Spec[];
   /** Un recorder : Air puis les serveurs de stockage permis à Air. */
@@ -284,6 +288,9 @@ export function quality(format?: string | null): string {
   const h = Number(/(\d{3,4})[ip]/.exec(format ?? '')?.[1] ?? /\d+[x×](\d{3,4})/.exec(format ?? '')?.[1] ?? 0);
   return !h ? '' : h >= 2160 ? 'UHD' : h >= 720 ? 'HD' : 'SD';
 }
+
+/** Ce poste peut commander la voie : il en a l'antenne et aucun autre ne la tient. */
+export const inHand = (c: Channel): boolean => c.air && c.hand?.mine !== false;
 
 /** À l'image : en lecture, en pause ou tenu (rien ne s'y supprime). */
 export const onAir = (p: Play | null | undefined): boolean => !!p && ['playing', 'paused', 'held'].includes(p.state);

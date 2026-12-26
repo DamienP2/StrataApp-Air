@@ -20,6 +20,7 @@ use tokio::io::AsyncWriteExt;
 use crate::{
     blocking,
     clips::{self, Clip},
+    hand::Holder,
     media,
     player::Cmd,
     state::{Item, Kind},
@@ -33,6 +34,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/setup", get(get_setup).put(put_setup))
         .route("/api/channels/{id}", put(set_channel))
         .route("/api/channels/{id}/cmd", post(command))
+        .route("/api/channels/{id}/hand", post(take_hand))
         .route("/api/channels/{id}/playlist", put(set_playlist))
         .route("/api/channels/{id}/tabs", put(set_tabs))
         .route("/api/channels/{id}/move", post(move_item))
@@ -107,6 +109,41 @@ fn need_air(s: &App, me: &User, id: &str) -> ApiResult<()> {
             StatusCode::FORBIDDEN,
             "this station has no access to this channel",
         ))
+    }
+}
+
+/// Préparer une voie : seulement depuis un poste qui en a la préparation.
+fn need_prep(s: &App, me: &User, id: &str) -> ApiResult<()> {
+    if s.can_prep(me, id) {
+        Ok(())
+    } else {
+        Err(bad(
+            StatusCode::FORBIDDEN,
+            "this station cannot prepare this channel",
+        ))
+    }
+}
+
+/// Les clips, qui ne sont à aucune voie : depuis un poste qui en prépare une au moins.
+pub(crate) fn need_prep_any(s: &App, me: &User) -> ApiResult<()> {
+    if s.can_prep_any(me) {
+        Ok(())
+    } else {
+        Err(bad(
+            StatusCode::FORBIDDEN,
+            "this station cannot prepare any channel",
+        ))
+    }
+}
+
+/// La main sur une voie : prise si elle est libre, refusée si un autre poste la tient.
+fn need_hand(s: &App, me: &User, id: &str) -> ApiResult<()> {
+    match Holder::of(me).map(|h| s.hands.command(id, &h)) {
+        Some(Err(name)) => Err(bad(
+            StatusCode::CONFLICT,
+            format!("this channel is controlled by {name}"),
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -260,6 +297,7 @@ fn sent(all: &HashMap<String, Clip>, servers: &[Value]) -> Vec<Value> {
 
 async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
     let v = blocking(move || {
+        let who = Holder::of(&me);
         let rt = s.core.runtime().ok();
         let profiles = rt
             .as_ref()
@@ -336,6 +374,11 @@ async fn state(State(s): State<Arc<App>>, me: User) -> ApiResult<Json<Value>> {
                     "allowedDests": c.allowed_dests,
                     "gang": c.gang, "split": c.split, "schedule": c.schedule,
                     "rooms": s.rooms_of(&c.id), "air": s.on_air(&me, &c.id),
+                    "prep": s.can_prep(&me, &c.id),
+                    // Le poste qui la commande (aucun : libre).
+                    "hand": s.hands.get(&c.id).map(|h| json!({
+                        "name": h.name, "mine": who.as_ref().is_some_and(|w| w.id == h.id),
+                    })),
                 })
             })
             .collect();
@@ -475,6 +518,10 @@ async fn set_channel(
 ) -> ApiResult<Json<Value>> {
     need_ch(&s, &me, &id)?;
     let (rights, admin) = patch_rights(&p);
+    // Ce qui est permis à la voie se règle dans le Core : ce n'est pas la préparer.
+    if !rights.is_empty() || !admin {
+        need_prep(&s, &me, &id)?;
+    }
     for r in rights {
         need(&s, &me, r)?;
     }
@@ -615,7 +662,7 @@ pub struct CmdBody {
     pub index: Option<usize>,
     #[serde(default)]
     pub ms: Option<u64>,
-    /// `load` : l'onglet d'où charger (il devient l'onglet chargé ; aucun : celui-ci).
+    /// `load`, `play` avec un élément : l'onglet d'où charger (il devient l'onglet chargé ; aucun : celui-ci).
     #[serde(default)]
     pub tab: Option<String>,
 }
@@ -638,6 +685,17 @@ pub fn right_of(cmd: &str) -> &'static str {
     }
 }
 
+/// Ce qu'une commande demande au poste : la préparation, l'antenne. Charger ou décharger prépare la
+/// voie ; si elle est à l'image (`shown`), c'est aussi de l'antenne. None : pas une commande.
+fn station_needs(cmd: &str, shown: bool) -> Option<(bool, bool)> {
+    match cmd {
+        "load" | "cue" | "unload" => Some((true, shown)),
+        "play" | "pause" | "stop" | "next" | "prev" | "seek" | "in" | "out" | "clearIn"
+        | "clearOut" | "rec" | "recStop" => Some((false, true)),
+        _ => None,
+    }
+}
+
 /// Une commande sur une voie (l'interface, le contrôle externe). Bloquant (un enregistrement qui
 /// part ou s'arrête). Un player du groupe entraîne les autres pour lire, arrêter, passer.
 /// Une commande sur une voie (`me` : qui la donne, le groupe se limite à ses voies ; aucun : la clé du contrôle externe).
@@ -653,7 +711,12 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         s.channels()
             .into_iter()
             .filter(|x| x.kind == kind && x.gang)
-            .filter(|x| me.is_none_or(|u| s.can_channel(u, &x.id) && s.on_air(u, &x.id)))
+            // Ni celles qu'un autre poste commande.
+            .filter(|x| {
+                me.is_none_or(|u| {
+                    s.can_channel(u, &x.id) && s.on_air(u, &x.id) && need_hand(s, u, &x.id).is_ok()
+                })
+            })
             .map(|x| x.id)
             .collect()
     };
@@ -704,8 +767,25 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
             }
         }
     };
+    let load = |i: usize| -> ApiResult<()> {
+        if let Some(tab) = b.tab.as_ref().filter(|t| **t != ch.active) {
+            let tab = tab.clone();
+            s.update_channel(id, |c| {
+                c.tab(&tab).ok_or("no such playlist")?;
+                c.active = tab;
+                Ok(())
+            })
+            .map_err(|e| bad(StatusCode::CONFLICT, e))?;
+        }
+        p.send(Cmd::Load(i));
+        Ok(())
+    };
     match b.cmd.as_str() {
         "play" => {
+            // « Lire ce clip » : chargé, puis lancé.
+            if let Some(i) = b.index {
+                load(i)?;
+            }
             // Le groupe part au même instant (une image plus tard pour tous).
             let at = std::time::Instant::now() + std::time::Duration::from_millis(80);
             send_all(ganged(), &|| Cmd::PlayAt(at));
@@ -721,18 +801,7 @@ pub fn run_cmd(s: &Arc<App>, id: &str, b: &CmdBody, me: Option<&User>) -> ApiRes
         "stop" => send_all(ganged(), &|| Cmd::Stop),
         "next" => send_all(ganged(), &|| Cmd::Next),
         "prev" => send_all(ganged(), &|| Cmd::Prev),
-        "load" | "cue" => {
-            if let Some(tab) = b.tab.as_ref().filter(|t| **t != ch.active) {
-                let tab = tab.clone();
-                s.update_channel(id, |c| {
-                    c.tab(&tab).ok_or("no such playlist")?;
-                    c.active = tab;
-                    Ok(())
-                })
-                .map_err(|e| bad(StatusCode::CONFLICT, e))?;
-            }
-            p.send(Cmd::Load(b.index.unwrap_or(0)))
-        }
+        "load" | "cue" => load(b.index.unwrap_or(0))?,
         // Décharger : pas ce qui passe à l'antenne.
         "unload" => {
             if p.status().state == "playing" {
@@ -791,18 +860,46 @@ async fn command(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, right_of(&b.cmd))?;
     need_ch(&s, &me, &id)?;
-    // Charger un élément prépare la voie : l'antenne seule demande un poste de ses régies (et
-    // décharger ce qui y est en pause ou tenu).
-    let shown = || {
-        s.players()
-            .get(&id)
-            .is_some_and(|p| matches!(p.status().state, "paused" | "held"))
-    };
-    if !matches!(b.cmd.as_str(), "load" | "cue" | "unload") || (b.cmd == "unload" && shown()) {
+    if s.channel(&id).is_none() {
+        return Err(bad(StatusCode::NOT_FOUND, "no such channel"));
+    }
+    let shown = s
+        .players()
+        .get(&id)
+        .is_some_and(|p| matches!(p.status().state, "playing" | "paused" | "held"));
+    let (prep, air) = station_needs(&b.cmd, shown)
+        .ok_or_else(|| bad(StatusCode::BAD_REQUEST, "unknown command"))?;
+    if prep {
+        need_prep(&s, &me, &id)?;
+    }
+    if air {
         need_air(&s, &me, &id)?;
+        need_hand(&s, &me, &id)?;
     }
     let v = blocking(move || run_cmd(&s, &id, &b, Some(&me))).await??;
     Ok(Json(v))
+}
+
+/// « Prendre la main » sur une voie : à qui peut la commander d'ici ; rien ne change à l'antenne.
+async fn take_hand(
+    State(s): State<Arc<App>>,
+    UrlPath(id): UrlPath<String>,
+    me: User,
+) -> ApiResult<Json<Value>> {
+    let ch = s
+        .channel(&id)
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
+    let right = match ch.kind {
+        Kind::Player => "air.play",
+        Kind::Recorder => "air.record",
+    };
+    need(&s, &me, right)?;
+    need_ch(&s, &me, &id)?;
+    need_air(&s, &me, &id)?;
+    if let Some(h) = Holder::of(&me) {
+        s.hands.take(&id, h);
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -821,6 +918,7 @@ async fn set_playlist(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.play")?;
     need_ch(&s, &me, &id)?;
+    need_prep(&s, &me, &id)?;
     let mut items = b.items;
     items.truncate(500);
     // Un clip qui entre dans la playlist doit se lire.
@@ -923,7 +1021,9 @@ async fn move_item(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.play")?;
     need_ch(&s, &me, &id)?;
+    need_prep(&s, &me, &id)?;
     need_ch(&s, &me, &b.to)?;
+    need_prep(&s, &me, &b.to)?;
     blocking(move || move_to(&s, &id, &b)).await??;
     Ok(Json(json!({ "ok": true })))
 }
@@ -1014,6 +1114,7 @@ async fn set_tabs(
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.play")?;
     need_ch(&s, &me, &id)?;
+    need_prep(&s, &me, &id)?;
     let mut tab = String::new();
     let c = s
         .update_channel(&id, |c| {
@@ -1079,6 +1180,7 @@ async fn upload(
     body: Body,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     s.full
         .check()
         .map_err(|e| refused(StatusCode::CONFLICT, e))?;
@@ -1180,6 +1282,7 @@ async fn rename_clip(
     Json(b): Json<Rename>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     let name: Option<String> = b.name.map(|n| n.trim().chars().take(120).collect());
     if name.as_deref() == Some("") {
         return Err(bad(StatusCode::BAD_REQUEST, "a name is needed"));
@@ -1214,6 +1317,7 @@ async fn delete_clip(
     me: User,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     let c = s
         .clips
         .get(&id)
@@ -1261,6 +1365,7 @@ async fn delete_clips(
     Json(b): Json<Ids>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     let on_air = s.clips_on_air();
     if b.ids.iter().any(|id| on_air.contains(id)) {
         return Err(bad(StatusCode::CONFLICT, CLIP_ON_AIR));
@@ -1473,6 +1578,7 @@ async fn mam_import(
     Json(b): Json<MamImport>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     s.full
         .check()
         .map_err(|e| refused(StatusCode::CONFLICT, e))?;
@@ -1900,6 +2006,7 @@ async fn send_clip(
     Json(b): Json<SendBody>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     let v = blocking(move || -> Result<Value, String> {
         let c = s.clips.get(&id).ok_or("no such clip")?;
         if c.recording {
@@ -1958,6 +2065,217 @@ mod tests {
         for st in ["paused", "held", "cued", "stopped", "idle", "ready"] {
             assert!(seek_allowed(st).is_ok(), "{st}");
         }
+    }
+
+    /// Une requête d'une personne qui a tous les droits, sur ce poste (ses en-têtes du relais).
+    async fn ask(
+        s: &Arc<App>,
+        station: &[(&str, &str)],
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (u16, String) {
+        use tower::ServiceExt;
+        let mut r = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-strata-user-id", "u1")
+            .header("x-strata-user-name", "Ann")
+            .header("x-strata-admin", "1");
+        for (k, v) in station {
+            r = r.header(format!("x-strata-station{k}"), *v);
+        }
+        let res = routes()
+            .with_state(s.clone())
+            .oneshot(r.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let code = res.status().as_u16();
+        let b = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (code, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    /// Un poste : ses voies à l'antenne, puis à préparer (players et recorders).
+    fn station<'a>(
+        id: &'a str,
+        name: &'a str,
+        air: &'a str,
+        prep: &'a str,
+    ) -> Vec<(&'a str, &'a str)> {
+        vec![
+            ("", id),
+            ("-name", name),
+            ("-inputs", air),
+            ("-outputs", air),
+            ("-prep-inputs", prep),
+            ("-prep-outputs", prep),
+        ]
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn preparing_and_going_on_air_are_two_rights() {
+        let s = crate::test_app("http://127.0.0.1:1");
+        let prep = station("s1", "Prep", "", "A,E");
+        let air = station("s2", "Antenne", "A,E", "");
+        let cmd = |c: &str| json!({ "cmd": c });
+        let list = json!({ "items": [] });
+        // La préparation seule : ses voies, pas les autres, et rien pour l'antenne.
+        let r = ask(&s, &prep, "PUT", "/api/channels/A/playlist", list.clone()).await;
+        assert_eq!(r.0, 200, "{}", r.1);
+        for (id, path, body) in [
+            ("B", "playlist", list.clone()),
+            ("B", "tabs", json!({ "op": "add" })),
+            ("A", "move", json!({ "item": 1, "to": "B" })),
+        ] {
+            let m = if path == "move" { "POST" } else { "PUT" };
+            let r = ask(&s, &prep, m, &format!("/api/channels/{id}/{path}"), body).await;
+            assert_eq!(
+                r,
+                (403, "this station cannot prepare this channel".into()),
+                "{path}"
+            );
+        }
+        let r = ask(&s, &prep, "PUT", "/api/channels/E", json!({ "name": "JT" })).await;
+        assert_eq!(r.0, 200, "{}", r.1);
+        for (id, c) in [("A", "play"), ("A", "in"), ("E", "rec"), ("E", "recStop")] {
+            let r = ask(
+                &s,
+                &prep,
+                "POST",
+                &format!("/api/channels/{id}/cmd"),
+                cmd(c),
+            )
+            .await;
+            assert_eq!(
+                r,
+                (403, "this station has no access to this channel".into()),
+                "{c}"
+            );
+        }
+        assert_eq!(
+            ask(&s, &prep, "POST", "/api/channels/E/hand", json!({}))
+                .await
+                .0,
+            403
+        );
+        // L'antenne seule : les commandes, rien d'autre.
+        let r = ask(&s, &air, "POST", "/api/channels/E/cmd", cmd("recStop")).await;
+        assert_eq!(r.0, 200, "{}", r.1);
+        for (m, path, body) in [
+            ("PUT", "/api/channels/A/playlist", list.clone()),
+            ("PUT", "/api/channels/E", json!({ "name": "x" })),
+            ("POST", "/api/channels/A/cmd", cmd("load")),
+            ("POST", "/api/channels/A/cmd", cmd("unload")),
+        ] {
+            let r = ask(&s, &air, m, path, body).await;
+            assert_eq!(
+                r,
+                (403, "this station cannot prepare this channel".into()),
+                "{path}"
+            );
+        }
+        // Les clips ne sont à aucune voie : en préparer une suffit.
+        let ids = json!({ "ids": [] });
+        let r = ask(&s, &air, "POST", "/api/clips/delete", ids.clone()).await;
+        assert_eq!(r, (403, "this station cannot prepare any channel".into()));
+        assert_eq!(
+            ask(&s, &prep, "POST", "/api/clips/delete", ids).await.0,
+            200
+        );
+        // Un Core d'avant : tout se prépare ; pas une commande : refusée sans prendre la main.
+        let old = [("", "s3"), ("-inputs", ""), ("-outputs", "A")];
+        let r = ask(&s, &old, "PUT", "/api/channels/B/playlist", list).await;
+        assert_eq!(r.0, 200, "{}", r.1);
+        let r = ask(&s, &old, "POST", "/api/channels/A/cmd", cmd("dance")).await;
+        assert_eq!(r, (400, "unknown command".into()));
+        assert!(s.hands.get("A").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_station_commands_a_channel() {
+        let s = crate::test_app("http://127.0.0.1:1");
+        let (one, two) = (
+            station("s1", "R%C3%A9gie%201", "*", "*"),
+            station("s2", "R%C3%A9gie%202", "*", "*"),
+        );
+        let stop = || json!({ "cmd": "recStop" });
+        let held = |r: (u16, String), by: &str| {
+            assert_eq!(r, (409, format!("this channel is controlled by {by}")));
+        };
+        // La première commande prend la voie, et elle seule.
+        assert_eq!(
+            ask(&s, &one, "POST", "/api/channels/E/cmd", stop()).await.0,
+            200
+        );
+        held(
+            ask(&s, &two, "POST", "/api/channels/E/cmd", stop()).await,
+            "Régie 1",
+        );
+        assert_eq!(
+            ask(&s, &two, "POST", "/api/channels/F/cmd", stop()).await.0,
+            200
+        );
+        // Préparer ne la demande pas.
+        let name = json!({ "name": "JT" });
+        assert_eq!(ask(&s, &two, "PUT", "/api/channels/E", name).await.0, 200);
+        // La clé du contrôle externe (sans poste) n'y est pas soumise et ne la prend pas.
+        let b = |c: &str| CmdBody {
+            cmd: c.into(),
+            index: None,
+            ms: None,
+            tab: None,
+        };
+        assert!(run_cmd(&s, "E", &b("recStop"), None).is_ok());
+        assert_eq!(s.hands.get("E").unwrap().name, "Régie 1");
+        // Prendre la main : l'autre est refusé à son tour, et chaque page le voit.
+        let r = ask(&s, &two, "POST", "/api/channels/E/hand", json!({})).await;
+        assert_eq!(r.0, 200, "{}", r.1);
+        held(
+            ask(&s, &one, "POST", "/api/channels/E/cmd", stop()).await,
+            "Régie 2",
+        );
+        for (st, mine) in [(&one, false), (&two, true)] {
+            let v: Value =
+                serde_json::from_str(&ask(&s, st, "GET", "/api/state", json!({})).await.1).unwrap();
+            assert_eq!(
+                v["channels"][4]["hand"],
+                json!({ "name": "Régie 2", "mine": mine })
+            );
+            assert!(v["channels"][0]["hand"].is_null());
+        }
+        // Un ordinateur non déclaré : la personne, à son nom.
+        let open = station("open", "", "*", "*");
+        ask(&s, &open, "POST", "/api/channels/E/hand", json!({})).await;
+        held(
+            ask(&s, &two, "POST", "/api/channels/E/cmd", stop()).await,
+            "Ann",
+        );
+        // En gang : les voies d'un autre poste ne suivent pas.
+        for id in ["E", "F"] {
+            s.update_channel(id, |c| {
+                c.gang = true;
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(
+            ask(&s, &open, "POST", "/api/channels/E/cmd", stop())
+                .await
+                .0,
+            200
+        );
+        assert_eq!(s.hands.get("F").unwrap().name, "Régie 2");
+    }
+
+    #[test]
+    fn loading_on_air_is_for_the_air() {
+        assert_eq!(station_needs("load", false), Some((true, false)));
+        assert_eq!(station_needs("load", true), Some((true, true)));
+        assert_eq!(station_needs("play", false), Some((false, true)));
+        assert_eq!(station_needs("dance", true), None);
     }
 
     #[test]

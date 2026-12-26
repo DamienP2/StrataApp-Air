@@ -16,10 +16,10 @@ import { Editor, type EditPatch } from './Editor';
 import { Ticker } from './clock';
 import { DestPicker } from './RecDest';
 import { useSmooth } from './playhead';
-import { ColBody, ColHead, Column, Monitor, Pair, Scrub } from './cols/parts';
+import { ColBody, ColHead, Column, HandLine, Monitor, Pair, Scrub } from './cols/parts';
 import { ModeDot, PlayerList, PlayerTop, Row, modeLabel } from './cols/Player';
 import { RecBottom, RecSettings, RecTop, Takes } from './cols/Recorder';
-import { MODES, dur, hms, onAir, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Sched, type Source, type Spec, type Tab } from './types';
+import { MODES, dur, hms, inHand, onAir, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -33,6 +33,8 @@ interface Props {
   onFull: () => void;
   fps: number;
   me: Me;
+  /** Ce poste prépare une voie au moins : il change les clips. */
+  prep: boolean;
   sources: Source[];
   clips: Clip[];
   selected: boolean;
@@ -166,13 +168,17 @@ const tod = (ms: number, fps: number) => {
   return tc(((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds(), fps);
 };
 
-export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, solo, onSolo, selected, onSelect, profiles, codecs, players = [], large, onFull, now, used }: Props) {
-  // Les droits de la personne, et ceux sur cette voie.
+export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, clips, solo, onSolo, selected, onSelect, profiles, codecs, players = [], large, onFull, now, used }: Props) {
+  // Les droits de la personne sur cette voie, là où le poste la prépare.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
-  const r = { ...me.rights, play: me.rights.play && mineCh, record: me.rights.record && mineCh, setup: me.rights.setup && mineCh };
-  // L'antenne : seulement depuis un poste d'une régie de la voie.
-  const a = { play: r.play && ch.air, record: r.record && ch.air };
+  const edits = mineCh && ch.prep;
+  const r = { ...me.rights, play: me.rights.play && edits, record: me.rights.record && edits, setup: me.rights.setup && edits };
+  // L'antenne : seulement depuis un poste qui l'a, et qu'aucun autre ne commande.
+  const airs = mineCh && inHand(ch);
+  const a = { play: me.rights.play && airs, record: me.rights.record && airs };
   const player = ch.kind === 'player';
+  const mayTake = ch.hand?.mine === false && ch.air && mineCh && (player ? me.rights.play : me.rights.record);
+  const hand = ch.hand && <HandLine name={ch.hand.name} onTake={mayTake ? () => void run(api('POST', `/api/channels/${ch.id}/hand`)) : undefined} takeLabel={t('Take control')} />;
   const play = ch.play;
   const rec = ch.rec;
   const busy = player ? onAir(play) : rec.active;
@@ -232,10 +238,11 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
   const clipActions = (at: { clientX: number; clientY: number }, c: Clip) => {
     openContextMenu(at, [
       { note: c.name },
-      { label: t('Send to…'), disabled: c.recording, onClick: () => setTimeout(() => void sendClip(at, c)) },
+      { label: t('Send to…'), disabled: c.recording || !prep, onClick: () => setTimeout(() => void sendClip(at, c)) },
       { label: t('Download'), disabled: c.recording, onClick: () => setTimeout(() => downloadClip(at, c)) },
       {
         label: t('Rename'),
+        disabled: !prep,
         onClick: async () => {
           const n = await promptDialog({ title: t('Rename'), value: c.name });
           if (n && n.trim()) void run(api('PUT', `/api/clips/${c.id}`, { name: n.trim() }));
@@ -244,7 +251,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
       {
         label: t('Delete'),
         danger: true,
-        disabled: c.recording || used.has(c.id),
+        disabled: !prep || c.recording || used.has(c.id),
         onClick: async () => {
           if (await confirmDialog({ title: t('Delete {name}?', { name: c.name }), danger: true, confirm: t('Delete') })) void run(api('DELETE', `/api/clips/${c.id}`));
         },
@@ -281,7 +288,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
     const prof = mineProf[0] ?? '';
     const profLabel = (id: string) => profiles?.find((p) => p.id === id)?.name ?? (id.startsWith('profile:') ? id.slice(8) : codecName(id));
     const parts = profiles?.find((p) => p.id === prof)?.parts ?? codecs?.find((c) => c.id === prof)?.parts ?? ch.specs?.find((s) => s.codec === prof)?.parts;
-    const canDest = !!me.rights.dest && mineCh;
+    const canDest = !!me.rights.dest && edits;
     const setProf = (p: string) => {
       const chosen = all.filter((d) => d.on).map((d) => ({ id: d.id, profiles: d.id === 'air' ? [p, ...d.profiles.filter((x) => x !== p)] : d.profiles }));
       if (!chosen.some((d) => d.id === 'air')) chosen.unshift({ id: 'air', profiles: [p] });
@@ -315,6 +322,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
         settingsOn={recTab === 'set'}
         onSettings={() => setRecTab('set')}
         label={t}
+        hand={hand}
       />
     );
     const settings = (
@@ -356,7 +364,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, sources, clips, so
     );
   }
 
-  return <PlayerBody {...{ ch, letter, letterOf, fps, me, clips, solo, onSolo, players, large, r, a, cmd, head, colProps, cfg, setCfg, busy, sources, error, detail, used }} />;
+  return <PlayerBody {...{ ch, letter, letterOf, fps, me, clips, solo, onSolo, players, large, r, a, hand, cmd, head, colProps, cfg, setCfg, busy, sources, error, detail, used }} />;
 }
 
 /** Un player : le haut (image, temps, transport) et ses playlists. */
@@ -373,6 +381,7 @@ function PlayerBody({
   large,
   r,
   a,
+  hand,
   cmd,
   head,
   colProps,
@@ -396,6 +405,8 @@ function PlayerBody({
   large?: boolean;
   r: Me['rights'] & { play: boolean; record: boolean; setup: boolean };
   a: { play: boolean; record: boolean };
+  /** Le poste qui commande la voie. */
+  hand: React.ReactNode;
   cmd: (c: string, extra?: object) => Promise<void>;
   head: React.ReactNode;
   colProps: { sel: boolean; large?: boolean; 'data-ch': string; onMouseDown: () => void };
@@ -447,6 +458,8 @@ function PlayerBody({
   const loaded = !!play?.item;
   const running = play?.state === 'playing' && !play.starved;
   const shownOnAir = onAir(play);
+  // Charger prépare la voie ; à l'image, c'est aussi de l'antenne.
+  const canLoad = r.play && (!shownOnAir || a.play);
   const [stat, statCls] = statusOf(ch);
   // En lecture, la barre est verrouillée (rien ne déplace ce qui sort).
   const locked = play?.state === 'playing';
@@ -631,7 +644,7 @@ function PlayerBody({
   // Où déplacer : chaque player permis, ses onglets (pas celui-ci).
   const moveMenu = (at: { clientX: number; clientY: number }, it: Item) => {
     const entries: MenuEntry[] = players
-      .filter((p) => me.rights.channels?.includes(p.id) ?? true)
+      .filter((p) => p.prep && (me.rights.channels?.includes(p.id) ?? true))
       .flatMap((p) => {
         const list = (p.tabs ?? []).filter((x) => !x.gone && !(p.id === ch.id && x.id === tabId));
         return list.length ? [{ note: `Player ${letterOf(p.id)}` }, ...list.map((x) => ({ label: tabName(x), onClick: () => void moveTo(ch.id, it.id, p.id, x.id) }))] : [];
@@ -643,29 +656,29 @@ function PlayerBody({
     e.preventDefault();
     e.stopPropagation();
     const it = items[i];
-    if (!it || !r.play) return;
+    if (!it || !(r.play || a.play)) return;
     const at = { clientX: e.clientX, clientY: e.clientY };
     const wait = it.mos && !it.clip;
     const isCur = onLoaded && i === curIdx;
     const entries: MenuEntry[] = [
       { note: it.name || t('Missing clip') },
-      { label: t('Play'), icon: <Play size={14} />, disabled: !a.play || wait, onClick: () => void cmd('load', { index: i, tab: tabId }).then(() => cmd('play')) },
-      { label: t('Load'), icon: <SkipForward size={14} />, disabled: !a.play || wait || isCur, onClick: () => void cmd('load', { index: i, tab: tabId }) },
-      { label: t('Edit…'), icon: <Scissors size={14} />, disabled: wait, onClick: () => openEdit(it) },
-      { label: t('Sound…'), icon: <AudioLines size={14} />, disabled: wait, onClick: () => openEdit(it, 'sound') },
-      { label: t('End of the clip…'), icon: <ModeDot m={it.mode} />, onClick: () => setTimeout(() => modeMenu(at, i)) },
+      { label: t('Play'), icon: <Play size={14} />, disabled: !a.play || wait, onClick: () => void cmd('play', { index: i, tab: tabId }) },
+      { label: t('Load'), icon: <SkipForward size={14} />, disabled: !canLoad || wait || isCur, onClick: () => void cmd('load', { index: i, tab: tabId }) },
+      { label: t('Edit…'), icon: <Scissors size={14} />, disabled: !r.play || wait, onClick: () => openEdit(it) },
+      { label: t('Sound…'), icon: <AudioLines size={14} />, disabled: !r.play || wait, onClick: () => openEdit(it, 'sound') },
+      { label: t('End of the clip…'), icon: <ModeDot m={it.mode} />, disabled: !r.play, onClick: () => setTimeout(() => modeMenu(at, i)) },
       'sep',
-      { label: t('Move up'), disabled: i === 0, onClick: () => move(i, i - 1) },
-      { label: t('Move down'), disabled: i >= items.length - 1, onClick: () => move(i, i + 2) },
+      { label: t('Move up'), disabled: !r.play || i === 0, onClick: () => move(i, i - 1) },
+      { label: t('Move down'), disabled: !r.play || i >= items.length - 1, onClick: () => move(i, i + 2) },
     ];
     // Une vidéo du conducteur ne se duplique, ne se remplace, ne se déplace ni ne s'enlève ici.
     if (!it.mos)
       entries.push(
-        { label: t('Duplicate'), onClick: () => void savePlaylist([...items.slice(0, i + 1), { ...it, id: 0 }, ...items.slice(i + 1)]) },
-        { label: t('Replace…'), onClick: () => openAdd(i) },
-        { label: t('Move to…'), disabled: isLive(i), onClick: () => setTimeout(() => moveMenu(at, it)) },
+        { label: t('Duplicate'), disabled: !r.play, onClick: () => void savePlaylist([...items.slice(0, i + 1), { ...it, id: 0 }, ...items.slice(i + 1)]) },
+        { label: t('Replace…'), disabled: !r.play, onClick: () => openAdd(i) },
+        { label: t('Move to…'), disabled: !r.play || isLive(i), onClick: () => setTimeout(() => moveMenu(at, it)) },
         'sep',
-        { label: t('Remove'), danger: true, disabled: isLive(i), keys: 'Suppr', onClick: () => remove(i) },
+        { label: t('Remove'), danger: true, disabled: !r.play || isLive(i), keys: 'Suppr', onClick: () => remove(i) },
       );
     openContextMenu(e, entries);
   };
@@ -725,7 +738,7 @@ function PlayerBody({
   const screenMenu = (e: React.MouseEvent) => {
     if (!loaded) return;
     e.preventDefault();
-    openContextMenu(e, [{ label: t('Unload'), disabled: !r.play || play?.state === 'playing' || (shownOnAir && !ch.air), onClick: () => void cmd('unload') }]);
+    openContextMenu(e, [{ label: t('Unload'), disabled: !canLoad || play?.state === 'playing', onClick: () => void cmd('unload') }]);
   };
   const playing = play?.state === 'playing';
   const clipOf = (id: string) => clips.find((c) => c.id === id);
@@ -771,6 +784,7 @@ function PlayerBody({
         onSolo,
         label: t,
       }}
+      hand={hand}
     />
   );
 
@@ -844,6 +858,7 @@ function PlayerBody({
             drop={over === i && drag !== i}
             note={<span className="nf">{t('Not provided')}</span>}
             can={r.play}
+            canMore={r.play || a.play}
             onMode={(e) => modeMenu(e, i)}
             onTrim={() => openEdit(it)}
             onMore={(e) => rowMenu(e, i)}
@@ -857,7 +872,7 @@ function PlayerBody({
             row={{
               draggable: r.play,
               onClick: () => setPick(i),
-              onDoubleClick: () => r.play && !wait && void cmd('load', { index: i, tab: tabId }),
+              onDoubleClick: () => canLoad && !wait && void cmd('load', { index: i, tab: tabId }),
               onContextMenu: (e) => rowMenu(e, i),
               onDragStart: (e) => {
                 setDrag(i);

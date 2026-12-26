@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 use crate::{
-    api::{bad, need, refused},
+    api::{bad, need, need_prep_any, refused},
     blocking,
     clips::{self, Clip},
     core::{encode, segment},
@@ -139,6 +139,7 @@ async fn import(
     Json(b): Json<ImportBody>,
 ) -> ApiResult<Json<Value>> {
     need(&s, &me, "air.clips")?;
+    need_prep_any(&s, &me)?;
     s.full
         .check()
         .map_err(|e| refused(StatusCode::CONFLICT, e))?;

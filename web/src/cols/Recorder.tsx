@@ -8,7 +8,7 @@ import { Empty, Field } from '@strata/ui';
 import { BigTime, MetaLine, Pair, Scrub, SoloBtn } from './parts';
 
 /** Le haut d'un recorder. `recorded` : le temps enregistré (classe `ax-tc rec`). */
-export function RecTop({ monitor, name, nameTitle, pill, pillTitle, recorded, used, usedTitle, tcNow, available, rec, recOff, recTitle, onRec, solo, onSolo, onSettings, settingsOn, label: L }: { monitor: ReactNode; name: ReactNode; nameTitle?: string; pill: [string, string] | null; pillTitle?: string; recorded: ReactNode; used: number; usedTitle?: string; tcNow: ReactNode; available: ReactNode; rec: boolean; recOff?: boolean; recTitle?: string; onRec: () => void; solo: boolean; onSolo: () => void; onSettings: (e: React.MouseEvent<HTMLButtonElement>) => void; settingsOn: boolean; label: (s: string) => string }) {
+export function RecTop({ monitor, name, nameTitle, pill, pillTitle, recorded, used, usedTitle, tcNow, available, rec, recOff, recTitle, onRec, solo, onSolo, onSettings, settingsOn, hand, label: L }: { monitor: ReactNode; name: ReactNode; nameTitle?: string; pill: [string, string] | null; pillTitle?: string; recorded: ReactNode; used: number; usedTitle?: string; tcNow: ReactNode; available: ReactNode; rec: boolean; recOff?: boolean; recTitle?: string; onRec: () => void; solo: boolean; onSolo: () => void; onSettings: (e: React.MouseEvent<HTMLButtonElement>) => void; settingsOn: boolean; hand?: ReactNode; label: (s: string) => string }) {
   return (
     <>
       {monitor}
@@ -35,6 +35,7 @@ export function RecTop({ monitor, name, nameTitle, pill, pillTitle, recorded, us
           <SlidersHorizontal size={15} />
         </button>
       </div>
+      {hand}
     </>
   );
 }

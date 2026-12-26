@@ -13,13 +13,11 @@ import { ClipsView } from './Clips';
 import { SentToasts } from './RecDest';
 import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from './live';
 import { Rail, SoloBar as SoloView, VIEWS, type View } from './cols/parts';
-import { onAir, type AirState, type Channel, type Clip, type Me, type Source, type Station } from './types';
+import { inHand, onAir, type AirState, type Channel, type Clip, type Me, type Source, type Station } from './types';
 
-/** Sur un poste : les voies auxquelles il a accès (toutes s'il n'en a aucune ici). */
+/** Sur un poste : les voies qu'il commande ou prépare. */
 function visible(all: Channel[], st?: Station): Channel[] {
-  if (!st || st.any) return all;
-  const mine = all.filter((c) => c.air);
-  return mine.length ? mine : all;
+  return !st || st.any ? all : all.filter((c) => c.air || c.prep);
 }
 
 /** Les lettres à l'écran : A, B… par type (les players, puis les recorders), dans l'ordre des voies. */
@@ -143,8 +141,8 @@ function Main({ me }: { me: Me }) {
         : {
             r: () => go(e.shiftKey ? 'recStop' : 'rec'),
           };
-      // Hors d'un poste de sa régie : rien pour l'antenne.
-      if (!c.air) for (const x of Object.keys(act)) delete act[x];
+      // Sans son antenne, ou commandée par un autre poste : rien pour l'antenne.
+      if (!inHand(c)) for (const x of Object.keys(act)) delete act[x];
       act.s = () => toggleSolo(c.id, so);
       act.f = () => setBig((b) => (b ? null : c.id));
       const f = act[k];
@@ -173,6 +171,8 @@ function Main({ me }: { me: Me }) {
   const letters = lettersOf(st?.channels ?? []);
   // Les clips à l'image sur un player, montré ici ou non.
   const used = new Set((st?.channels ?? []).flatMap((c) => (onAir(c.play) && c.play?.clip ? [c.play.clip] : [])));
+  // Les clips ne sont à aucune voie : ils se gèrent là où l'on en prépare une.
+  const prep = (st?.channels ?? []).some((c) => c.prep);
   const soloCh = chans.find((c) => c.id === solo);
   const panel = (c: Channel, large = false) => (
     <ChannelPanel
@@ -186,6 +186,7 @@ function Main({ me }: { me: Me }) {
       used={used}
       fps={c.play?.fps || st?.fps || 25}
       me={me}
+      prep={prep}
       sources={sources}
       clips={clips}
       profiles={st?.profiles}
@@ -224,7 +225,7 @@ function Main({ me }: { me: Me }) {
       <div className="air-shell">
         <Rail view={view} onView={setView} label={t} />
         {view === 'clips' ? (
-          <ClipsView clips={clips} me={me} fps={st?.fps ?? 25} profiles={st?.profiles} letterOf={(id) => letters[id] ?? id} used={used} />
+          <ClipsView clips={clips} me={me} prep={prep} fps={st?.fps ?? 25} profiles={st?.profiles} letterOf={(id) => letters[id] ?? id} used={used} />
         ) : (
           // Une colonne par voie, de même largeur, qui défile chacune (maquette validée).
           <main className={`ax-grid v-${view}`}>

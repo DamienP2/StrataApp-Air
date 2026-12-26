@@ -10,6 +10,7 @@ mod core;
 mod dests;
 mod files;
 mod full;
+mod hand;
 mod live;
 mod mam;
 mod media;
@@ -133,6 +134,8 @@ pub struct App {
     pub mam: mam::Mam,
     pub proxies: proxy::Proxies,
     pub mos: mos::Mos,
+    /// Le poste qui commande chaque voie.
+    pub hands: hand::Hands,
     mxl: Mutex<Option<Arc<Mxl>>>,
     /// Le domaine MXL déjà essayé sans succès.
     failed: Mutex<Option<String>>,
@@ -296,13 +299,39 @@ impl App {
     /// avec un Core d'avant, un poste d'une de ses régies).
     pub fn on_air(&self, u: &User, ch: &str) -> bool {
         let Some(st) = &u.station else { return false };
-        let recorder = self
-            .channel(ch)
-            .is_some_and(|c| c.kind == state::Kind::Recorder);
-        match if recorder { &st.inputs } else { &st.outputs } {
+        match if self.is_recorder(ch) {
+            &st.inputs
+        } else {
+            &st.outputs
+        } {
             Some(l) => user::Station::covers(l, ch),
             None => st.in_any(&self.rooms_of(ch)),
         }
+    }
+
+    /// Peut-il préparer cette voie d'ici (playlists, réglages, charger) : là où le Core le permet
+    /// au poste ; sans poste, ou avec un Core d'avant 0.5.213, partout.
+    pub fn can_prep(&self, u: &User, ch: &str) -> bool {
+        let Some(st) = &u.station else { return true };
+        match if self.is_recorder(ch) {
+            &st.prep_inputs
+        } else {
+            &st.prep_outputs
+        } {
+            Some(l) => user::Station::covers(l, ch),
+            None => true,
+        }
+    }
+
+    /// Ce qui n'est à aucune voie (les clips) : là où l'on en prépare une au moins.
+    pub fn can_prep_any(&self, u: &User) -> bool {
+        self.channels().iter().any(|c| self.can_prep(u, &c.id))
+    }
+
+    /// Un recorder (une entrée du Core), sinon un player (un canal de sorties).
+    fn is_recorder(&self, ch: &str) -> bool {
+        self.channel(ch)
+            .is_some_and(|c| c.kind == state::Kind::Recorder)
     }
 
     /// Ce que l'utilisateur peut faire : un administrateur tout, sinon les droits donnés par le
@@ -417,6 +446,7 @@ pub fn test_app(core: &str) -> Arc<App> {
         mam: mam::Mam::default(),
         proxies: proxy::Proxies::default(),
         mos: mos::Mos::default(),
+        hands: hand::Hands::default(),
         mxl: Mutex::new(None),
         failed: Mutex::new(None),
     })
@@ -471,6 +501,7 @@ async fn main() {
         mam: mam::Mam::default(),
         proxies: proxy::Proxies::default(),
         mos: mos::Mos::default(),
+        hands: hand::Hands::default(),
         mxl: Mutex::new(None),
         failed: Mutex::new(None),
     });

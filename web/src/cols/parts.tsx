@@ -2,7 +2,7 @@
 // en-tête, moniteur et vumètre, statut, temps au premier plan, barre, paires de valeurs, casque.
 // Les données viennent de qui les montre : la maquette (web/maquettes/air) ou l'appli (Channel.tsx).
 import { type HTMLAttributes, type ReactNode, type Ref } from 'react';
-import { CircleDot, Film, Headphones, LayoutDashboard, Lock, Maximize2, Minimize2, Play, SquarePlay } from 'lucide-react';
+import { CircleDot, Film, Hand, Headphones, LayoutDashboard, Lock, Maximize2, Minimize2, Play, SquarePlay } from 'lucide-react';
 import { dbPos } from '@strata/ui';
 
 /** Les vues d'Air, dans le rail à gauche. */
@@ -120,6 +120,21 @@ export function Pill({ pill, title }: { pill: [string, string]; title?: string }
       {(pill[1] === 'onair' || pill[1] === 'rec') && <i />}
       {pill[0]}
     </span>
+  );
+}
+
+/** Le poste qui commande la voie ; tenue par un autre : `onTake` prend la main. */
+export function HandLine({ name, onTake, takeLabel }: { name: string; onTake?: () => void; takeLabel?: string }) {
+  return (
+    <div className="ax-hand">
+      <Hand size={12} />
+      <span title={name}>{name}</span>
+      {onTake && (
+        <button type="button" className="ax-link" onClick={onTake}>
+          {takeLabel}
+        </button>
+      )}
+    </div>
   );
 }
 

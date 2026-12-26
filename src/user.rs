@@ -42,6 +42,11 @@ pub struct Station {
     pub inputs: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outputs: Option<Vec<String>>,
+    /// Les entrées et les canaux qu'il peut préparer. None : un Core d'avant 0.5.213, tout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prep_inputs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prep_outputs: Option<Vec<String>>,
     /// Tout (Air lancé seul, en développement).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub any: bool,
@@ -67,6 +72,8 @@ impl Station {
             rooms: list("x-strata-station-rooms").unwrap_or_default(),
             inputs: list("x-strata-station-inputs"),
             outputs: list("x-strata-station-outputs"),
+            prep_inputs: list("x-strata-station-prep-inputs"),
+            prep_outputs: list("x-strata-station-prep-outputs"),
             any: false,
         })
     }
@@ -198,5 +205,11 @@ mod tests {
         let st = User::from_headers(&h).unwrap().station.unwrap();
         assert!(Station::covers(st.inputs.as_ref().unwrap(), "2"));
         assert!(!Station::covers(st.outputs.as_ref().unwrap(), "1"));
+        assert!(st.prep_inputs.is_none() && st.prep_outputs.is_none());
+        h.insert("x-strata-station-prep-inputs", "E,F".parse().unwrap());
+        h.insert("x-strata-station-prep-outputs", "".parse().unwrap());
+        let st = User::from_headers(&h).unwrap().station.unwrap();
+        assert_eq!(st.prep_inputs, Some(vec!["E".into(), "F".into()]));
+        assert_eq!(st.prep_outputs, Some(vec![]));
     }
 }

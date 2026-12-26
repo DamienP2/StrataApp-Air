@@ -28,8 +28,8 @@ export interface TransportProps {
 }
 
 /** Le haut d'un player : `monitor`, le nom et le statut, le temps restant (`left`, classe `ax-tc`),
- *  la barre (`scrub`), Écoulé / Durée (`pair`), le transport. */
-export function PlayerTop({ monitor, name, nameTitle, pill, pillTitle, left, scrub, pair, t }: { monitor: ReactNode; name: ReactNode; nameTitle?: string; pill: [string, string] | null; pillTitle?: string; left: ReactNode; scrub: ReactNode; pair: ReactNode; t: TransportProps }) {
+ *  la barre (`scrub`), Écoulé / Durée (`pair`), le transport, le poste qui commande (`hand`). */
+export function PlayerTop({ monitor, name, nameTitle, pill, pillTitle, left, scrub, pair, t, hand }: { monitor: ReactNode; name: ReactNode; nameTitle?: string; pill: [string, string] | null; pillTitle?: string; left: ReactNode; scrub: ReactNode; pair: ReactNode; t: TransportProps; hand?: ReactNode }) {
   const L = t.label;
   return (
     <>
@@ -56,6 +56,7 @@ export function PlayerTop({ monitor, name, nameTitle, pill, pillTitle, left, scr
         </button>
         <SoloBtn on={t.solo} onClick={t.onSolo} title={L(t.solo ? 'Listening' : 'Listen')} />
       </div>
+      {hand}
     </>
   );
 }
@@ -125,7 +126,7 @@ export function PlayerList({ tabs, tab, onTab, onTabMenu, onAddTab, count, onAdd
 
 /** Une ligne de playlist : vignette, nom, durée · format, mode (son menu), retaillage, « … ».
  *  `wait` : une vidéo du conducteur pas encore fournie (`note` à la place des commandes). */
-export function Row({ thumb, name, sub, mode, trimmed, cur, pick, wait, missing, drop, note, extra, onMode, onTrim, onMore, can = true, row, label: L }: { thumb: ReactNode; name: ReactNode; sub?: ReactNode; mode: Mode; trimmed?: boolean; cur?: boolean; pick?: boolean; wait?: boolean; missing?: boolean; drop?: boolean; note?: ReactNode; extra?: ReactNode; onMode: (e: React.MouseEvent) => void; onTrim: () => void; onMore: (e: React.MouseEvent) => void; can?: boolean; row?: HTMLAttributes<HTMLDivElement>; label: (s: string) => string }) {
+export function Row({ thumb, name, sub, mode, trimmed, cur, pick, wait, missing, drop, note, extra, onMode, onTrim, onMore, can = true, canMore = can, row, label: L }: { thumb: ReactNode; name: ReactNode; sub?: ReactNode; mode: Mode; trimmed?: boolean; cur?: boolean; pick?: boolean; wait?: boolean; missing?: boolean; drop?: boolean; note?: ReactNode; extra?: ReactNode; onMode: (e: React.MouseEvent) => void; onTrim: () => void; onMore: (e: React.MouseEvent) => void; can?: boolean; canMore?: boolean; row?: HTMLAttributes<HTMLDivElement>; label: (s: string) => string }) {
   return (
     <div className={`air-row ax-row${cur ? ' cur' : ''}${pick ? ' pick' : ''}${wait ? ' wait' : ''}${missing ? ' missing' : ''}${drop ? ' drop' : ''}`} {...row}>
       {wait ? (
@@ -174,7 +175,7 @@ export function Row({ thumb, name, sub, mode, trimmed, cur, pick, wait, missing,
                 className="ax-ib sm ax-more"
                 title={L('More')}
                 aria-label={L('More')}
-                disabled={!can}
+                disabled={!canMore}
                 onClick={(e) => {
                   e.stopPropagation();
                   onMore(e);

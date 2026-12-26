@@ -103,8 +103,9 @@ async fn command(
     let ch = ch.to_ascii_uppercase();
     tracing::info!("control: {ch} {cmd}");
     let b = api::CmdBody {
+        // L'élément : celui à charger (lire part de celui qui l'est).
+        index: q.index.filter(|_| cmd != "play"),
         cmd,
-        index: q.index,
         ms: q.ms,
         tab: None,
     };

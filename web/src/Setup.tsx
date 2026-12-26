@@ -321,10 +321,10 @@ export function ChannelsPage({ me }: { me: Me }) {
             </div>
             <Segmented<Kind>
               value={ch.kind}
-              onChange={(v) => !busy && v !== ch.kind && void put(ch, { kind: v })}
+              onChange={(v) => !busy && ch.prep && v !== ch.kind && void put(ch, { kind: v })}
               options={[
-                { value: 'player', label: 'Player', disabled: busy },
-                { value: 'recorder', label: 'Rec', disabled: busy },
+                { value: 'player', label: 'Player', disabled: busy || !ch.prep },
+                { value: 'recorder', label: 'Rec', disabled: busy || !ch.prep },
               ]}
             />
             {player ? <OutputsRead outputs={mine} cockpit={me.cockpit} /> : <SourceRead value={ch.source} sources={sources} cockpit={me.cockpit} app={me.app ?? 'air'} input={ch.id} />}

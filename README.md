@@ -81,7 +81,7 @@ source.
   élément (sans toucher au player), un double clic le charge (et son onglet) ; `Suppr` ou `⌫` l'enlève. Clic droit pour le modifier, le remplacer, le **déplacer** vers un autre onglet ou un
   autre player (« Déplacer vers › ») ou le supprimer ; on le glisse aussi sur une autre liste ou un
   autre onglet (pas l'élément à l'antenne). Clic droit sur l'image d'un player chargé : **Décharger**
-  (pas pendant la lecture ; en pause, d'un poste de la régie).
+  (pas pendant la lecture ; en pause, avec l'antenne).
   « + » ouvre
   **Ajouter** : une recherche, les clips d'Air, les vidéos de LiveCut et du **MAM** (celles que les
   plugins donnent au MOS du Core), les **serveurs de fichiers permis à Air pour la lecture**
@@ -110,7 +110,7 @@ source.
   onglet part avec ses vidéos, même chargées ; seule celle à l'antenne reste, jusqu'à sa fin.
   Les vidéos d'un autre plugin sont importées du MAM telles quelles (l'original, pas le proxy).
   Air dit à la rédaction `READY` / `NOT READY` et `PLAY` / `STOP` pour chaque élément.
-- **Charger** un élément ne demande pas un poste de la régie ; le lancer, si.
+- **Charger** un élément demande la préparation de la voie ; le lancer, son antenne.
 - **Gang** : les players en gang partent ensemble, à la même image (lecture, pause, stop, suivant,
   précédent) ; les recorders en gang enregistrent et s'arrêtent ensemble.
 - **Programmation** d'un recorder : des enregistrements à heure fixe (une fois à une date, ou
@@ -145,13 +145,27 @@ sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` 
 
 ## Postes de travail
 
-L'antenne (lecture, pause, stop, suivant, précédent, chargement, recherche, IN / OUT en lecture,
-gang, REC, arrêt) ne part que d'un poste qui a accès à la voie (Core › Exploitation › Postes) : à
-l'une des sorties d'un player, à la source d'un recorder. Le Core le dit par `X-Strata-Station`,
-`X-Strata-Station-Name`, `X-Strata-Station-Outputs` (players) et `X-Strata-Station-Inputs`
-(recorders). Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
-refuse l'antenne (403). Sur un poste, Air ne montre que ses voies. Le MOS, les
-programmations et le contrôle externe ne passent pas par un poste.
+Chaque voie d'un poste porte deux droits (Core › Exploitation › Postes) : un player parmi les canaux
+de sorties, un recorder parmi les entrées.
+
+- **Antenne** (`X-Strata-Station-Outputs`, `-Inputs`) : lecture, pause, stop, suivant, précédent,
+  recherche, IN / OUT en lecture, REC, arrêt ; « Lecture » sur un clip de la liste aussi, même s'il
+  est chargé au passage.
+- **Préparation** (`X-Strata-Station-Prep-Outputs`, `-Prep-Inputs`) : playlists, montage, réglages,
+  gang, programmation d'une voie, charger et décharger (une voie à l'image : l'antenne en plus). Les
+  clips ne sont à aucune voie : les importer, renommer, envoyer ou supprimer demande la préparation
+  d'une voie au moins.
+
+Sans l'un, le serveur refuse (403) ; sans l'un ni l'autre, la voie n'est pas montrée.
+
+**Une seule main** : la première commande d'antenne d'un poste prend la voie ; un autre poste est
+refusé (409, avec le nom de celui qui la tient) jusqu'à ce qu'il « prenne la main »
+(`POST /api/channels/<voie>/hand`), sans rien changer à l'antenne. Sur un ordinateur non déclaré,
+chaque personne compte pour un poste. Un gang n'entraîne pas les voies tenues par un autre. La main
+est en mémoire : libre au redémarrage. `/api/state` dit pour chaque voie `air`, `prep` et `hand`.
+
+Le MOS, les programmations et le contrôle externe ne passent pas par un poste : ils n'y sont pas
+soumis et ne prennent pas la main.
 
 ## Contrôle externe (Companion, Stream Deck, automates)
 

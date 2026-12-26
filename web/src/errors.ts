@@ -5,6 +5,8 @@ import { ApiError } from './api';
 export function friendly(e: unknown): string {
   if (e instanceof ApiError && e.status === 0) return t('The server does not answer');
   const m = (e as Error)?.message ?? String(e);
+  const held = /^this channel is controlled by (.+)$/s.exec(m);
+  if (held) return t('This channel is controlled by {name}', { name: held[1] });
   return t(m.charAt(0).toUpperCase() + m.slice(1));
 }
 
