@@ -20,6 +20,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/strata/settings", get(get_settings).put(put_settings))
         .route("/strata/changed", post(changed))
         .route("/strata/outputs", get(outputs))
+        .route("/strata/live", get(live))
         .route("/strata/inputs", get(inputs))
         .route("/strata/inputs/{id}", put(set_input))
         .route("/strata/mos/channels", get(mos_channels))
@@ -44,6 +45,75 @@ async fn outputs(State(s): State<Arc<App>>) -> Json<Value> {
             let outputs: Vec<String> = if o.is_empty() { vec![] } else { vec![o] };
             json!({ "id": id, "name": format!("Player {id}"), "many": true, "outputs": outputs,
                 "flow": s.flow(&id) })
+        })
+        .collect();
+    Json(json!({ "channels": l }))
+}
+
+/// Un élément de la playlist, pour ce qui reste : son nom, sa durée, tourne-t-il en boucle.
+struct Left {
+    name: String,
+    ms: u64,
+    looped: bool,
+}
+
+/// Ce qui passe sur un player : son tally (`pgm` ce qui est à l'image, `pvw` ce qui est prêt), l'élément,
+/// le suivant, ce qui en reste, et ce qui reste jusqu'à la fin de la playlist (inconnu avec une
+/// boucle).
+fn live_of(id: &str, st: &crate::player::Status, l: &[Left]) -> Value {
+    let tally = match st.state {
+        "playing" | "paused" | "held" => "pgm",
+        "cued" => "pvw",
+        _ => "",
+    };
+    let at = st.index.filter(|i| !tally.is_empty() && *i < l.len());
+    let total = at.map(|i| match st.out_ms {
+        Some(o) => o.saturating_sub(st.in_ms),
+        None => l[i].ms,
+    });
+    let left = at.map(|_| match st.out_ms {
+        Some(o) => o.saturating_sub(st.pos_ms),
+        None => (st.in_ms + total.unwrap_or(0)).saturating_sub(st.pos_ms),
+    });
+    let end = at
+        .filter(|i| !l[*i..].iter().any(|x| x.looped))
+        .map(|i| left.unwrap_or(0) + l[i + 1..].iter().map(|x| x.ms).sum::<u64>());
+    json!({
+        "id": id, "tally": tally, "running": st.state == "playing",
+        "title": at.map(|i| l[i].name.as_str()),
+        "next": at.and_then(|i| l.get(i + 1)).map(|x| x.name.as_str()),
+        "leftMs": left, "totalMs": total, "endMs": end,
+    })
+}
+
+/// Ce qui passe sur chaque player (`[outputs] live` : lu par Multiview, plusieurs fois par seconde).
+async fn live(State(s): State<Arc<App>>) -> Json<Value> {
+    let l: Vec<Value> = s
+        .channels()
+        .iter()
+        .filter(|c| c.kind == state::Kind::Player)
+        .filter_map(|c| {
+            let st = s.players().get(&c.id)?.status();
+            let items: Vec<Left> = c
+                .playlist
+                .iter()
+                .map(|i| {
+                    let clip = s.clips.get(&i.clip);
+                    let dur = clip.as_ref().map_or(0, |c| c.dur_ms);
+                    let name = if i.label.is_empty() {
+                        clip.map(|c| c.name).unwrap_or_default()
+                    } else {
+                        i.label.clone()
+                    };
+                    let ms = i.out_ms.unwrap_or(dur).saturating_sub(i.in_ms.unwrap_or(0));
+                    Left {
+                        name,
+                        ms,
+                        looped: i.mode == state::Mode::Loop,
+                    }
+                })
+                .collect();
+            Some(live_of(&c.id, &st, &items))
         })
         .collect();
     Json(json!({ "channels": l }))
@@ -277,4 +347,50 @@ async fn put_settings(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     tracing::info!("settings changed by {} (in the Core)", me.name);
     Ok(Json(doc(&s, speaks_french(&me))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_on_a_player() {
+        let mut l: Vec<Left> = [("Reportage", 60_000), ("Plateau", 30_000), ("Pub", 10_000)]
+            .map(|(n, ms)| Left {
+                name: n.into(),
+                ms,
+                looped: false,
+            })
+            .into();
+        let mut st = crate::player::Status {
+            state: "playing",
+            index: Some(0),
+            in_ms: 5_000,
+            pos_ms: 25_000,
+            out_ms: Some(65_000),
+            ..Default::default()
+        };
+        let v = live_of("A", &st, &l);
+        assert_eq!(
+            v,
+            json!({ "id": "A", "tally": "pgm", "running": true, "title": "Reportage", "next": "Plateau",
+                "leftMs": 40_000, "totalMs": 60_000, "endMs": 80_000 })
+        );
+        // Prêt, sans point de sortie : la durée du clip.
+        (st.state, st.index, st.out_ms, st.in_ms, st.pos_ms) = ("cued", Some(2), None, 0, 0);
+        let v = live_of("A", &st, &l);
+        assert_eq!(
+            (&v["tally"], &v["leftMs"], &v["next"], &v["endMs"]),
+            (&json!("pvw"), &json!(10_000), &Value::Null, &json!(10_000))
+        );
+        // Une boucle : pas de fin connue ; rien de chargé : rien.
+        l[2].looped = true;
+        assert_eq!(live_of("A", &st, &l)["endMs"], Value::Null);
+        st.state = "idle";
+        let v = live_of("A", &st, &l);
+        assert_eq!((&v["tally"], &v["title"]), (&json!(""), &Value::Null));
+        // La playlist raccourcie pendant la lecture.
+        st.state = "playing";
+        assert_eq!(live_of("A", &st, &l[..1])["leftMs"], Value::Null);
+    }
 }

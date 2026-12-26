@@ -17,6 +17,7 @@ command = "bin/strata-air"
 [outputs]
 name = "Sorties"
 channels = "/strata/outputs"
+live = "/strata/live"   # le tally et ce qui reste, pour Multiview
 
 [inputs]
 path = "/strata/inputs"
