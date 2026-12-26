@@ -93,19 +93,19 @@ pub(crate) fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
     }
 }
 
-/// L'antenne d'une voie : seulement depuis un poste d'une de ses régies.
+/// L'antenne d'une voie : seulement depuis un poste qui y a accès.
 fn need_air(s: &App, me: &User, id: &str) -> ApiResult<()> {
     if s.on_air(me, id) {
         Ok(())
     } else if me.station.is_none() {
         Err(bad(
             StatusCode::FORBIDDEN,
-            "this computer is not a workstation of a control room",
+            "this computer is not a declared station",
         ))
     } else {
         Err(bad(
             StatusCode::FORBIDDEN,
-            "this workstation is not in a control room of this channel",
+            "this station has no access to this channel",
         ))
     }
 }

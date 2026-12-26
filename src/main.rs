@@ -292,11 +292,17 @@ impl App {
         l
     }
 
-    /// Peut-il mettre cette voie à l'antenne d'ici : depuis un poste d'une de ses régies.
+    /// Peut-il mettre cette voie à l'antenne d'ici : depuis un poste qui y a accès (Core › Postes ;
+    /// avec un Core d'avant, un poste d'une de ses régies).
     pub fn on_air(&self, u: &User, ch: &str) -> bool {
-        u.station
-            .as_ref()
-            .is_some_and(|st| st.in_any(&self.rooms_of(ch)))
+        let Some(st) = &u.station else { return false };
+        let recorder = self
+            .channel(ch)
+            .is_some_and(|c| c.kind == state::Kind::Recorder);
+        match if recorder { &st.inputs } else { &st.outputs } {
+            Some(l) => user::Station::covers(l, ch),
+            None => st.in_any(&self.rooms_of(ch)),
+        }
     }
 
     /// Ce que l'utilisateur peut faire : un administrateur tout, sinon les droits donnés par le

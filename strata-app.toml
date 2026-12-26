@@ -5,9 +5,10 @@ icon = "recplay"
 port = 8105
 access = "/strata/access"
 settings = "/strata/settings"
+stations = ["inputs", "outputs"]   # par poste (Core › Postes)
 
 [requires]
-core = ">=0.5.172, <1"
+core = ">=0.5.210, <1"
 
 [run]
 command = "bin/strata-air"

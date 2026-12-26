@@ -15,10 +15,10 @@ import { onPhones, onSolo, phones, setPhones, setSolo, solo as soloNow } from '.
 import { Rail, SoloBar as SoloView, VIEWS, type View } from './cols/parts';
 import { onAir, type AirState, type Channel, type Clip, type Me, type Source, type Station } from './types';
 
-/** Sur un poste : les voies de ses régies (toutes s'il n'en a aucune ici). */
+/** Sur un poste : les voies auxquelles il a accès (toutes s'il n'en a aucune ici). */
 function visible(all: Channel[], st?: Station): Channel[] {
   if (!st || st.any) return all;
-  const mine = all.filter((c) => c.rooms.some((r) => st.rooms.includes(r)));
+  const mine = all.filter((c) => c.air);
   return mine.length ? mine : all;
 }
 
@@ -208,7 +208,7 @@ function Main({ me }: { me: Me }) {
                 <TriangleAlert size={15} />
               </span>
             )}
-            {me.user.station && !me.user.station.any && <span className="air-station">{me.user.station.name}</span>}
+            {me.user.station && !me.user.station.any && me.user.station.name && <span className="air-station">{me.user.station.name}</span>}
             <SoloBar id={solo} letter={soloCh ? letters[soloCh.id] : undefined} recorder={soloCh?.kind === 'recorder'} />
             <ServerClock name={me.server} />
             <button type="button" className="st-icon-btn ghost" title={t('Theme')} onClick={toggleTheme}>

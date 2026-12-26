@@ -146,11 +146,11 @@ sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` 
 ## Postes de travail
 
 L'antenne (lecture, pause, stop, suivant, précédent, chargement, recherche, IN / OUT en lecture,
-gang, REC, arrêt) ne part que d'un poste de travail déclaré dans Core › Régies, et
-seulement sur les voies de ses régies : celles qui listent la voie et, pour un player, celles de
-ses sorties. Le Core le dit par `X-Strata-Station`, `X-Strata-Station-Name` et
-`X-Strata-Station-Rooms`. Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
-refuse l'antenne (403). Sur un poste, Air ne montre que les voies de ses régies. Le MOS, les
+gang, REC, arrêt) ne part que d'un poste qui a accès à la voie (Core › Exploitation › Postes) : à
+l'une des sorties d'un player, à la source d'un recorder. Le Core le dit par `X-Strata-Station`,
+`X-Strata-Station-Name`, `X-Strata-Station-Outputs` (players) et `X-Strata-Station-Inputs`
+(recorders). Ailleurs on prépare (playlists, clips, montage, MAM) et le serveur
+refuse l'antenne (403). Sur un poste, Air ne montre que ses voies. Le MOS, les
 programmations et le contrôle externe ne passent pas par un poste.
 
 ## Contrôle externe (Companion, Stream Deck, automates)
@@ -196,8 +196,7 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   montre de même la source d'un recorder. Le Core lit et change la source de chaque recorder
   (`/strata/inputs`, refusé pendant l'enregistrement) et donne leurs sorties aux players
   (`/strata/outputs` : un canal par player, `Player A`…) ; *Réglages › Air › Flux* les montre.
-  Rien ne change pendant la lecture ou l'enregistrement. Sur un poste, Air montre les voies des
-  régies du poste. Air y déclare les profils de ses recorders (champ `profile`) : *Production ›
+  Rien ne change pendant la lecture ou l'enregistrement. Air y déclare les profils de ses recorders (champ `profile`) : *Production ›
   Profils* les dit « Utilisé par » Air.
 - *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
   enregistrer, choisir les destinations et les profils, changer le type des voies, gérer les
@@ -205,7 +204,7 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
 - *Réglages › Air › Fichiers* : le disque des clips et sa limite ; les serveurs de fichiers où les
   players lisent, et ceux où les recorders et les envois écrivent (deux listes).
-- *Production › Régies* : les voies d'Air de chaque régie ; les sorties suivent leur player.
+- *Exploitation › Postes* : les players et les recorders de chaque poste, par leurs flux.
 
 ## Ce que fait le Core
 
