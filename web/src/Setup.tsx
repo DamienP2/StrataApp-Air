@@ -122,7 +122,6 @@ export function ChannelSettings({
   me: Me;
   profiles?: Spec[];
   canSetup: boolean;
-  canRecord?: boolean;
   busy: boolean;
   onClose: () => void;
 }) {

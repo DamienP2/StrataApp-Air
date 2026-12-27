@@ -386,10 +386,20 @@ async fn me(State(s): State<Arc<App>>, headers: HeaderMap, me: User) -> Json<Val
     let can = |r: &str| s.can(&me, r);
     let rights = json!({
         "play": can("air.play"),
+        "cue": can("air.cue"),
+        "playlist": can("air.playlist"),
+        "gang": can("air.gang"),
         "record": can("air.record"),
-        "setup": can("air.setup"),
-        "clips": can("air.clips"),
+        "recordStop": can("air.record.stop"),
+        "plan": can("air.record.plan"),
         "dest": can("air.dest"),
+        "profile": can("air.profile"),
+        "import": can("air.clips.import"),
+        "rename": can("air.clips.rename"),
+        "download": can("air.clips.download"),
+        "send": can("air.clips.send"),
+        "delete": can("air.clips.delete"),
+        "setup": can("air.setup"),
         "channels": state::IDS.iter().take(s.count()).filter(|c| s.can_channel(&me, c)).collect::<Vec<_>>(),
     });
     let s2 = s.clone();

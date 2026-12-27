@@ -9,7 +9,7 @@ stations = ["inputs", "outputs"]   # par poste (Core › Postes)
 prep = ["inputs", "outputs"]       # préparation et antenne : deux droits par voie
 
 [requires]
-core = ">=0.5.213, <1"
+core = ">=0.5.222, <1"
 
 [run]
 command = "bin/strata-air"
@@ -170,82 +170,142 @@ full = "/strata/storage/full"
 
 [[rights]]
 id = "air.access"
-group = "Air"
 name = "Accès"
 default = true
 
 [[rights]]
 id = "air.play"
-group = "Air"
-name = "Piloter les players"
+group = "Lecture"
+name = "Lire, mettre en pause et arrêter"
+
+[[rights]]
+id = "air.cue"
+group = "Lecture"
+name = "Charger et décharger un clip"
+was = ["air.play"]
+
+[[rights]]
+id = "air.playlist"
+group = "Lecture"
+name = "Modifier la playlist et ses onglets"
+was = ["air.play"]
+
+[[rights]]
+id = "air.gang"
+group = "Lecture"
+name = "Grouper des voies"
+was = ["air.play"]
 
 [[rights]]
 id = "air.record"
-group = "Air"
-name = "Enregistrer"
+group = "Enregistrement"
+name = "Lancer un enregistrement"
+
+[[rights]]
+id = "air.record.stop"
+group = "Enregistrement"
+name = "Arrêter un enregistrement"
+was = ["air.record"]
+
+[[rights]]
+id = "air.record.plan"
+group = "Enregistrement"
+name = "Nommer, découper et programmer"
+was = ["air.record"]
 
 [[rights]]
 id = "air.dest"
-group = "Air"
-name = "Choisir les destinations et les profils"
+group = "Enregistrement"
+name = "Choisir les destinations"
+
+[[rights]]
+id = "air.profile"
+group = "Enregistrement"
+name = "Choisir les profils"
+was = ["air.dest"]
+
+[[rights]]
+id = "air.clips.import"
+group = "Clips"
+name = "Importer depuis un ordinateur, un serveur ou LiveCut"
+was = ["air.clips"]
+
+[[rights]]
+id = "air.clips.rename"
+group = "Clips"
+name = "Renommer"
+was = ["air.clips"]
+
+[[rights]]
+id = "air.clips.download"
+group = "Clips"
+name = "Télécharger"
+was = ["air.clips"]
+
+[[rights]]
+id = "air.clips.send"
+group = "Clips"
+name = "Envoyer vers un serveur"
+was = ["air.clips"]
+
+[[rights]]
+id = "air.clips.delete"
+group = "Clips"
+name = "Supprimer"
+was = ["air.clips"]
 
 [[rights]]
 id = "air.setup"
-group = "Air"
-name = "Changer le type des voies"
-
-[[rights]]
-id = "air.clips"
-group = "Air"
-name = "Gérer les clips"
-
-[scopes]
-app_sources = true
+group = "Voies"
+name = "Changer le type et la source"
 
 [[rights]]
 id = "air.ch.a"
-group = "Air"
+group = "Voies"
 name = "Voie A"
 default = true
 
 [[rights]]
 id = "air.ch.b"
-group = "Air"
+group = "Voies"
 name = "Voie B"
 default = true
 
 [[rights]]
 id = "air.ch.c"
-group = "Air"
+group = "Voies"
 name = "Voie C"
 default = true
 
 [[rights]]
 id = "air.ch.d"
-group = "Air"
+group = "Voies"
 name = "Voie D"
 default = true
 
 [[rights]]
 id = "air.ch.e"
-group = "Air"
+group = "Voies"
 name = "Voie E"
 default = true
 
 [[rights]]
 id = "air.ch.f"
-group = "Air"
+group = "Voies"
 name = "Voie F"
 default = true
 
 [[rights]]
 id = "air.ch.g"
-group = "Air"
+group = "Voies"
 name = "Voie G"
 default = true
 
 [[rights]]
 id = "air.ch.h"
-group = "Air"
+group = "Voies"
 name = "Voie H"
 default = true
+
+[scopes]
+app_sources = true

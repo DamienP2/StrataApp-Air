@@ -58,7 +58,7 @@ function Stat({ d }: { d: RecDest }) {
 type Pick = { id: string; profiles: string[] };
 
 /** Les lignes de destination d'un recorder et le bouton qui ouvre leur choix. */
-export function RecDests({ ch, profiles = [], canEdit, canOpen }: { ch: Channel; profiles?: Spec[]; canEdit: boolean; canOpen: boolean }) {
+export function RecDests({ ch, profiles = [], canEdit, canProfile, canOpen }: { ch: Channel; profiles?: Spec[]; canEdit: boolean; canProfile: boolean; canOpen: boolean }) {
   const all = ch.destinations ?? [];
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
@@ -89,13 +89,13 @@ export function RecDests({ ch, profiles = [], canEdit, canOpen }: { ch: Channel;
           <Plus size={14} />
         </button>
       )}
-      {open && <DestPicker ch={ch} profiles={profiles} canEdit={canEdit} anchor={btn.current} onClose={() => setOpen(false)} />}
+      {open && <DestPicker ch={ch} profiles={profiles} canEdit={canEdit} canProfile={canProfile} anchor={btn.current} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
-/** La fenêtre de choix : une case par destination, ses profils en puces ; cadenas sur ce qui n'est pas permis. */
-export function DestPicker({ ch, profiles, canEdit, anchor, onClose }: { ch: Channel; profiles: Spec[]; canEdit: boolean; anchor: HTMLElement | null; onClose: () => void }) {
+/** La fenêtre de choix : une case par destination (`canEdit`), ses profils en puces (`canProfile`) ; cadenas sur ce qui n'est pas permis. */
+export function DestPicker({ ch, profiles, canEdit, canProfile, anchor, onClose }: { ch: Channel; profiles: Spec[]; canEdit: boolean; canProfile: boolean; anchor: HTMLElement | null; onClose: () => void }) {
   const server = ch.destinations ?? [];
   const key = JSON.stringify(server.map((d) => [d.id, d.on, d.profiles]));
   // Ce qui vient d'être choisi, jusqu'à ce que le serveur le dise.
@@ -171,7 +171,7 @@ export function DestPicker({ ch, profiles, canEdit, anchor, onClose }: { ch: Cha
         const on = !!mine;
         const free = canEdit && d.allowed;
         return (
-          <div key={d.id} className={`pp-row${free ? '' : ' dis'}`}>
+          <div key={d.id} className={`pp-row${free || (canProfile && d.allowed) ? '' : ' dis'}`}>
             <button type="button" className={`pp-box${on ? ' on' : ''}${free ? '' : ' lock'}`} aria-pressed={on} aria-label={d.name} disabled={!free || d.id === 'air'} onClick={() => flipDest(d)}>
               {free ? on && <Check /> : <Lock size={11} />}
             </button>
@@ -182,8 +182,10 @@ export function DestPicker({ ch, profiles, canEdit, anchor, onClose }: { ch: Cha
             </span>
             <span className="pp-chips">
               {options(mine?.profiles ?? []).map((p) => {
-                const lock = !free || !okProf(p);
                 const pon = !!mine?.profiles.includes(p);
+                // Un profil qui ajoute ou retire le serveur demande aussi de le choisir.
+                const adds = !mine || (pon && mine.profiles.length === 1);
+                const lock = !d.allowed || !canProfile || (adds && d.id !== 'air' && !canEdit) || !okProf(p);
                 return (
                   <button key={p} type="button" className={`rd-chip big${pon ? '' : ' off'}${lock ? ' lock' : ''}`} title={profSpec(p, profiles)} disabled={lock} onClick={() => flipProf(d, p)}>
                     {lock && <Lock />}

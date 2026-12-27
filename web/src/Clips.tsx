@@ -11,7 +11,7 @@ import { Editor } from './Editor';
 import { friendly } from './errors';
 import { downloadClip, downloadClips, sendClip, sendClips } from './send';
 import { codecName } from './Setup';
-import { dur, tc, type Clip, type Item, type Me, type Spec } from './types';
+import { clipRights, dur, tc, type Clip, type Item, type Me, type Spec } from './types';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** « 2026-12-06 », à l'heure du navigateur. */
@@ -128,7 +128,9 @@ export function ClipsView({ clips, me, prep, fps, profiles = [], letterOf = (id)
   const list = all.filter((c) => (!day || dayOf(c.created) === day) && (!ql || c.name.toLowerCase().includes(ql) || c.source.toLowerCase().includes(ql)));
   const cur = list.find((c) => c.id === sel) ?? list[0] ?? null;
   const elapsed = (c: Clip) => (c.recording && !c.durMs ? Math.max(0, Date.now() - c.created) : c.durMs);
-  const can = me.rights.clips;
+  const rights = me.rights;
+  // Cocher sert à agir sur plusieurs clips.
+  const can = rights.send || rights.download || rights.delete;
   const free = can ? list.filter((c) => !c.recording) : [];
   const lot = free.filter((c) => picked.has(c.id));
   const picking = lot.length > 0;
@@ -224,8 +226,8 @@ export function ClipsView({ clips, me, prep, fps, profiles = [], letterOf = (id)
     openContextMenu(e, [
       { note: c.name },
       { label: t('Play'), onClick: () => setPlay(c) },
-      { label: t('Send to…'), disabled: c.recording || !prep, onClick: () => setTimeout(() => void sendClip(at, c)) },
-      { label: t('Download'), disabled: c.recording, onClick: () => setTimeout(() => downloadClip(at, c, names)) },
+      { label: t('Send to…'), disabled: c.recording || !prep || !rights.send, onClick: () => setTimeout(() => void sendClip(at, c)) },
+      { label: t('Download'), disabled: c.recording || !rights.download, onClick: () => setTimeout(() => downloadClip(at, c, names)) },
     ]);
   };
   const specs = cur ? cur.codecs.map((k) => specOf(cur, k, profiles)).filter((x): x is Spec => !!x) : [];
@@ -242,15 +244,21 @@ export function ClipsView({ clips, me, prep, fps, profiles = [], letterOf = (id)
       <span className="air-cl-cnt">{lot.length > 1 ? t('{n} selected', { n: lot.length }) : t('One selected')}</span>
       <span className="air-cl-n">{t('of {n}', { n: free.length })}</span>
       <span className="sp" />
-      <button type="button" className="st-btn" disabled={!prep} onClick={(e) => void sendClips(e, lot)}>
-        <Send size={14} /> {t('Send to…')}
-      </button>
-      <button type="button" className="st-btn" onClick={(e) => downloadClips(e, lot, (c, k) => specOf(c, k, profiles)?.name ?? '')}>
-        <Download size={14} /> {t('Download')}
-      </button>
-      <button type="button" className="st-btn danger" disabled={!prep || lot.some((c) => used.has(c.id))} onClick={() => void removeAll()}>
-        <Trash2 size={14} /> {t('Delete')}
-      </button>
+      {rights.send && (
+        <button type="button" className="st-btn" disabled={!prep} onClick={(e) => void sendClips(e, lot)}>
+          <Send size={14} /> {t('Send to…')}
+        </button>
+      )}
+      {rights.download && (
+        <button type="button" className="st-btn" onClick={(e) => downloadClips(e, lot, (c, k) => specOf(c, k, profiles)?.name ?? '')}>
+          <Download size={14} /> {t('Download')}
+        </button>
+      )}
+      {rights.delete && (
+        <button type="button" className="st-btn danger" disabled={!prep || lot.some((c) => used.has(c.id))} onClick={() => void removeAll()}>
+          <Trash2 size={14} /> {t('Delete')}
+        </button>
+      )}
       <span className="vsep" />
       <button type="button" className="st-icon-btn ghost" title={t('Deselect')} onClick={clear}>
         <X size={16} />
@@ -339,24 +347,28 @@ export function ClipsView({ clips, me, prep, fps, profiles = [], letterOf = (id)
           ...(cur.size ? [[t('Size'), size(cur.size)] as [string, string]] : []),
         ]}
         actions={
-          me.rights.clips && (
+          clipRights(rights) && (
             <>
-              <button
-                type="button"
-                className="st-btn"
-                disabled={!prep}
-                onClick={async () => {
-                  const n = await promptDialog({ title: t('Rename'), value: cur.name });
-                  if (n && n.trim()) api('PUT', `/api/clips/${cur.id}`, { name: n.trim() }).catch((e) => toast(friendly(e), 'error'));
-                }}
-              >
-                <Pencil size={14} />
-                {t('Rename')}
-              </button>
-              <button type="button" className="st-btn danger" disabled={!prep || cur.recording || used.has(cur.id)} onClick={() => void remove(cur)}>
-                <Trash2 size={14} />
-                {t('Delete')}
-              </button>
+              {rights.rename && (
+                <button
+                  type="button"
+                  className="st-btn"
+                  disabled={!prep}
+                  onClick={async () => {
+                    const n = await promptDialog({ title: t('Rename'), value: cur.name });
+                    if (n && n.trim()) api('PUT', `/api/clips/${cur.id}`, { name: n.trim() }).catch((e) => toast(friendly(e), 'error'));
+                  }}
+                >
+                  <Pencil size={14} />
+                  {t('Rename')}
+                </button>
+              )}
+              {rights.delete && (
+                <button type="button" className="st-btn danger" disabled={!prep || cur.recording || used.has(cur.id)} onClick={() => void remove(cur)}>
+                  <Trash2 size={14} />
+                  {t('Delete')}
+                </button>
+              )}
               <button type="button" className="st-icon-btn ghost" title={t('More')} aria-label={t('More')} onClick={(e) => more(e, cur)}>
                 <Ellipsis size={16} />
               </button>
@@ -382,7 +394,7 @@ export function ClipsView({ clips, me, prep, fps, profiles = [], letterOf = (id)
                 onClick={(e) => click(e, c)}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  if (can) more(e, c);
+                  if (clipRights(rights)) more(e, c);
                 }}
                 over={
                   <>

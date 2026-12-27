@@ -102,14 +102,14 @@ function Main({ me }: { me: Me }) {
   useEffect(() => onSolo(setSoloId), []);
   const toggleSolo = (id: string, cur = solo) => setSolo(cur === id ? null : id);
   // Le clavier : il commande la voie choisie (1 à 8, ou un clic).
-  const live = useRef({ st, sel, solo, station: me.user.station });
-  live.current = { st, sel, solo, station: me.user.station };
+  const live = useRef({ st, sel, solo, station: me.user.station, rights: me.rights });
+  live.current = { st, sel, solo, station: me.user.station, rights: me.rights };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       const tg = e.target as HTMLElement | null;
       if (tg?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('.st-modal, .st-ctx-menu')) return;
-      const { st: s, sel: id, solo: so, station } = live.current;
+      const { st: s, sel: id, solo: so, station, rights } = live.current;
       const chans = visible(s?.channels ?? [], station);
       if (/^[1-8]$/.test(e.key)) {
         e.preventDefault();
@@ -141,8 +141,13 @@ function Main({ me }: { me: Me }) {
         : {
             r: () => go(e.shiftKey ? 'recStop' : 'rec'),
           };
-      // Sans son antenne, ou commandée par un autre poste : rien pour l'antenne.
-      if (!inHand(c)) for (const x of Object.keys(act)) delete act[x];
+      // Sans son antenne, ou commandée par un autre poste : rien pour l'antenne ; sans le droit : pas ce geste.
+      const may = (x: string) => {
+        if (!inHand(c) || !(rights.channels?.includes(c.id) ?? true)) return false;
+        if (!player) return e.shiftKey ? rights.recordStop : rights.record;
+        return x === 'i' || x === 'o' ? rights.playlist : rights.play;
+      };
+      for (const x of Object.keys(act)) if (!may(x)) delete act[x];
       act.s = () => toggleSolo(c.id, so);
       act.f = () => setBig((b) => (b ? null : c.id));
       const f = act[k];

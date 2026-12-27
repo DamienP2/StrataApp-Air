@@ -5,13 +5,42 @@ export const MODES: Mode[] = ['next', 'loop', 'cue', 'stop', 'hold'];
 
 export interface Me {
   user: { id: string; name: string; display: string; admin: boolean; lang: string; theme: string; station?: Station };
-  rights: { play: boolean; record: boolean; setup: boolean; clips: boolean; dest?: boolean; channels?: string[] };
+  rights: Rights;
   version: string;
   server: string;
   cockpit?: string | null;
   /** L'id d'Air dans le Core. */
   app?: string;
 }
+
+/** Ses droits, un par geste. */
+export interface Rights {
+  /** Lire, mettre en pause, arrêter. */
+  play: boolean;
+  /** Charger et décharger. */
+  cue: boolean;
+  /** Les playlists et leurs onglets. */
+  playlist: boolean;
+  gang: boolean;
+  record: boolean;
+  recordStop: boolean;
+  /** Nommer, découper, programmer. */
+  plan: boolean;
+  dest: boolean;
+  profile: boolean;
+  /** Les clips. */
+  import: boolean;
+  rename: boolean;
+  download: boolean;
+  send: boolean;
+  delete: boolean;
+  setup: boolean;
+  /** Ses voies. */
+  channels?: string[];
+}
+
+/** Il peut faire quelque chose d'un clip (son menu, le cocher). */
+export const clipRights = (r: Rights): boolean => r.send || r.download || r.rename || r.delete;
 
 /** Le poste de travail d'où l'on vient (Core › Régies) et ses régies. */
 export interface Station {

@@ -135,11 +135,13 @@ export function AddDialog({
   const src = chosenSrc ?? (servers.length ? `srv:${servers[0].id}` : 'clips');
   const server = src.startsWith('srv:') ? src.slice(4) : '';
   useEffect(() => {
+    // Un fichier d'un serveur s'importe : sans ce droit, seulement les clips.
+    if (!canImport) return setListed(true);
     api<{ servers: FileServer[] }>('GET', '/api/files')
       .then((r) => setServers(r.servers ?? []))
       .catch(() => setServers([]))
       .finally(() => setListed(true));
-  }, []);
+  }, [canImport]);
   useEffect(() => {
     if (server || !listed) return;
     const h = setTimeout(() => {
@@ -398,7 +400,7 @@ export function AddDialog({
               smallBad
               dur={e.rec ? <span className="st-badge bad">REC</span> : tc(e.durMs, fps)}
               fmt={e.sub}
-              disabled={busy || !e.ready}
+              disabled={busy || !e.ready || (!e.clip && !canImport)}
               onClick={() => toggle(e.key)}
               onDoubleClick={() => !replace && void add([e.key])}
             />

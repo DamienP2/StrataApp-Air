@@ -36,7 +36,7 @@ source.
   l'enregistrement, nom, source · heure, profil. À côté, le clip choisi : son image (la copie légère
   en préparation : son avancement), qui ouvre la **fenêtre de lecture** (celle du montage, en
   lecture seule : pistes, tête, transport, écoute), durée, date, source, profils, taille,
-  **Envoyer vers…** et supprimer (droit *gérer les clips*). Plusieurs clips cochés (case au
+  **Envoyer vers…** et supprimer (chacun son droit). Plusieurs clips cochés (case au
   survol, Ctrl/Cmd + clic, Maj + clic, Ctrl + A sur le jour et la recherche ; Échap pour sortir ;
   pas ceux qui s'enregistrent) : envoyés, téléchargés (un profil pour tous, un fichier par clip) ou
   supprimés d'un coup (`POST /api/clips/delete`), leur résumé à côté.
@@ -130,7 +130,8 @@ source.
   dans la fenêtre d'un élément.
 - Vignettes des clips ; compteurs à l'image près (temps écoulé, restant, enregistrement), le
   restant en rouge dans les 10 dernières secondes.
-- **Droits par voie** : *Voie A* … *Voie H* (qui pilote quelle voie), en plus des droits généraux.
+- **Droits par voie** : *Voie A* … *Voie H* (qui pilote quelle voie), en plus du droit de chaque geste
+  (voir *Droits*).
 - La place qui reste sur le disque des clips, en temps d'enregistrement, en haut.
 
 ## Clavier
@@ -142,6 +143,27 @@ sortie, `Suppr` enlève l'élément choisi. Recorder : `R` enregistrer, `Maj+R` 
 −10 s / +10 s, `←` `→` une image (`Maj` : 1 s), `F` `R` plus vite en avant / en arrière (×1,5,
 ×2, ×4), `M` écoute, `Début` `Fin` aller au IN / OUT, `I` `O` image, `Maj+I` `Maj+O` son,
 `⌫` efface les points.
+
+## Droits
+
+Un droit par geste (`strata-app.toml`, donnés aux groupes dans *Réglages › Air › Accès*) ; le serveur
+refuse sans lui (403), la page le cache ou le grise. Un administrateur les a tous.
+
+| Droit | Ce qu'il permet |
+|---|---|
+| `air.play` | lecture (aussi d'un élément de la liste, chargé au passage), pause, stop, suivant, précédent, recherche |
+| `air.cue` | charger, décharger |
+| `air.playlist` | playlists et onglets, montage d'un élément, points IN / OUT |
+| `air.gang` | lier des voies |
+| `air.record`, `air.record.stop` | lancer, arrêter un enregistrement |
+| `air.record.plan` | nom de la prise, découpe, programmation |
+| `air.dest`, `air.profile` | serveurs d'un recorder ; profils (un serveur ajouté reçoit ce que la voie enregistre déjà) |
+| `air.clips.import`, `.rename`, `.download`, `.send`, `.delete` | les clips |
+| `air.setup` | type et source d'une voie |
+| `air.ch.a` … `air.ch.h` | ses voies, en plus du droit du geste |
+
+Prendre la main demande un droit d'antenne de la voie, quel qu'il soit. La clé du contrôle externe n'a
+pas de droits : elle fait ce qu'elle faisait.
 
 ## Postes de travail
 
@@ -212,9 +234,8 @@ Le type d'une voie ne change que quand elle ne lit ni n'enregistre rien.
   (`/strata/outputs` : un canal par player, `Player A`…) ; *Réglages › Air › Flux* les montre.
   Rien ne change pendant la lecture ou l'enregistrement. Air y déclare les profils de ses recorders (champ `profile`) : *Production ›
   Profils* les dit « Utilisé par » Air.
-- *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (piloter les players,
-  enregistrer, choisir les destinations et les profils, changer le type des voies, gérer les
-  clips, et chaque voie).
+- *Réglages › Air › Accès* : les sources qu'Air peut utiliser ; les droits (un par geste, et
+  chaque voie ; voir *Droits*).
 - *Réglages › Air › Contrôle* : la clé du contrôle externe.
 - *Réglages › Air › Fichiers* : le disque des clips et sa limite ; les serveurs de fichiers où les
   players lisent, et ceux où les recorders et les envois écrivent (deux listes).

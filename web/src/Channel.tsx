@@ -19,7 +19,7 @@ import { useSmooth } from './playhead';
 import { ColBody, ColHead, Column, HandLine, Monitor, Pair, Scrub } from './cols/parts';
 import { ModeDot, PlayerList, PlayerTop, Row, modeLabel } from './cols/Player';
 import { RecBottom, RecSettings, RecTop, Takes } from './cols/Recorder';
-import { MODES, dur, hms, inHand, onAir, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Sched, type Source, type Spec, type Tab } from './types';
+import { MODES, clipRights, dur, hms, inHand, onAir, quality, tc, type Channel, type Clip, type Item, type Me, type Parts, type Rights, type Sched, type Source, type Spec, type Tab } from './types';
 
 interface Props {
   ch: Channel;
@@ -172,12 +172,13 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
   // Les droits de la personne sur cette voie, là où le poste la prépare.
   const mineCh = me.rights.channels?.includes(ch.id) ?? true;
   const edits = mineCh && ch.prep;
-  const r = { ...me.rights, play: me.rights.play && edits, record: me.rights.record && edits, setup: me.rights.setup && edits };
+  const m = me.rights;
+  const r: Rights = { ...m, cue: m.cue && edits, playlist: m.playlist && edits, gang: m.gang && edits, plan: m.plan && edits, dest: m.dest && edits, profile: m.profile && edits, setup: m.setup && edits };
   // L'antenne : seulement depuis un poste qui l'a, et qu'aucun autre ne commande.
   const airs = mineCh && inHand(ch);
-  const a = { play: me.rights.play && airs, record: me.rights.record && airs };
+  const a = { play: m.play && airs, record: m.record && airs, stop: m.recordStop && airs };
   const player = ch.kind === 'player';
-  const mayTake = ch.hand?.mine === false && ch.air && mineCh && (player ? me.rights.play : me.rights.record);
+  const mayTake = ch.hand?.mine === false && ch.air && mineCh && (player ? m.play || m.cue || m.playlist : m.record || m.recordStop);
   const hand = ch.hand && <HandLine name={ch.hand.name} onTake={mayTake ? () => void run(api('POST', `/api/channels/${ch.id}/hand`)) : undefined} takeLabel={t('Take control')} />;
   const play = ch.play;
   const rec = ch.rec;
@@ -197,10 +198,10 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
   const chMenu = (e: React.MouseEvent) => {
     const items: MenuEntry[] = [
       { note: `${player ? 'Player' : 'Recorder'} ${letter}` },
-      { label: t('Channel settings…'), disabled: !(r.setup || r.record), onClick: () => setCfg(true) },
-      { label: t('Link'), side: ch.gang ? '✓' : undefined, disabled: !(player ? r.play : r.record), onClick: () => void set({ gang: !ch.gang }) },
+      { label: t('Channel settings…'), disabled: !(r.setup || (edits && (m.record || m.recordStop || m.plan))), onClick: () => setCfg(true) },
+      { label: t('Link'), side: ch.gang ? '✓' : undefined, disabled: !r.gang, onClick: () => void set({ gang: !ch.gang }) },
     ];
-    if (!player) items.push({ label: t('Schedule…'), side: ch.schedule?.length || ch.split ? '✓' : undefined, disabled: !r.record, onClick: () => setPlan(true) });
+    if (!player) items.push({ label: t('Schedule…'), side: ch.schedule?.length || ch.split ? '✓' : undefined, disabled: !r.plan, onClick: () => setPlan(true) });
     openContextMenu(e, items);
   };
   const head = (
@@ -238,11 +239,11 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
   const clipActions = (at: { clientX: number; clientY: number }, c: Clip) => {
     openContextMenu(at, [
       { note: c.name },
-      { label: t('Send to…'), disabled: c.recording || !prep, onClick: () => setTimeout(() => void sendClip(at, c)) },
-      { label: t('Download'), disabled: c.recording, onClick: () => setTimeout(() => downloadClip(at, c)) },
+      { label: t('Send to…'), disabled: c.recording || !prep || !m.send, onClick: () => setTimeout(() => void sendClip(at, c)) },
+      { label: t('Download'), disabled: c.recording || !m.download, onClick: () => setTimeout(() => downloadClip(at, c)) },
       {
         label: t('Rename'),
-        disabled: !prep,
+        disabled: !prep || !m.rename,
         onClick: async () => {
           const n = await promptDialog({ title: t('Rename'), value: c.name });
           if (n && n.trim()) void run(api('PUT', `/api/clips/${c.id}`, { name: n.trim() }));
@@ -251,7 +252,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
       {
         label: t('Delete'),
         danger: true,
-        disabled: !prep || c.recording || used.has(c.id),
+        disabled: !prep || !m.delete || c.recording || used.has(c.id),
         onClick: async () => {
           if (await confirmDialog({ title: t('Delete {name}?', { name: c.name }), danger: true, confirm: t('Delete') })) void run(api('DELETE', `/api/clips/${c.id}`));
         },
@@ -261,7 +262,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
   // Clic droit sur la colonne : ses derniers clips, puis ce qu'on peut en faire.
   const recMenu = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!r.clips) return;
+    if (!clipRights(m)) return;
     const at = { clientX: e.clientX, clientY: e.clientY };
     const entries: MenuEntry[] = mine.slice(0, 12).map((c) => ({
       label: c.name,
@@ -288,7 +289,6 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
     const prof = mineProf[0] ?? '';
     const profLabel = (id: string) => profiles?.find((p) => p.id === id)?.name ?? (id.startsWith('profile:') ? id.slice(8) : codecName(id));
     const parts = profiles?.find((p) => p.id === prof)?.parts ?? codecs?.find((c) => c.id === prof)?.parts ?? ch.specs?.find((s) => s.codec === prof)?.parts;
-    const canDest = !!me.rights.dest && edits;
     const setProf = (p: string) => {
       const chosen = all.filter((d) => d.on).map((d) => ({ id: d.id, profiles: d.id === 'air' ? [p, ...d.profiles.filter((x) => x !== p)] : d.profiles }));
       if (!chosen.some((d) => d.id === 'air')) chosen.unshift({ id: 'air', profiles: [p] });
@@ -314,7 +314,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
         }
         available={<b>{h?.seconds != null ? hms(h.seconds) : ''}</b>}
         rec={rec.active}
-        recOff={rec.active ? !a.record : !a.record || !ch.source || ch.full}
+        recOff={rec.active ? !a.stop : !a.record || !ch.source || ch.full}
         recTitle={ch.full ? t('Disk full') : undefined}
         onRec={() => void cmd(rec.active ? 'recStop' : 'rec')}
         solo={solo}
@@ -328,8 +328,8 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
     const settings = (
       <RecSettings
         source={<Dropdown<string> value={ch.source} options={srcOpts} placeholder={t('Source')} disabled={!r.setup || busy} onChange={(v) => void set({ source: v })} />}
-        take={<TextInput className="ax-input" aria-label={t('Take name')} value={ch.name} commitOnBlur disabled={!r.record} onChange={(v) => v !== ch.name && void set({ name: v })} />}
-        profile={<Dropdown<string> value={prof} options={profOpts.map((p) => ({ value: p, label: profLabel(p) }))} disabled={!canDest || rec.active} onChange={setProf} />}
+        take={<TextInput className="ax-input" aria-label={t('Take name')} value={ch.name} commitOnBlur disabled={!r.plan} onChange={(v) => v !== ch.name && void set({ name: v })} />}
+        profile={<Dropdown<string> value={prof} options={profOpts.map((p) => ({ value: p, label: profLabel(p) }))} disabled={!r.profile || rec.active} onChange={setProf} />}
         spec={parts ? { codec: parts.codec, container: parts.container, audio: parts.audio } : null}
         server={
           <>
@@ -337,7 +337,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
               <span className="st-dd-label">{(onDests.length ? onDests : airDest ? [airDest] : []).map((d) => d.name).join(', ')}</span>
               <ChevronDown size={12} />
             </button>
-            {dests && <DestPicker ch={ch} profiles={profiles ?? []} canEdit={canDest} anchor={destBtn.current} onClose={() => setDests(false)} />}
+            {dests && <DestPicker ch={ch} profiles={profiles ?? []} canEdit={r.dest} canProfile={r.profile} anchor={destBtn.current} onClose={() => setDests(false)} />}
           </>
         }
         free={h?.free != null ? `${gb(h.free)} ${t('free')}` : ''}
@@ -349,7 +349,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
         takes={mine.map((c) => ({ key: c.id, thumb: <Thumb clip={c.id} />, name: c.name, sub: c.recording ? t('REC') : tc(c.durMs, fps), sub2: c.format || undefined }))}
         onMenu={(e, k) => {
           const c = mine.find((x) => x.id === k);
-          if (c && r.clips) clipActions({ clientX: e.clientX, clientY: e.clientY }, c);
+          if (c && clipRights(m)) clipActions({ clientX: e.clientX, clientY: e.clientY }, c);
         }}
         label={t}
       />
@@ -359,7 +359,7 @@ export function ChannelPanel({ ch, letter, letterOf, fps, me, prep, sources, cli
         {head}
         <ColBody large={large} top={top} bottom={<RecBottom tab={recTab} onTab={setRecTab} takes={mine.length} settings={settings} list={takes} label={t} />} />
         {plan && <Schedule id={letter} list={ch.schedule ?? []} split={ch.split ?? 0} onClose={() => setPlan(false)} onSave={(l: Sched[], split: number) => void set({ schedule: l, split })} />}
-        {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} profiles={profiles} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+        {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} profiles={profiles} canSetup={r.setup} busy={busy} onClose={() => setCfg(false)} />}
       </Column>
     );
   }
@@ -403,8 +403,8 @@ function PlayerBody({
   onSolo: () => void;
   players: Channel[];
   large?: boolean;
-  r: Me['rights'] & { play: boolean; record: boolean; setup: boolean };
-  a: { play: boolean; record: boolean };
+  r: Rights;
+  a: { play: boolean };
   /** Le poste qui commande la voie. */
   hand: React.ReactNode;
   cmd: (c: string, extra?: object) => Promise<void>;
@@ -459,7 +459,7 @@ function PlayerBody({
   const running = play?.state === 'playing' && !play.starved;
   const shownOnAir = onAir(play);
   // Charger prépare la voie ; à l'image, c'est aussi de l'antenne.
-  const canLoad = r.play && (!shownOnAir || a.play);
+  const canLoad = r.cue && (!shownOnAir || inHand(ch));
   const [stat, statCls] = statusOf(ch);
   // En lecture, la barre est verrouillée (rien ne déplace ce qui sort).
   const locked = play?.state === 'playing';
@@ -548,7 +548,7 @@ function PlayerBody({
   // Vers un autre onglet ou un autre player (pas une vidéo d'un conducteur, ni ce qui passe à l'antenne).
   const moveTo = (from: string, item: number, to: string, into: string, index?: number) => run(api('POST', `/api/channels/${from}/move`, { item, to, tab: into, index }));
   const isLive = (i: number) => onLoaded && i === curIdx && shownOnAir;
-  const mayDrop = (into: string) => !!dragged && r.play && (dragged.ch === ch.id && dragged.tab === into ? true : !dragged.locked);
+  const mayDrop = (into: string) => !!dragged && r.playlist && (dragged.ch === ch.id && dragged.tab === into ? true : !dragged.locked);
   const dropOn = (into: string, index?: number) => {
     const d = dragged;
     dragged = null;
@@ -564,8 +564,8 @@ function PlayerBody({
   const [pick, setPick] = useState<number | null>(null);
   useEffect(() => setPick(null), [items.length, tabId]);
   const remove = (i: number) => !items[i]?.mos && !isLive(i) && void savePlaylist(items.filter((_, k) => k !== i));
-  const pickRef = useRef({ pick, selected: colProps.sel, can: r.play, remove });
-  pickRef.current = { pick, selected: colProps.sel, can: r.play, remove };
+  const pickRef = useRef({ pick, selected: colProps.sel, can: r.playlist, remove });
+  pickRef.current = { pick, selected: colProps.sel, can: r.playlist, remove };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const { pick: i, selected: on, can, remove: rm } = pickRef.current;
@@ -656,7 +656,7 @@ function PlayerBody({
     e.preventDefault();
     e.stopPropagation();
     const it = items[i];
-    if (!it || !(r.play || a.play)) return;
+    if (!it || !(r.playlist || r.cue || a.play)) return;
     const at = { clientX: e.clientX, clientY: e.clientY };
     const wait = it.mos && !it.clip;
     const isCur = onLoaded && i === curIdx;
@@ -664,21 +664,21 @@ function PlayerBody({
       { note: it.name || t('Missing clip') },
       { label: t('Play'), icon: <Play size={14} />, disabled: !a.play || wait, onClick: () => void cmd('play', { index: i, tab: tabId }) },
       { label: t('Load'), icon: <SkipForward size={14} />, disabled: !canLoad || wait || isCur, onClick: () => void cmd('load', { index: i, tab: tabId }) },
-      { label: t('Edit…'), icon: <Scissors size={14} />, disabled: !r.play || wait, onClick: () => openEdit(it) },
-      { label: t('Sound…'), icon: <AudioLines size={14} />, disabled: !r.play || wait, onClick: () => openEdit(it, 'sound') },
-      { label: t('End of the clip…'), icon: <ModeDot m={it.mode} />, disabled: !r.play, onClick: () => setTimeout(() => modeMenu(at, i)) },
+      { label: t('Edit…'), icon: <Scissors size={14} />, disabled: !r.playlist || wait, onClick: () => openEdit(it) },
+      { label: t('Sound…'), icon: <AudioLines size={14} />, disabled: !r.playlist || wait, onClick: () => openEdit(it, 'sound') },
+      { label: t('End of the clip…'), icon: <ModeDot m={it.mode} />, disabled: !r.playlist, onClick: () => setTimeout(() => modeMenu(at, i)) },
       'sep',
-      { label: t('Move up'), disabled: !r.play || i === 0, onClick: () => move(i, i - 1) },
-      { label: t('Move down'), disabled: !r.play || i >= items.length - 1, onClick: () => move(i, i + 2) },
+      { label: t('Move up'), disabled: !r.playlist || i === 0, onClick: () => move(i, i - 1) },
+      { label: t('Move down'), disabled: !r.playlist || i >= items.length - 1, onClick: () => move(i, i + 2) },
     ];
     // Une vidéo du conducteur ne se duplique, ne se remplace, ne se déplace ni ne s'enlève ici.
     if (!it.mos)
       entries.push(
-        { label: t('Duplicate'), disabled: !r.play, onClick: () => void savePlaylist([...items.slice(0, i + 1), { ...it, id: 0 }, ...items.slice(i + 1)]) },
-        { label: t('Replace…'), disabled: !r.play, onClick: () => openAdd(i) },
-        { label: t('Move to…'), disabled: !r.play || isLive(i), onClick: () => setTimeout(() => moveMenu(at, it)) },
+        { label: t('Duplicate'), disabled: !r.playlist, onClick: () => void savePlaylist([...items.slice(0, i + 1), { ...it, id: 0 }, ...items.slice(i + 1)]) },
+        { label: t('Replace…'), disabled: !r.playlist, onClick: () => openAdd(i) },
+        { label: t('Move to…'), disabled: !r.playlist || isLive(i), onClick: () => setTimeout(() => moveMenu(at, it)) },
         'sep',
-        { label: t('Remove'), danger: true, disabled: !r.play || isLive(i), keys: 'Suppr', onClick: () => remove(i) },
+        { label: t('Remove'), danger: true, disabled: !r.playlist || isLive(i), keys: 'Suppr', onClick: () => remove(i) },
       );
     openContextMenu(e, entries);
   };
@@ -691,7 +691,7 @@ function PlayerBody({
     if (hand)
       entries.push({
         label: t('Rename'),
-        disabled: !r.play,
+        disabled: !r.playlist,
         onClick: async () => {
           const n = await promptDialog({ title: t('Rename'), value: tabName(x) });
           if (n != null) void editTabs({ op: 'rename', tab: x.id, name: n });
@@ -700,7 +700,7 @@ function PlayerBody({
     entries.push(
       {
         label: t('Duplicate'),
-        disabled: !r.play,
+        disabled: !r.playlist,
         onClick: async () => {
           const nt = await editTabs({ op: 'add', name: `${tabName(x)} 2`, from: x.id });
           if (nt !== undefined) setView(nt);
@@ -708,7 +708,7 @@ function PlayerBody({
       },
       {
         label: t('Clear the playlist…'),
-        disabled: !r.play || !x.items.some((i) => !i.mos),
+        disabled: !r.playlist || !x.items.some((i) => !i.mos),
         onClick: () => {
           setView(x.id);
           setTimeout(() => void clearTab(x));
@@ -719,7 +719,7 @@ function PlayerBody({
       entries.push('sep', {
         label: t('Delete'),
         danger: true,
-        disabled: !r.play || x.id === (ch.active ?? '') || tabs.filter(isHand).length < 2,
+        disabled: !r.playlist || x.id === (ch.active ?? '') || tabs.filter(isHand).length < 2,
         onClick: async () => {
           if (await confirmDialog({ title: t('Delete {name}?', { name: tabName(x) }), danger: true, confirm: t('Delete') })) {
             if ((await editTabs({ op: 'delete', tab: x.id })) !== undefined && x.id === tabId) setView(null);
@@ -779,7 +779,7 @@ function PlayerBody({
         onStop: () => void cmd('stop'),
         onNext: () => void cmd('next'),
         onTrim: editCur,
-        off: { prev: !a.play || !loadedItems.length, play: !a.play || (!playing && !loadedItems.length), stop: !a.play || !loaded, next: !a.play || !loadedItems.length, trim: !r.play || !cur || (cur.mos && !cur.clip) },
+        off: { prev: !a.play || !loadedItems.length, play: !a.play || (!playing && !loadedItems.length), stop: !a.play || !loaded, next: !a.play || !loadedItems.length, trim: !r.playlist || !cur || (cur.mos && !cur.clip) },
         solo,
         onSolo,
         label: t,
@@ -813,9 +813,9 @@ function PlayerBody({
       tab={tabId}
       onTab={setView}
       onTabMenu={tabMenu}
-      onAddTab={r.play ? () => void addTab() : undefined}
+      onAddTab={r.playlist ? () => void addTab() : undefined}
       count={items.length}
-      onAdd={r.play ? () => openAdd(null) : undefined}
+      onAdd={r.playlist ? () => openAdd(null) : undefined}
       list={{
         className: over === items.length ? 'dropin' : '',
         onDragOver: (e) => {
@@ -857,8 +857,8 @@ function PlayerBody({
             missing={!wait && it.missing}
             drop={over === i && drag !== i}
             note={<span className="nf">{t('Not provided')}</span>}
-            can={r.play}
-            canMore={r.play || a.play}
+            can={r.playlist}
+            canMore={r.playlist || r.cue || a.play}
             onMode={(e) => modeMenu(e, i)}
             onTrim={() => openEdit(it)}
             onMore={(e) => rowMenu(e, i)}
@@ -870,7 +870,7 @@ function PlayerBody({
               ) : undefined
             }
             row={{
-              draggable: r.play,
+              draggable: r.playlist,
               onClick: () => setPick(i),
               onDoubleClick: () => canLoad && !wait && void cmd('load', { index: i, tab: tabId }),
               onContextMenu: (e) => rowMenu(e, i),
@@ -910,13 +910,13 @@ function PlayerBody({
     <Column {...colProps} className={mineCh ? '' : 'locked'}>
       {head}
       <ColBody large={large} top={top} bottom={bottom} />
-      {edit && <Editor item={edit.item} clip={clipOf(edit.item.clip)} fps={fps} start={edit.start} part={edit.part} onAir={used.has(edit.item.clip)} onClose={() => setEdit(null)} onSave={(p) => saveItem(edit.item.id, p)} onDelete={me.rights.clips && edit.item.clip ? () => deleteClip(edit.item) : undefined} />}
-      {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} canSetup={r.setup} canRecord={r.record} busy={busy} onClose={() => setCfg(false)} />}
+      {edit && <Editor item={edit.item} clip={clipOf(edit.item.clip)} fps={fps} start={edit.start} part={edit.part} onAir={used.has(edit.item.clip)} onClose={() => setEdit(null)} onSave={(p) => saveItem(edit.item.id, p)} onDelete={me.rights.delete && edit.item.clip ? () => deleteClip(edit.item) : undefined} />}
+      {cfg && <ChannelSettings ch={ch} letter={letter} sources={sources} me={me} canSetup={r.setup} busy={busy} onClose={() => setCfg(false)} />}
       {adding && (
         <AddDialog
           clips={clips}
           replace={adding.at != null}
-          canImport={!!r.clips}
+          canImport={r.import}
           fps={fps}
           title={`${t('Add')} · Player ${letter} · ${tab ? tabName(tab) : t('Playlist')}`}
           onAdd={put}

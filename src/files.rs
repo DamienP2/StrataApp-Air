@@ -138,7 +138,7 @@ async fn import(
     me: User,
     Json(b): Json<ImportBody>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.import")?;
     need_prep_any(&s, &me)?;
     s.full
         .check()

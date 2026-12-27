@@ -95,6 +95,15 @@ pub(crate) fn need(s: &App, me: &User, right: &str) -> ApiResult<()> {
     }
 }
 
+/// Au moins un de ces droits.
+fn need_one(s: &App, me: &User, rights: &[&str]) -> ApiResult<()> {
+    if rights.iter().any(|r| s.can(me, r)) {
+        Ok(())
+    } else {
+        Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"))
+    }
+}
+
 /// L'antenne d'une voie : seulement depuis un poste qui y a accès.
 fn need_air(s: &App, me: &User, id: &str) -> ApiResult<()> {
     if s.on_air(me, id) {
@@ -478,17 +487,46 @@ fn patch_rights(p: &ChannelPatch) -> (Vec<&'static str>, bool) {
         r.push("air.setup");
     }
     if p.name.is_some() || p.split.is_some() || p.schedule.is_some() {
-        r.push("air.record");
+        r.push("air.record.plan");
     }
-    // Les destinations d'un recorder et leurs profils.
-    if p.codecs.is_some() || p.destinations.is_some() {
-        r.push("air.dest");
+    // Les profils d'Air ; `destinations` porte les serveurs et leurs profils : ce qui y change dit
+    // le droit (`dest_rights`).
+    if p.codecs.is_some() {
+        r.push("air.profile");
     }
     if p.gang.is_some() {
-        r.push("air.play");
+        r.push("air.gang");
     }
     let admin = p.allowed_codecs.is_some() || p.allowed_dests.is_some();
     (r, admin)
+}
+
+/// Les droits que demandent des destinations déjà vérifiées (`recdest::check`) : choisir les serveurs
+/// (`air.dest`), choisir les profils (`air.profile`). Un serveur ajouté reçoit ce que la voie
+/// enregistre déjà : un autre profil est aussi un choix de profil.
+fn dest_rights(
+    cur: &crate::state::Channel,
+    codecs: &[String],
+    dests: &[crate::recdest::RecDest],
+) -> Vec<&'static str> {
+    let of = |l: &[crate::recdest::RecDest], id: &str| l.iter().find(|d| d.id == id).cloned();
+    let known = crate::recdest::recorded(cur);
+    let servers = cur.dests.len() != dests.len()
+        || dests.iter().any(|d| of(&cur.dests, &d.id).is_none())
+        || cur.dests.iter().any(|d| of(dests, &d.id).is_none());
+    let profiles = crate::recorder::codecs_of(codecs) != crate::recorder::codecs_of(&cur.codecs)
+        || dests.iter().any(|d| match of(&cur.dests, &d.id) {
+            Some(was) => was.profiles != d.profiles,
+            None => d.profiles.iter().any(|p| !known.contains(p)),
+        });
+    let mut r = Vec::new();
+    if servers {
+        r.push("air.dest");
+    }
+    if profiles {
+        r.push("air.profile");
+    }
+    r
 }
 
 /// Les serveurs de stockage que le Core permet à Air.
@@ -519,11 +557,14 @@ async fn set_channel(
     need_ch(&s, &me, &id)?;
     let (rights, admin) = patch_rights(&p);
     // Ce qui est permis à la voie se règle dans le Core : ce n'est pas la préparer.
-    if !rights.is_empty() || !admin {
+    if !rights.is_empty() || p.destinations.is_some() || !admin {
         need_prep(&s, &me, &id)?;
     }
     for r in rights {
         need(&s, &me, r)?;
+    }
+    if p.destinations.is_some() {
+        need_one(&s, &me, &["air.dest", "air.profile"])?;
     }
     if admin && !me.admin {
         return Err(bad(StatusCode::FORBIDDEN, "you are not allowed to do this"));
@@ -564,6 +605,9 @@ async fn set_channel(
                 };
                 bad(code, e)
             })?;
+            for r in dest_rights(&cur, &codecs, &dests) {
+                need(&s, &me, r)?;
+            }
             let next = crate::state::Channel {
                 codecs: codecs.clone(),
                 dests: dests.clone(),
@@ -676,12 +720,15 @@ pub fn seek_allowed(state: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Le droit qu'une commande demande.
+/// Le droit qu'une commande demande. Lire un élément de la liste reste lire, même s'il est chargé au
+/// passage ; les points d'entrée et de sortie changent l'élément de la playlist.
 pub fn right_of(cmd: &str) -> &'static str {
-    if matches!(cmd, "rec" | "recStop") {
-        "air.record"
-    } else {
-        "air.play"
+    match cmd {
+        "rec" => "air.record",
+        "recStop" => "air.record.stop",
+        "load" | "cue" | "unload" => "air.cue",
+        "in" | "out" | "clearIn" | "clearOut" => "air.playlist",
+        _ => "air.play",
     }
 }
 
@@ -889,11 +936,11 @@ async fn take_hand(
     let ch = s
         .channel(&id)
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, "no such channel"))?;
-    let right = match ch.kind {
-        Kind::Player => "air.play",
-        Kind::Recorder => "air.record",
-    };
-    need(&s, &me, right)?;
+    // Qui a une commande d'antenne à y donner : la première prend la main aussi.
+    match ch.kind {
+        Kind::Player => need_one(&s, &me, &["air.play", "air.cue", "air.playlist"])?,
+        Kind::Recorder => need_one(&s, &me, &["air.record", "air.record.stop"])?,
+    }
     need_ch(&s, &me, &id)?;
     need_air(&s, &me, &id)?;
     if let Some(h) = Holder::of(&me) {
@@ -916,7 +963,7 @@ async fn set_playlist(
     me: User,
     Json(b): Json<PlaylistBody>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.play")?;
+    need(&s, &me, "air.playlist")?;
     need_ch(&s, &me, &id)?;
     need_prep(&s, &me, &id)?;
     let mut items = b.items;
@@ -1019,7 +1066,7 @@ async fn move_item(
     me: User,
     Json(b): Json<MoveBody>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.play")?;
+    need(&s, &me, "air.playlist")?;
     need_ch(&s, &me, &id)?;
     need_prep(&s, &me, &id)?;
     need_ch(&s, &me, &b.to)?;
@@ -1112,7 +1159,7 @@ async fn set_tabs(
     me: User,
     Json(op): Json<crate::state::TabOp>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.play")?;
+    need(&s, &me, "air.playlist")?;
     need_ch(&s, &me, &id)?;
     need_prep(&s, &me, &id)?;
     let mut tab = String::new();
@@ -1179,7 +1226,7 @@ async fn upload(
     headers: axum::http::HeaderMap,
     body: Body,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.import")?;
     need_prep_any(&s, &me)?;
     s.full
         .check()
@@ -1281,7 +1328,7 @@ async fn rename_clip(
     me: User,
     Json(b): Json<Rename>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.rename")?;
     need_prep_any(&s, &me)?;
     let name: Option<String> = b.name.map(|n| n.trim().chars().take(120).collect());
     if name.as_deref() == Some("") {
@@ -1316,7 +1363,7 @@ async fn delete_clip(
     UrlPath(id): UrlPath<String>,
     me: User,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.delete")?;
     need_prep_any(&s, &me)?;
     let c = s
         .clips
@@ -1364,7 +1411,7 @@ async fn delete_clips(
     me: User,
     Json(b): Json<Ids>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.delete")?;
     need_prep_any(&s, &me)?;
     let on_air = s.clips_on_air();
     if b.ids.iter().any(|id| on_air.contains(id)) {
@@ -1577,7 +1624,7 @@ async fn mam_import(
     me: User,
     Json(b): Json<MamImport>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.import")?;
     need_prep_any(&s, &me)?;
     s.full
         .check()
@@ -1694,7 +1741,7 @@ async fn clip_file(
         return (StatusCode::NOT_FOUND, "no such clip").into_response();
     };
     if q.dl {
-        if let Err(e) = need(&s, &me, "air.clips") {
+        if let Err(e) = need(&s, &me, "air.clips.download") {
             return e.into_response();
         }
     }
@@ -2005,7 +2052,7 @@ async fn send_clip(
     me: User,
     Json(b): Json<SendBody>,
 ) -> ApiResult<Json<Value>> {
-    need(&s, &me, "air.clips")?;
+    need(&s, &me, "air.clips.send")?;
     need_prep_any(&s, &me)?;
     let v = blocking(move || -> Result<Value, String> {
         let c = s.clips.get(&id).ok_or("no such clip")?;
@@ -2075,6 +2122,18 @@ mod tests {
         path: &str,
         body: Value,
     ) -> (u16, String) {
+        ask_as(s, None, station, method, path, body).await
+    }
+
+    /// La même, d'une personne qui n'a que ces droits (None : un administrateur).
+    async fn ask_as(
+        s: &Arc<App>,
+        rights: Option<&[String]>,
+        station: &[(&str, &str)],
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (u16, String) {
         use tower::ServiceExt;
         let mut r = axum::http::Request::builder()
             .method(method)
@@ -2082,11 +2141,15 @@ mod tests {
             .header("content-type", "application/json")
             .header("x-strata-user-id", "u1")
             .header("x-strata-user-name", "Ann")
-            .header("x-strata-admin", "1");
+            .header("x-strata-admin", if rights.is_none() { "1" } else { "0" });
+        if let Some(l) = rights {
+            r = r.header("x-strata-rights", l.join(","));
+        }
         for (k, v) in station {
             r = r.header(format!("x-strata-station{k}"), *v);
         }
         let res = routes()
+            .merge(crate::files::routes())
             .with_state(s.clone())
             .oneshot(r.body(Body::from(body.to_string())).unwrap())
             .await
@@ -2113,6 +2176,211 @@ mod tests {
             ("-prep-inputs", prep),
             ("-prep-outputs", prep),
         ]
+    }
+
+    /// Les droits de la fiche (`strata-app.toml`).
+    fn declared() -> Vec<String> {
+        include_str!("../strata-app.toml")
+            .split("[[rights]]")
+            .skip(1)
+            .map(|b| {
+                let id = b.lines().find_map(|l| l.strip_prefix("id = \"")).unwrap();
+                id.trim_end_matches('"').to_string()
+            })
+            .collect()
+    }
+
+    /// Chaque droit écrit dans le code est dans la fiche.
+    #[test]
+    fn rights_of_the_code_are_declared() {
+        let fiche = declared();
+        for src in [
+            include_str!("api.rs"),
+            include_str!("files.rs"),
+            include_str!("main.rs"),
+        ] {
+            let code = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for x in code.split("\"air.").skip(1) {
+                let id = format!("air.{}", x.split('"').next().unwrap());
+                if id == "air.ch.{}" {
+                    continue;
+                }
+                assert!(fiche.contains(&id), "{id} is not in strata-app.toml");
+            }
+        }
+    }
+
+    /// Chaque geste demande son droit et lui seul (avec sa voie) ; tous ceux de la fiche servent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_gesture_has_its_right() {
+        let s = crate::test_app("http://127.0.0.1:1");
+        let mut set = s.settings();
+        set.count = 8;
+        s.set_settings(set).unwrap();
+        let all = station("s1", "Poste", "*", "*");
+        let fiche = declared();
+        let channels = || fiche.iter().filter(|r| r.starts_with("air.ch.")).cloned();
+        let cmd = |id: &str, c: &str| {
+            (
+                "POST",
+                format!("/api/channels/{id}/cmd"),
+                json!({ "cmd": c }),
+            )
+        };
+        let put = |id: &str, b: Value| ("PUT", format!("/api/channels/{id}"), b);
+        let at = |m: &'static str, p: &str, b: Value| (m, p.to_string(), b);
+        let air = |p: &str| json!({ "id": "air", "profiles": [p] });
+        let gestures = [
+            ("air.play", cmd("A", "play")),
+            (
+                "air.play",
+                at(
+                    "POST",
+                    "/api/channels/A/cmd",
+                    json!({ "cmd": "play", "index": 0, "tab": "" }),
+                ),
+            ),
+            ("air.play", cmd("A", "pause")),
+            ("air.play", cmd("A", "stop")),
+            ("air.play", cmd("A", "next")),
+            ("air.play", cmd("A", "prev")),
+            ("air.play", cmd("A", "seek")),
+            ("air.cue", cmd("A", "load")),
+            ("air.cue", cmd("A", "cue")),
+            ("air.cue", cmd("A", "unload")),
+            ("air.playlist", cmd("A", "in")),
+            ("air.playlist", cmd("A", "clearOut")),
+            (
+                "air.playlist",
+                at("PUT", "/api/channels/A/playlist", json!({ "items": [] })),
+            ),
+            (
+                "air.playlist",
+                at("PUT", "/api/channels/A/tabs", json!({ "op": "add" })),
+            ),
+            (
+                "air.playlist",
+                at(
+                    "POST",
+                    "/api/channels/A/move",
+                    json!({ "item": 1, "to": "B" }),
+                ),
+            ),
+            ("air.gang", put("A", json!({ "gang": true }))),
+            ("air.gang", put("F", json!({ "gang": false }))),
+            ("air.record", cmd("E", "rec")),
+            ("air.record.stop", cmd("E", "recStop")),
+            ("air.record.plan", put("E", json!({ "name": "JT" }))),
+            (
+                "air.record.plan",
+                put("E", json!({ "schedule": [], "split": 10 })),
+            ),
+            ("air.profile", put("E", json!({ "codecs": ["h264"] }))),
+            (
+                "air.profile",
+                put("F", json!({ "destinations": [air("h264")] })),
+            ),
+            (
+                "air.dest",
+                put("G", json!({ "destinations": [air("copy")] })),
+            ),
+            ("air.setup", put("H", json!({ "source": "sdi/1" }))),
+            ("air.setup", put("H", json!({ "kind": "recorder" }))),
+            (
+                "air.clips.import",
+                at("POST", "/api/clips?name=a.mov", json!({})),
+            ),
+            (
+                "air.clips.import",
+                at("POST", "/api/mam/import", json!({ "id": "x" })),
+            ),
+            (
+                "air.clips.import",
+                at("POST", "/api/files/nas/import", json!({ "name": "a.mov" })),
+            ),
+            (
+                "air.clips.rename",
+                at("PUT", "/api/clips/x", json!({ "name": "y" })),
+            ),
+            (
+                "air.clips.download",
+                at("GET", "/api/clips/dl/file?dl=true", json!({})),
+            ),
+            (
+                "air.clips.send",
+                at("POST", "/api/clips/x/send", json!({ "server": "nas" })),
+            ),
+            ("air.clips.delete", at("DELETE", "/api/clips/x", json!({}))),
+            (
+                "air.clips.delete",
+                at("POST", "/api/clips/delete", json!({ "ids": [] })),
+            ),
+        ];
+        s.clips.add(Clip {
+            id: "dl".into(),
+            file: "dl.mov".into(),
+            ..Clip::default()
+        });
+        for (right, (m, path, body)) in &gestures {
+            // Une voie qui n'envoie vers son serveur que ce qu'elle enregistre.
+            s.update_channel("G", |c| {
+                c.dests = vec![crate::recdest::RecDest {
+                    id: "nas".into(),
+                    profiles: vec!["copy".into()],
+                }];
+                Ok(())
+            })
+            .unwrap();
+            let without: Vec<String> = fiche.iter().filter(|r| r != right).cloned().collect();
+            let r = ask_as(&s, Some(&without), &all, m, path, body.clone()).await;
+            assert_eq!(
+                r,
+                (403, "you are not allowed to do this".into()),
+                "{m} {path} {body} without {right}"
+            );
+            let only: Vec<String> = channels().chain([right.to_string()]).collect();
+            let r = ask_as(&s, Some(&only), &all, m, path, body.clone()).await;
+            assert_ne!(r.0, 403, "{m} {path} {body} with {right} only: {}", r.1);
+        }
+        // Chaque voie, en plus du droit du geste.
+        for r in channels() {
+            let id = r.trim_start_matches("air.ch.").to_uppercase();
+            let without: Vec<String> = fiche.iter().filter(|x| **x != r).cloned().collect();
+            let (m, path, body) = cmd(&id, "play");
+            let out = ask_as(&s, Some(&without), &all, m, &path, body).await;
+            assert_eq!(
+                out,
+                (403, "you are not allowed to use this channel".into()),
+                "{r}"
+            );
+        }
+        // Aucun droit de la fiche sans geste.
+        for r in &fiche {
+            let used = r == "air.access"
+                || r.starts_with("air.ch.")
+                || gestures.iter().any(|(x, _)| x == r);
+            assert!(used, "{r} is checked nowhere");
+        }
+    }
+
+    /// Prendre la main : qui a une commande d'antenne sur cette voie, quelle qu'elle soit.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn taking_the_hand_needs_a_command() {
+        let s = crate::test_app("http://127.0.0.1:1");
+        let all = station("s1", "Poste", "*", "*");
+        for (id, right, code) in [
+            ("A", "air.play", 200),
+            ("A", "air.cue", 200),
+            ("A", "air.record", 403),
+            ("E", "air.record.stop", 200),
+            ("E", "air.record", 200),
+            ("E", "air.play", 403),
+        ] {
+            let l = [right.to_string(), format!("air.ch.{}", id.to_lowercase())];
+            let path = format!("/api/channels/{id}/hand");
+            let r = ask_as(&s, Some(&l), &all, "POST", &path, json!({})).await;
+            assert_eq!(r.0, code, "{id} {right}: {}", r.1);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2302,17 +2570,53 @@ mod tests {
     #[test]
     fn destinations_need_their_right() {
         let p = |v: Value| serde_json::from_value::<ChannelPatch>(v).unwrap();
-        let (r, admin) = patch_rights(&p(
-            json!({ "destinations": [{ "id": "air", "profiles": ["copy"] }] }),
-        ));
-        assert_eq!((r, admin), (vec!["air.dest"], false));
         assert_eq!(
             patch_rights(&p(json!({ "codecs": ["h264"] }))).0,
-            ["air.dest"]
+            ["air.profile"]
         );
-        assert_eq!(patch_rights(&p(json!({ "name": "x" }))).0, ["air.record"]);
+        assert_eq!(
+            patch_rights(&p(json!({ "name": "x" }))).0,
+            ["air.record.plan"]
+        );
+        assert_eq!(patch_rights(&p(json!({ "gang": true }))).0, ["air.gang"]);
         assert!(patch_rights(&p(json!({ "allowedDests": ["nas"] }))).1);
         assert!(!patch_rights(&p(json!({ "destinations": [] }))).1);
+        // Les serveurs et les profils : le droit de ce qui change.
+        let d = |id: &str, l: &[&str]| crate::recdest::RecDest {
+            id: id.into(),
+            profiles: l.iter().map(|x| x.to_string()).collect(),
+        };
+        let l = |x: &[&str]| x.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let cur = crate::state::Channel {
+            codecs: l(&["h264"]),
+            dests: vec![d("nas", &["h264"])],
+            ..crate::state::Channel::default()
+        };
+        let same = [d("nas", &["h264"])];
+        assert!(dest_rights(&cur, &l(&["h264"]), &same).is_empty());
+        assert_eq!(dest_rights(&cur, &l(&["h264"]), &[]), ["air.dest"]);
+        assert_eq!(
+            dest_rights(
+                &cur,
+                &l(&["h264"]),
+                &[d("nas", &["h264"]), d("s3", &["h264"])]
+            ),
+            ["air.dest"]
+        );
+        assert_eq!(dest_rights(&cur, &l(&["copy"]), &same), ["air.profile"]);
+        assert_eq!(
+            dest_rights(&cur, &l(&["h264"]), &[d("nas", &["copy"])]),
+            ["air.profile"]
+        );
+        // Un serveur ajouté avec un profil que la voie n'enregistre pas : les deux.
+        assert_eq!(
+            dest_rights(
+                &cur,
+                &l(&["h264"]),
+                &[d("nas", &["h264"]), d("s3", &["copy"])]
+            ),
+            ["air.dest", "air.profile"]
+        );
     }
 
     #[test]
